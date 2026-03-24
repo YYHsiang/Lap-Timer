@@ -26,20 +26,20 @@
 # +-----------------+-------------+------------+
 # | Power (3v3)     | 3v3         | 3v3        |
 # | GND             | GND         | GND        |
-# | Radio Reset     | A0          | SX_NRESET  |
-# | Busy (optional) | D3          | BUSY       |
-# | Radio Interrupt | D5          | DIO1       |
-# | SPI SCK         | 13          | SCK        |
+# | Radio Reset     | A1          | SX_NRESET  |
+# | Busy (optional) | A3          | BUSY       |
+# | Radio Interrupt | A2          | DIO1       |
+# | SPI SCK         | D13         | SCK        |
 # | SPI MOSI        | D11         | MOSI       |
 # | SPI MISO        | D12         | MISO       |
-# | SPI CS          | D7          | NSS        |
+# | SPI CS          | D10         | NSS        |
 # +-----------------+----------+------------+
 */
 
 //Pin configurations (for Arduino UNO)
-#define SX1262_NSS   7
-#define SX1262_RESET A0
-#define SX1262_DIO1  5
+#define SX1262_NSS   10
+#define SX1262_RESET A1
+#define SX1262_DIO1  A2
 
 //Presets. These help make radio config easier
 #define PRESET_DEFAULT    0
