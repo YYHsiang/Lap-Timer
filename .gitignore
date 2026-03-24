@@ -18,3 +18,14 @@ Status\ Report.txt
 
 # Lock files sometimes left behind
 .~lock.*
+
+# https://gitlab.pm/rune/gitignore/src/commit/a117ddb61ac122d9c2fee94457fac02ce36732c4/Global/VisualStudioCode.gitignore
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# Local History for Visual Studio Code
+.history/
