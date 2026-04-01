@@ -20,7 +20,7 @@ void setup() {
   switch (mode)
   {
   case MODE_SLAVE:
-    digitalWrite(SX1262_RF_SW, LOW); // transmit
+    digitalWrite(SX1262_RF_SW, HIGH); // transmit
     break;
   case MODE_MASTER:
     digitalWrite(SX1262_RF_SW, HIGH); // receive
