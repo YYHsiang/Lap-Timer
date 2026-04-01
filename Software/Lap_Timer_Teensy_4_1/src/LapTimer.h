@@ -5,10 +5,9 @@
 class LapTimer{
     public:
         void init(void);
-        void PingPongInit(void);
+        void PingPongInit(void* Dio1Callback);
         void PingPongLoop(void);
         void PingPongSetFlag(void);
-        static void process_wrapper(void* arg);
 
     private:
         SX1262 radio = new Module(11, A2, A1, A3);  //TODO: correct way to init this

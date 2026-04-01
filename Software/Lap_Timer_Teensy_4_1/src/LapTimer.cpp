@@ -21,10 +21,10 @@ void LapTimer::init(void){
     }
 }
 
-void LapTimer::PingPongInit(void){
+void LapTimer::PingPongInit(void* Dio1Callback){
     // set the function that will be called
     // when new packet is received
-    radio.setDio1Action(this->process_wrapper);
+    radio.setDio1Action(Dio1Callback);
 
     #if defined(LAP_TIMER_MASTER)
         // send the first packet on this node
@@ -107,10 +107,4 @@ void LapTimer::PingPongLoop(void){
 void LapTimer::PingPongSetFlag(void){
     // we sent or received a packet, set the flag
     this->PingPongVarible.operationDone = true;
-}
-
-static void process_wrapper(void* arg){
-    // Solution to pass a non-static function
-    // ref:https://stackoverflow.com/questions/67463464/invalid-use-of-a-non-static-member-function-how-to-pass-a-function-pointer-of
-    reinterpret_cast<LapTimer*>(arg)->PingPongSetFlag();
 }
