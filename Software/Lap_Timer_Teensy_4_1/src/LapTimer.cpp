@@ -6,6 +6,8 @@ constexpr uint8_t kPingTypeReq = 0x10;
 constexpr uint8_t kPingTypeRsp = 0x11;
 // SX126x RX timeout register uses steps of 15.625 µs (see RadioLib SX126x::receive)
 constexpr uint16_t kPingRxTimeoutMs = 300;
+// Extra margin after configured RX timeout so we recover if DIO1 does not fire (chip still times out).
+constexpr uint16_t kPingRxWatchdogMarginMs = 100;
 constexpr uint32_t kRadioAutoRetryPeriodMs = 30000;
 
 inline uint32_t rxTimeoutRawFromMs(uint16_t ms) {
@@ -190,6 +192,7 @@ bool LapTimer::pingMasterIdle(void) const {
 }
 
 void LapTimer::pingMasterEmitSummaryAndStop(void) {
+    this->pingMasterAwaitingRx_ = false;
     uint16_t total = (uint16_t)this->PingVarible.repeat;
     float lossPct = (100.0f * (float)this->PingVarible.lostCount) / (float)total;
     Serial.println(F("[SX1262] Ping: --- summary ---"));
@@ -210,6 +213,30 @@ void LapTimer::pingMasterStartNextPing(void) {
     fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeReq, this->PingVarible.seq);
     this->PingVarible.transmissionState = radio.startTransmit(this->PingVarible.txBuf, this->PingVarible.dataLength);
     this->PingVarible.transmitFlag = true;
+}
+
+void LapTimer::pingMasterFinishLostRound_(int16_t code) {
+    #if !defined(LAP_TIMER_MASTER)
+        (void)code;
+    #else
+        this->pingMasterAwaitingRx_ = false;
+        this->PingVarible.operationDone = false;
+        (void)this->radio.standby();
+
+        this->PingVarible.lostCount++;
+        Serial.print(F("[SX1262] Ping: lost seq "));
+        Serial.print(this->PingVarible.seq);
+        Serial.print(F(" (code "));
+        Serial.print(code);
+        Serial.println(F(")"));
+
+        this->PingVarible.seq++;
+        if (this->PingVarible.seq >= this->PingVarible.repeat) {
+            this->pingMasterEmitSummaryAndStop();
+        } else {
+            this->pingMasterStartNextPing();
+        }
+    #endif
 }
 
 // LoRa link ping (echo) test: master sends `repeat` frames of `dataLength` bytes; slave echoes each frame.
@@ -240,6 +267,7 @@ void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat){
     this->PingVarible.lostCount = 0;
     this->PingVarible.pingComplete = false;
     this->PingVarible.operationDone = false;
+    this->pingMasterAwaitingRx_ = false;
 
     #if defined(LAP_TIMER_MASTER)
         Serial.print(F("[SX1262] Ping master: "));
@@ -267,7 +295,19 @@ void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat){
 
 void LapTimer::PingLoop(void){
     #if defined(LAP_TIMER_MASTER)
-        if (this->PingVarible.pingComplete || !this->PingVarible.operationDone) {
+        if (this->PingVarible.pingComplete) {
+            return;
+        }
+
+        // If DIO1 never fires on RX timeout, IRQ-based wait would hang forever; recover in software.
+        if (this->pingMasterAwaitingRx_ && !this->PingVarible.operationDone) {
+            if ((int32_t)(millis() - this->pingMasterRxDeadlineMs_) >= 0) {
+                this->pingMasterFinishLostRound_(RADIOLIB_ERR_RX_TIMEOUT);
+                return;
+            }
+        }
+
+        if (!this->PingVarible.operationDone) {
             return;
         }
         this->PingVarible.operationDone = false;
@@ -276,22 +316,21 @@ void LapTimer::PingLoop(void){
             if (this->PingVarible.transmissionState != RADIOLIB_ERR_NONE) {
                 Serial.print(F("[SX1262] Ping: TX start failed, code "));
                 Serial.println(this->PingVarible.transmissionState);
-                this->PingVarible.lostCount++;
-                this->PingVarible.seq++;
-                if (this->PingVarible.seq >= this->PingVarible.repeat) {
-                    this->pingMasterEmitSummaryAndStop();
-                } else {
-                    this->pingMasterStartNextPing();
-                }
+                this->pingMasterFinishLostRound_(this->PingVarible.transmissionState);
                 return;
             }
             this->PingVarible.state = radio.startReceive(rxTimeoutRawFromMs(kPingRxTimeoutMs));
             if (this->PingVarible.state != RADIOLIB_ERR_NONE) {
                 Serial.print(F("[SX1262] Ping: startReceive failed, code "));
                 Serial.println(this->PingVarible.state);
+                this->pingMasterFinishLostRound_(this->PingVarible.state);
+                return;
             }
             this->PingVarible.transmitFlag = false;
+            this->pingMasterAwaitingRx_ = true;
+            this->pingMasterRxDeadlineMs_ = millis() + (uint32_t)kPingRxTimeoutMs + (uint32_t)kPingRxWatchdogMarginMs;
         } else {
+            this->pingMasterAwaitingRx_ = false;
             this->PingVarible.state = radio.readData(this->PingVarible.rxBuf, this->PingVarible.dataLength);
             if (this->PingVarible.state == RADIOLIB_ERR_NONE
                 && isValidPingRsp(this->PingVarible.rxBuf, this->PingVarible.dataLength, this->PingVarible.seq)) {
@@ -303,22 +342,16 @@ void LapTimer::PingLoop(void){
                 Serial.print(F(" dBm, SNR "));
                 Serial.print(radio.getSNR());
                 Serial.println(F(" dB"));
+
+                this->PingVarible.seq++;
+                if (this->PingVarible.seq >= this->PingVarible.repeat) {
+                    this->pingMasterEmitSummaryAndStop();
+                    return;
+                }
+                this->pingMasterStartNextPing();
             } else {
-                this->PingVarible.lostCount++;
-                Serial.print(F("[SX1262] Ping: lost seq "));
-                Serial.print(this->PingVarible.seq);
-                Serial.print(F(" (code "));
-                Serial.print(this->PingVarible.state);
-                Serial.println(F(")"));
+                this->pingMasterFinishLostRound_(this->PingVarible.state);
             }
-
-            this->PingVarible.seq++;
-            if (this->PingVarible.seq >= this->PingVarible.repeat) {
-                this->pingMasterEmitSummaryAndStop();
-                return;
-            }
-
-            this->pingMasterStartNextPing();
         }
     #elif defined(LAP_TIMER_SLAVE)
         if (!this->PingVarible.operationDone) {

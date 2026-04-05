@@ -22,6 +22,9 @@ class LapTimer{
     private:
         void pingMasterEmitSummaryAndStop(void);
         void pingMasterStartNextPing(void);
+        void pingMasterFinishLostRound_(int16_t code);
+        bool pingMasterAwaitingRx_ = false;
+        uint32_t pingMasterRxDeadlineMs_ = 0;
         bool radioOk_ = false;
         uint32_t nextRadioAutoRetryMs_ = 0;
         SX1262 radio = new Module(11, A2, A1, A3);  //TODO: correct way to init this
