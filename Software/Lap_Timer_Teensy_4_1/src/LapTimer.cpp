@@ -1,4 +1,5 @@
 #include <LapTimer.h>
+#include "LapTimerClock.h"
 
 namespace {
 
@@ -14,13 +15,18 @@ inline uint32_t rxTimeoutRawFromMs(uint16_t ms) {
     return (uint32_t)((float)ms * 1000.0f / 15.625f);
 }
 
-void fillPingPayload(uint8_t* buf, uint8_t len, uint8_t type, uint8_t seq) {
+void fillPingPayload(uint8_t* buf, uint8_t len, uint8_t type, uint8_t seq, bool stampHeader) {
     if (len < 2) {
         return;
     }
     buf[0] = type;
     buf[1] = seq;
-    for (uint16_t i = 2; i < len; i++) {
+    uint16_t i = 2;
+    if (stampHeader && len >= 2 + LapTimerClock::kTimestampFieldBytes) {
+        (void)LapTimerClock::writeTimestampField(buf + 2, len - 2);
+        i = 2 + (uint16_t)LapTimerClock::kTimestampFieldBytes;
+    }
+    for (; i < len; i++) {
         buf[i] = 0x5A;
     }
 }
@@ -229,7 +235,7 @@ void LapTimer::pingMasterEmitSummaryAndStop(void) {
 }
 
 void LapTimer::pingMasterStartNextPing(void) {
-    fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeReq, this->PingVarible.seq);
+    fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeReq, this->PingVarible.seq, this->PingVarible.stampTimestampHeader);
     this->PingVarible.transmissionState = radio.startTransmit(this->PingVarible.txBuf, this->PingVarible.dataLength);
     this->PingVarible.transmitFlag = true;
 }
@@ -263,7 +269,7 @@ void LapTimer::pingMasterFinishLostRound_(int16_t code) {
 //
 // dataLength: payload bytes per frame (minimum 2: type + sequence).
 // repeat: number of ping attempts (0 is treated as 1).
-void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat){
+void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat, bool stampTimestampHeader){
     if (!this->radioOk_) {
         Serial.println(F("[SX1262] Ping: radio not ready (run: radio init)"));
         return;
@@ -287,6 +293,16 @@ void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat){
     this->PingVarible.pingComplete = false;
     this->PingVarible.operationDone = false;
     this->pingMasterAwaitingRx_ = false;
+    #if defined(LAP_TIMER_MASTER)
+        this->PingVarible.stampTimestampHeader = stampTimestampHeader;
+        if (stampTimestampHeader && dataLength < 2 + LapTimerClock::kTimestampFieldBytes) {
+            Serial.println(F("[SX1262] Ping: timestamp header needs payload >= 25 B; stamp disabled."));
+            this->PingVarible.stampTimestampHeader = false;
+        }
+    #elif defined(LAP_TIMER_SLAVE)
+        (void)stampTimestampHeader;
+        this->PingVarible.stampTimestampHeader = (dataLength >= 2 + LapTimerClock::kTimestampFieldBytes);
+    #endif
 
     #if defined(LAP_TIMER_MASTER)
         Serial.print(F("[SX1262] Ping master: "));
@@ -296,7 +312,7 @@ void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat){
         Serial.print(F(" rounds, "));
         Serial.print(kPingRxTimeoutMs);
         Serial.println(F(" ms RX timeout"));
-        fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeReq, 0);
+        fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeReq, 0, this->PingVarible.stampTimestampHeader);
         this->PingVarible.transmissionState = radio.startTransmit(this->PingVarible.txBuf, this->PingVarible.dataLength);
         this->PingVarible.transmitFlag = true;
     #elif defined(LAP_TIMER_SLAVE)
@@ -389,7 +405,7 @@ void LapTimer::PingLoop(void){
                 Serial.print(F(" dBm, SNR "));
                 Serial.print(radio.getSNR());
                 Serial.println(F(" dB"));
-                fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeRsp, seq);
+                fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeRsp, seq, this->PingVarible.stampTimestampHeader);
                 this->PingVarible.transmissionState = radio.startTransmit(this->PingVarible.txBuf, this->PingVarible.dataLength);
                 this->PingVarible.transmitFlag = true;
             } else {

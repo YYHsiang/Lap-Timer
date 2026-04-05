@@ -1,7 +1,7 @@
 #include <RadioLib.h>
 
-//#define LAP_TIMER_MASTER
-#define LAP_TIMER_SLAVE
+#define LAP_TIMER_MASTER
+//#define LAP_TIMER_SLAVE
 
 class LapTimer{
     public:
@@ -13,7 +13,8 @@ class LapTimer{
         void PingPongInit(void* Dio1Callback);
         void PingPongLoop(void);
         void PingPongSetFlag(void);
-        void PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat);
+        // stampTimestampHeader: if true and dataLength >= 25, bytes [2..24] hold 23-char timestamp (master TX / echoed on slave).
+        void PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat, bool stampTimestampHeader = false);
         void PingLoop(void);
         void PingSetFlag(void);
         // Master: true when no ping session is active (ready for a new PingInit).
@@ -50,6 +51,7 @@ class LapTimer{
             uint16_t okCount;
             uint16_t lostCount;
             bool pingComplete = true; // master: false while a run is in progress; true when idle / finished
+            bool stampTimestampHeader = false;
             uint8_t txBuf[256];
             uint8_t rxBuf[256];
         } PingVarible;

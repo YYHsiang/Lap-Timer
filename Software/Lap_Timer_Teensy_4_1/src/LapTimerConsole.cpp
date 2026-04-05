@@ -1,4 +1,5 @@
 #include "LapTimerConsole.h"
+#include "LapTimerClock.h"
 #include <LapTimer.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +13,10 @@ void LapTimerConsole::begin(LapTimer* lapTimer, void (*dio1Callback)(void)) {
 void LapTimerConsole::printHelp() {
     Serial.println(F("Serial commands (end line with Enter / CR or LF):"));
     Serial.println(F("  ping           run ping (default payload / rounds)"));
+    Serial.println(F("  ping stamp ... optional 23 B datetime in payload (needs len >= 25)"));
     Serial.println(F("  ping <len> <n> payload bytes [2..255], rounds [1..255]"));
+    Serial.println(F("  time           print datetime (YYYY-MM-DD HH:MM:SS.mmm)"));
+    Serial.println(F("  time set Y M D h m s   set clock (local time)"));
     Serial.println(F("  radio init     SX1262 init (4 tries, 500 ms apart; auto every 30 s if fail)"));
     Serial.println(F("  help           show this text"));
 }
@@ -30,6 +34,12 @@ bool LapTimerConsole::lineStartsWith_(const char* line, const char* prefix) {
 
 void LapTimerConsole::tryStartPing_(char* args) {
     args = skipSpaces_(args);
+    bool stamp = false;
+    if (strncmp(args, "stamp", 5) == 0 && (args[5] == '\0' || args[5] == ' ' || args[5] == '\t')) {
+        stamp = true;
+        args += 5;
+        args = skipSpaces_(args);
+    }
     uint8_t len = kDefaultPingPayloadBytes;
     uint8_t rep = kDefaultPingRepeat;
 
@@ -58,7 +68,7 @@ void LapTimerConsole::tryStartPing_(char* args) {
     }
 
     Serial.println(F("[serial] Starting ping..."));
-    lt_->PingInit(dio1_, len, rep);
+    lt_->PingInit(dio1_, len, rep, stamp);
 }
 
 void LapTimerConsole::handleLine_(char* line) {
@@ -69,6 +79,31 @@ void LapTimerConsole::handleLine_(char* line) {
 
     if (lineStartsWith_(line, "help") || lineStartsWith_(line, "?")) {
         printHelp();
+        return;
+    }
+
+    if (strncmp(line, "time", 4) == 0 && (line[4] == '\0' || line[4] == ' ' || line[4] == '\t')) {
+        char* rest = line + 4;
+        rest = skipSpaces_(rest);
+        if (lineStartsWith_(rest, "set")) {
+            rest += 3;
+            rest = skipSpaces_(rest);
+            char* p = rest;
+            long y = strtol(p, &p, 10);
+            long mo = strtol(p, &p, 10);
+            long d = strtol(p, &p, 10);
+            long h = strtol(p, &p, 10);
+            long mi = strtol(p, &p, 10);
+            long s = strtol(p, &p, 10);
+            if (LapTimerClock::setDateTime((int)y, (int)mo, (int)d, (int)h, (int)mi, (int)s)) {
+                Serial.println(F("[serial] Clock set."));
+                LapTimerClock::printNow();
+            } else {
+                Serial.println(F("[serial] Clock set failed (check values / RTC)."));
+            }
+            return;
+        }
+        LapTimerClock::printNow();
         return;
     }
 
