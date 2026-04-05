@@ -35,14 +35,33 @@ bool isValidPingRsp(const uint8_t* buf, uint8_t len, uint8_t expectSeq) {
 
 } // namespace
 
+void LapTimer::configureExternalRfSwitch_(void) {
+    // RF_SW (A0): held HIGH at all times. TX/RX path switching is DIO2 (RadioLib default).
+    static const uint32_t rfswitch_pins[Module::RFSWITCH_MAX_PINS] = {
+        A0, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC
+    };
+    static const Module::RfSwitchMode_t rfswitch_table[] = {
+        { Module::MODE_IDLE, { (uint32_t)HIGH, 0, 0, 0, 0 } },
+        { Module::MODE_RX,   { (uint32_t)HIGH, 0, 0, 0, 0 } },
+        { Module::MODE_TX,   { (uint32_t)HIGH, 0, 0, 0, 0 } },
+        END_OF_MODE_TABLE
+    };
+    this->radio.setRfSwitchTable(rfswitch_pins, rfswitch_table);
+    pinMode(A0, OUTPUT);
+    digitalWrite(A0, HIGH);
+}
+
 void LapTimer::init(void){
     // SX1262 has the following connections:
     // NSS pin:   10
     // DIO1 pin:  A2
     // NRST pin:  A1
     // BUSY pin:  A3
+    // RF_SW pin: A0 (held HIGH; DIO2 handles TX/RX)
     SX1262 _radio = new Module(10, A2, A1, A3);
     this->radio = _radio;
+
+    this->configureExternalRfSwitch_();
 
     (void)initRadioWithRetries();
 }

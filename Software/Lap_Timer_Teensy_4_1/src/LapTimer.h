@@ -1,7 +1,7 @@
 #include <RadioLib.h>
 
-#define LAP_TIMER_MASTER
-//#define LAP_TIMER_SLAVE
+//#define LAP_TIMER_MASTER
+#define LAP_TIMER_SLAVE
 
 class LapTimer{
     public:
@@ -20,6 +20,7 @@ class LapTimer{
         bool pingMasterIdle(void) const;
 
     private:
+        void configureExternalRfSwitch_(void);
         void pingMasterEmitSummaryAndStop(void);
         void pingMasterStartNextPing(void);
         void pingMasterFinishLostRound_(int16_t code);
