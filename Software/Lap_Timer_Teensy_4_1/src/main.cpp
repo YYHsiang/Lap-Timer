@@ -16,14 +16,25 @@ void setup() {
     #if defined(LAP_TIMER_MASTER)
         gLapTimerConsole.begin(&LT, onRadioDio1);
         gLapTimerConsole.printHelp();
-    #elif defined(LAP_TIMER_SLAVE)
-        LT.PingInit(onRadioDio1, LapTimerConsole::kDefaultPingPayloadBytes, LapTimerConsole::kDefaultPingRepeat);
     #endif
 }
 
 void loop() {
+    LT.pollRadioInitAutoRetry();
+
     #if defined(LAP_TIMER_MASTER)
         gLapTimerConsole.poll();
+    #elif defined(LAP_TIMER_SLAVE)
+        static bool slaveEchoArmed = false;
+        if (LT.isRadioReady()) {
+            if (!slaveEchoArmed) {
+                LT.PingInit(onRadioDio1, LapTimerConsole::kDefaultPingPayloadBytes, LapTimerConsole::kDefaultPingRepeat);
+                slaveEchoArmed = true;
+            }
+        } else {
+            slaveEchoArmed = false;
+        }
     #endif
+
     LT.PingLoop();
 }

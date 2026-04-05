@@ -6,6 +6,10 @@
 class LapTimer{
     public:
         void init(void);
+        // Up to 4 attempts (first + 3 retries), 500 ms between failures. Returns true on success.
+        bool initRadioWithRetries(void);
+        void pollRadioInitAutoRetry(void);
+        bool isRadioReady(void) const { return radioOk_; }
         void PingPongInit(void* Dio1Callback);
         void PingPongLoop(void);
         void PingPongSetFlag(void);
@@ -18,6 +22,8 @@ class LapTimer{
     private:
         void pingMasterEmitSummaryAndStop(void);
         void pingMasterStartNextPing(void);
+        bool radioOk_ = false;
+        uint32_t nextRadioAutoRetryMs_ = 0;
         SX1262 radio = new Module(11, A2, A1, A3);  //TODO: correct way to init this
 
         // PingPong()

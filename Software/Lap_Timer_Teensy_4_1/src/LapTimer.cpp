@@ -5,7 +5,8 @@ namespace {
 constexpr uint8_t kPingTypeReq = 0x10;
 constexpr uint8_t kPingTypeRsp = 0x11;
 // SX126x RX timeout register uses steps of 15.625 µs (see RadioLib SX126x::receive)
-constexpr uint16_t kPingRxTimeoutMs = 5000;
+constexpr uint16_t kPingRxTimeoutMs = 300;
+constexpr uint32_t kRadioAutoRetryPeriodMs = 30000;
 
 inline uint32_t rxTimeoutRawFromMs(uint16_t ms) {
     return (uint32_t)((float)ms * 1000.0f / 15.625f);
@@ -41,16 +42,55 @@ void LapTimer::init(void){
     SX1262 _radio = new Module(10, A2, A1, A3);
     this->radio = _radio;
 
-    // initialize SX1262 with default settings
-    Serial.print(F("[SX1262] Initializing ... "));
-    this->PingPongVarible.state = radio.begin();
-    if (this->PingPongVarible.state == RADIOLIB_ERR_NONE) {
-        Serial.println(F("success!"));
-    } else {
+    (void)initRadioWithRetries();
+}
+
+bool LapTimer::initRadioWithRetries(void) {
+    static constexpr uint8_t kNumRetriesAfterFail = 3;
+    static constexpr uint8_t kTotalAttempts = 1 + kNumRetriesAfterFail;
+    static constexpr uint16_t kRetryGapMs = 500;
+
+    for (uint8_t attempt = 0; attempt < kTotalAttempts; attempt++) {
+        if (attempt > 0) {
+            delay(kRetryGapMs);
+        }
+
+        Serial.print(F("[SX1262] Initializing ("));
+        Serial.print(attempt + 1);
+        Serial.print(F("/"));
+        Serial.print(kTotalAttempts);
+        Serial.print(F(") ... "));
+
+        this->PingPongVarible.state = radio.begin();
+        if (this->PingPongVarible.state == RADIOLIB_ERR_NONE) {
+            Serial.println(F("success!"));
+            this->radioOk_ = true;
+            this->nextRadioAutoRetryMs_ = 0;
+            return true;
+        }
+
         Serial.print(F("failed, code "));
         Serial.println(this->PingPongVarible.state);
-        while (true) { delay(10); }
     }
+
+    this->radioOk_ = false;
+    this->nextRadioAutoRetryMs_ = millis() + kRadioAutoRetryPeriodMs;
+    Serial.print(F("[SX1262] Init stopped after retries. Next auto-retry in "));
+    Serial.print(kRadioAutoRetryPeriodMs / 1000);
+    Serial.println(F(" s (or serial: radio init)"));
+    return false;
+}
+
+void LapTimer::pollRadioInitAutoRetry(void) {
+    if (this->radioOk_) {
+        return;
+    }
+    uint32_t now = millis();
+    if ((int32_t)(now - this->nextRadioAutoRetryMs_) < 0) {
+        return;
+    }
+    Serial.println(F("[SX1262] Auto-retry radio init..."));
+    (void)initRadioWithRetries();
 }
 
 void LapTimer::PingPongInit(void* Dio1Callback){
@@ -178,6 +218,11 @@ void LapTimer::pingMasterStartNextPing(void) {
 // dataLength: payload bytes per frame (minimum 2: type + sequence).
 // repeat: number of ping attempts (0 is treated as 1).
 void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat){
+    if (!this->radioOk_) {
+        Serial.println(F("[SX1262] Ping: radio not ready (run: radio init)"));
+        return;
+    }
+
     (void)radio.standby();
     radio.setDio1Action(Dio1Callback);
 

@@ -13,6 +13,7 @@ void LapTimerConsole::printHelp() {
     Serial.println(F("Serial commands (end line with Enter / CR or LF):"));
     Serial.println(F("  ping           run ping (default payload / rounds)"));
     Serial.println(F("  ping <len> <n> payload bytes [2..255], rounds [1..255]"));
+    Serial.println(F("  radio init     SX1262 init (4 tries, 500 ms apart; auto every 30 s if fail)"));
     Serial.println(F("  help           show this text"));
 }
 
@@ -46,6 +47,11 @@ void LapTimerConsole::tryStartPing_(char* args) {
         }
     }
 
+    if (!lt_->isRadioReady()) {
+        Serial.println(F("[serial] Radio not ready. Try: radio init"));
+        return;
+    }
+
     if (!lt_->pingMasterIdle()) {
         Serial.println(F("[serial] Ping already running; wait for summary."));
         return;
@@ -63,6 +69,17 @@ void LapTimerConsole::handleLine_(char* line) {
 
     if (lineStartsWith_(line, "help") || lineStartsWith_(line, "?")) {
         printHelp();
+        return;
+    }
+
+    if (lineStartsWith_(line, "radio")) {
+        char* rest = line + 5;
+        rest = skipSpaces_(rest);
+        if (*rest == '\0' || lineStartsWith_(rest, "init")) {
+            (void)lt_->initRadioWithRetries();
+            return;
+        }
+        Serial.println(F("[serial] Unknown radio subcommand. Use: radio init"));
         return;
     }
 
