@@ -9,8 +9,15 @@ class LapTimer{
         void PingPongInit(void* Dio1Callback);
         void PingPongLoop(void);
         void PingPongSetFlag(void);
+        void PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat);
+        void PingLoop(void);
+        void PingSetFlag(void);
+        // Master: true when no ping session is active (ready for a new PingInit).
+        bool pingMasterIdle(void) const;
 
     private:
+        void pingMasterEmitSummaryAndStop(void);
+        void pingMasterStartNextPing(void);
         SX1262 radio = new Module(11, A2, A1, A3);  //TODO: correct way to init this
 
         // PingPong()
@@ -20,4 +27,20 @@ class LapTimer{
             volatile bool operationDone = false; // flag to indicate that a packet was sent or received
             int state;
         } PingPongVarible;
+
+        // Ping()
+        struct {
+            int transmissionState = RADIOLIB_ERR_NONE; // save transmission states between loops
+            bool transmitFlag = false; // true: last IRQ was TX done; false: last IRQ was RX done
+            volatile bool operationDone = false; // flag to indicate that a packet was sent or received
+            int state;
+            uint8_t dataLength;
+            uint8_t repeat;
+            uint8_t seq;           // current ping index (0 .. repeat-1)
+            uint16_t okCount;
+            uint16_t lostCount;
+            bool pingComplete = true; // master: false while a run is in progress; true when idle / finished
+            uint8_t txBuf[256];
+            uint8_t rxBuf[256];
+        } PingVarible;
     };
