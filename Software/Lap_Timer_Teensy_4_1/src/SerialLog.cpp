@@ -1,6 +1,7 @@
 #include "SerialLog.h"
 
 #include "LapTimerClock.h"
+#include "SettingsStore.h"
 
 #include <ArduinoJson.h>
 #include <TeensyThreads.h>
@@ -33,6 +34,11 @@ void appendTs(JsonDocument& doc) {
     }
 }
 
+void appendDeviceInfo(JsonDocument& doc) {
+    doc["device_code"] = SettingsStore::deviceCode();
+    doc["initialized"] = SettingsStore::initialized();
+}
+
 void enqueueRing(char lines[][kLineCap], size_t cap, size_t& head, size_t& tail, uint32_t& drops, const char* line) {
     size_t next = (head + 1) % cap;
     if (next == tail) {
@@ -45,6 +51,7 @@ void enqueueRing(char lines[][kLineCap], size_t cap, size_t& head, size_t& tail,
 }
 
 void emitDocUsbOnly(JsonDocument& doc) {
+    appendDeviceInfo(doc);
     char line[kLineCap];
     size_t n = serializeJson(doc, line, sizeof(line));
     if (n == 0 || n >= sizeof(line)) {
@@ -56,6 +63,7 @@ void emitDocUsbOnly(JsonDocument& doc) {
 }
 
 void emitDoc(JsonDocument& doc) {
+    appendDeviceInfo(doc);
     char line[kLineCap];
     size_t n = serializeJson(doc, line, sizeof(line));
     if (n == 0 || n >= sizeof(line)) {
@@ -426,6 +434,7 @@ void SerialLog::eventHelp() {
     cmds.add("time | time set Y M D h m s");
     cmds.add("radio init");
     cmds.add("role | role master | role slave");
+    cmds.add("device | init master|slave [force]");
     cmds.add("help");
     emitDoc(doc);
 }
@@ -446,6 +455,27 @@ void SerialLog::eventRoleSet(const char* roleStr) {
     doc["evt"] = "role_set";
     appendTs(doc);
     doc["role"] = roleStr;
+    emitDoc(doc);
+}
+
+void SerialLog::eventDeviceInfo() {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "device";
+    appendTs(doc);
+    emitDoc(doc);
+}
+
+void SerialLog::eventInitFail(const char* reason) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "init_fail";
+    appendTs(doc);
+    if (reason != nullptr && reason[0] != '\0') {
+        doc["msg"] = reason;
+    }
     emitDoc(doc);
 }
 

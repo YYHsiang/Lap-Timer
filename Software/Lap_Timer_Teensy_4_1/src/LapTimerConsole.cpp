@@ -137,6 +137,56 @@ void LapTimerConsole::handleLine_(char* line) {
         return;
     }
 
+    if (lineStartsWith_(line, "device")) {
+        char* rest = line + 6;
+        rest = skipSpaces_(rest);
+        if (*rest == '\0') {
+            SerialLog::eventDeviceInfo();
+            return;
+        }
+        SerialLog::eventSerialUnknown();
+        return;
+    }
+
+    if (lineStartsWith_(line, "init")) {
+        char* rest = line + 4;
+        rest = skipSpaces_(rest);
+        SettingsStore::Role next = SettingsStore::Role::Master;
+        bool force = false;
+        if (lineStartsWith_(rest, "master")) {
+            next = SettingsStore::Role::Master;
+            rest += 6;
+        } else if (lineStartsWith_(rest, "slave")) {
+            next = SettingsStore::Role::Slave;
+            rest += 5;
+        } else {
+            SerialLog::eventInitFail("usage");
+            return;
+        }
+        rest = skipSpaces_(rest);
+        if (*rest != '\0') {
+            if (lineStartsWith_(rest, "force")) {
+                rest += 5;
+                rest = skipSpaces_(rest);
+                if (*rest != '\0') {
+                    SerialLog::eventInitFail("usage");
+                    return;
+                }
+                force = true;
+            } else {
+                SerialLog::eventInitFail("usage");
+                return;
+            }
+        }
+        if (!SettingsStore::initializeAndSave(next, force)) {
+            SerialLog::eventInitFail(SettingsStore::initialized() ? "already_initialized" : "save_failed");
+            return;
+        }
+        SerialLog::eventDeviceInfo();
+        SerialLog::eventRoleSet(SettingsStore::isMaster() ? "master" : "slave");
+        return;
+    }
+
     if (lineStartsWith_(line, "radio")) {
         char* rest = line + 5;
         rest = skipSpaces_(rest);

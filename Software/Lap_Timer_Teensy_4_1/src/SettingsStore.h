@@ -9,18 +9,19 @@ class SettingsStore {
   public:
     enum class Role : uint8_t { Master = 0, Slave = 1 };
 
-    // Mount BUILTIN_SDCARD and load or create /settings.json. Call before SerialLog if desired.
     static bool begin();
 
     static bool sdOk() { return sdOk_; }
     static Role role() { return role_; }
     static bool isMaster() { return role_ == Role::Master; }
     static bool isSlave() { return role_ == Role::Slave; }
+    static const char* uid64() { return uid64_; }
+    static const char* deviceCode() { return deviceCode_; }
+    static bool initialized() { return initialized_; }
 
-    // Write settings.json and update runtime role. Caller must ensure ping is idle when leaving master.
     static bool setRoleAndSave(Role r);
+    static bool initializeAndSave(Role r, bool force = false);
 
-    // Emit settings_default / sd_error / role NDJSON after SerialLog::begin().
     static void emitBootEvents();
 
   private:
@@ -29,7 +30,10 @@ class SettingsStore {
 
     static bool sdOk_;
     static bool usedDefault_;
+    static bool initialized_;
     static Role role_;
+    static char uid64_[17];
+    static char deviceCode_[9];
 };
 
 #endif

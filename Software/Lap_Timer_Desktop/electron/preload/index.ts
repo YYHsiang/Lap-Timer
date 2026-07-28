@@ -1,0 +1,50 @@
+import { contextBridge, ipcRenderer } from 'electron'
+
+export type SerialPortInfo = {
+  path: string
+  manufacturer?: string
+  serialNumber?: string
+}
+
+export type NdjsonEvent = Record<string, unknown>
+export type SerialStatus = {
+  connected: boolean
+  path: string
+  serialNumber?: string
+}
+export type SerialRaw = {
+  comPath: string
+  serialNumber?: string
+  line: string
+}
+
+contextBridge.exposeInMainWorld('lapTimer', {
+  serial: {
+    list: (): Promise<SerialPortInfo[]> => ipcRenderer.invoke('serial:list'),
+    open: (path: string): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('serial:open', path),
+    close: (path?: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('serial:close', path),
+    writeLine: (path: string, cmd: string): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('serial:writeLine', path, cmd),
+    onLine: (cb: (obj: NdjsonEvent) => void): (() => void) => {
+      const handler = (_: unknown, obj: NdjsonEvent) => cb(obj)
+      ipcRenderer.on('serial:line', handler)
+      return () => ipcRenderer.removeListener('serial:line', handler)
+    },
+    onRaw: (cb: (raw: SerialRaw) => void): (() => void) => {
+      const handler = (_: unknown, raw: SerialRaw) => cb(raw)
+      ipcRenderer.on('serial:raw', handler)
+      return () => ipcRenderer.removeListener('serial:raw', handler)
+    },
+    onStatus: (cb: (s: SerialStatus) => void): (() => void) => {
+      const handler = (_: unknown, s: SerialStatus) => cb(s)
+      ipcRenderer.on('serial:status', handler)
+      return () => ipcRenderer.removeListener('serial:status', handler)
+    }
+  },
+  devices: {
+    load: (): Promise<unknown[]> => ipcRenderer.invoke('devices:load'),
+    save: (devices: unknown[]): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke('devices:save', devices)
+  }
+})

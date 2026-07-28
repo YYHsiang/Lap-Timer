@@ -1,0 +1,36 @@
+{
+  "name": "lap-timer-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lap Timer desktop — Tesla-style UI, role-master serial + devices",
+  "main": "out/main/index.js",
+  "engines": {
+    "node": ">=16.18.0"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview"
+  },
+  "dependencies": {
+    "@serialport/parser-readline": "^11.0.1",
+    "react": "^18.3.0",
+    "react-dom": "^18.3.0",
+    "serialport": "^11.0.1",
+    "zustand": "^4.5.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "electron": "^28.3.0",
+    "electron-vite": "^1.0.29",
+    "typescript": "^5.6.0",
+    "vite": "^4.5.0"
+  },
+  "allowScripts": {
+    "electron@28.3.3": true,
+    "esbuild@0.18.20": true,
+    "@serialport/bindings-cpp@11.0.3": true
+  }
+}

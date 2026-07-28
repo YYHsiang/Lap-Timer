@@ -29,3 +29,9 @@ Status\ Report.txt
 
 # Local History for Visual Studio Code
 .history/
+
+# Electron desktop app
+Software/Lap_Timer_Desktop/node_modules/
+Software/Lap_Timer_Desktop/out/
+Software/Lap_Timer_Desktop/dist/
+Software/Lap_Timer_Desktop/.vite/

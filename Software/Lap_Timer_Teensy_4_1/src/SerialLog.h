@@ -21,6 +21,8 @@ class SerialLog {
 
     static void eventRoleBusy();
     static void eventRoleSet(const char* roleStr);
+    static void eventDeviceInfo();
+    static void eventInitFail(const char* reason);
     static void eventSdLogDrop(uint32_t n);
 
     static void eventRadioInitAttempt(uint8_t attempt, uint8_t total, int16_t code);
