@@ -1,7 +1,8 @@
 #include <RadioLib.h>
 
+#if !defined(LAP_TIMER_MASTER) && !defined(LAP_TIMER_SLAVE)
 #define LAP_TIMER_MASTER
-//#define LAP_TIMER_SLAVE
+#endif
 
 class LapTimer{
     public:

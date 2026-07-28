@@ -6,13 +6,16 @@
 #include <stdint.h>
 
 // Millisecond-resolution timestamps for Serial logs and RF payload headers.
-// After `time set`, wall time is a software clock (mktime anchor + millis); else gettimeofday() if available; else uptime.
+// Software clock: default anchor 2026-01-01 00:00:00 local until `time set` replaces it.
 class LapTimerClock {
   public:
     // Fixed-width ASCII field (no null): "YYYY-MM-DD HH:MM:SS.mmm"
     static constexpr size_t kTimestampFieldBytes = 23;
     // Buffer for formatNow() (includes terminating '\0')
     static constexpr size_t kTimestampStrBufMin = 24;
+
+    // Seed default wall time (2026-01-01) if user has not set time; call from setup.
+    static void begin();
 
     // Writes null-terminated datetime string into out (min 24 bytes). Returns true if valid wall time.
     static bool formatNow(char* out, size_t outLen);

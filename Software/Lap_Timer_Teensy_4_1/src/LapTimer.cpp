@@ -1,13 +1,14 @@
 #include <LapTimer.h>
 #include "LapTimerClock.h"
+#include "SerialLog.h"
+
+#include <stdio.h>
 
 namespace {
 
 constexpr uint8_t kPingTypeReq = 0x10;
 constexpr uint8_t kPingTypeRsp = 0x11;
-// SX126x RX timeout register uses steps of 15.625 µs (see RadioLib SX126x::receive)
 constexpr uint16_t kPingRxTimeoutMs = 300;
-// Extra margin after configured RX timeout so we recover if DIO1 does not fire (chip still times out).
 constexpr uint16_t kPingRxWatchdogMarginMs = 100;
 constexpr uint32_t kRadioAutoRetryPeriodMs = 30000;
 
@@ -42,7 +43,6 @@ bool isValidPingRsp(const uint8_t* buf, uint8_t len, uint8_t expectSeq) {
 } // namespace
 
 void LapTimer::configureExternalRfSwitch_(void) {
-    // RF_SW (A0): held HIGH at all times. TX/RX path switching is DIO2 (RadioLib default).
     static const uint32_t rfswitch_pins[Module::RFSWITCH_MAX_PINS] = {
         A0, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC
     };
@@ -57,13 +57,7 @@ void LapTimer::configureExternalRfSwitch_(void) {
     digitalWrite(A0, HIGH);
 }
 
-void LapTimer::init(void){
-    // SX1262 has the following connections:
-    // NSS pin:   10
-    // DIO1 pin:  A2
-    // NRST pin:  A1
-    // BUSY pin:  A3
-    // RF_SW pin: A0 (held HIGH; DIO2 handles TX/RX)
+void LapTimer::init(void) {
     SX1262 _radio = new Module(10, A2, A1, A3);
     this->radio = _radio;
 
@@ -82,29 +76,18 @@ bool LapTimer::initRadioWithRetries(void) {
             delay(kRetryGapMs);
         }
 
-        Serial.print(F("[SX1262] Initializing ("));
-        Serial.print(attempt + 1);
-        Serial.print(F("/"));
-        Serial.print(kTotalAttempts);
-        Serial.print(F(") ... "));
-
         this->PingPongVarible.state = radio.begin();
+        SerialLog::eventRadioInitAttempt(attempt + 1, kTotalAttempts, (int16_t)this->PingPongVarible.state);
         if (this->PingPongVarible.state == RADIOLIB_ERR_NONE) {
-            Serial.println(F("success!"));
             this->radioOk_ = true;
             this->nextRadioAutoRetryMs_ = 0;
             return true;
         }
-
-        Serial.print(F("failed, code "));
-        Serial.println(this->PingPongVarible.state);
     }
 
     this->radioOk_ = false;
     this->nextRadioAutoRetryMs_ = millis() + kRadioAutoRetryPeriodMs;
-    Serial.print(F("[SX1262] Init stopped after retries. Next auto-retry in "));
-    Serial.print(kRadioAutoRetryPeriodMs / 1000);
-    Serial.println(F(" s (or serial: radio init)"));
+    SerialLog::eventRadioInitStopped(kRadioAutoRetryPeriodMs / 1000);
     return false;
 }
 
@@ -116,95 +99,68 @@ void LapTimer::pollRadioInitAutoRetry(void) {
     if ((int32_t)(now - this->nextRadioAutoRetryMs_) < 0) {
         return;
     }
-    Serial.println(F("[SX1262] Auto-retry radio init..."));
+    SerialLog::eventRadioAutoRetry();
     (void)initRadioWithRetries();
 }
 
-void LapTimer::PingPongInit(void* Dio1Callback){
-    // set the function that will be called
-    // when new packet is received
+void LapTimer::PingPongInit(void* Dio1Callback) {
     radio.setDio1Action(Dio1Callback);
 
     #if defined(LAP_TIMER_MASTER)
-        // send the first packet on this node
-        Serial.print(F("[SX1262] Sending first packet ... "));
+        SerialLog::eventMsg("sx1262_tx_first", "start");
         this->PingPongVarible.transmissionState = radio.startTransmit("Hello World!");
         this->PingPongVarible.transmitFlag = true;
     #else
-        // start listening for LoRa packets on this node
-        Serial.print(F("[SX1262] Starting to listen ... "));
+        SerialLog::eventMsg("sx1262_listen", "start");
         this->PingPongVarible.state = radio.startReceive();
         if (this->PingPongVarible.state == RADIOLIB_ERR_NONE) {
-        Serial.println(F("success!"));
+            SerialLog::eventMsg("sx1262_listen", "ok");
         } else {
-        Serial.print(F("failed, code "));
-        Serial.println(this->PingPongVarible.state);
-        while (true) { delay(10); }
+            SerialLog::eventMsgInt("sx1262_listen_fail", "code", this->PingPongVarible.state);
+            while (true) {
+                delay(10);
+            }
         }
     #endif
 }
-void LapTimer::PingPongLoop(void){
-    // check if the previous operation finished
-    if(this->PingPongVarible.operationDone) {
-        // reset flag
+
+void LapTimer::PingPongLoop(void) {
+    if (this->PingPongVarible.operationDone) {
         this->PingPongVarible.operationDone = false;
 
-        if(this->PingPongVarible.transmitFlag) {
-        // the previous operation was transmission, listen for response
-        // print the result
-        if (this->PingPongVarible.transmissionState == RADIOLIB_ERR_NONE) {
-            // packet was successfully sent
-            Serial.println(F("transmission finished!"));
+        if (this->PingPongVarible.transmitFlag) {
+            if (this->PingPongVarible.transmissionState == RADIOLIB_ERR_NONE) {
+                SerialLog::eventMsg("sx1262_tx", "done");
+            } else {
+                SerialLog::eventMsgInt("sx1262_tx_fail", "code", this->PingPongVarible.transmissionState);
+            }
+
+            radio.startReceive();
+            this->PingPongVarible.transmitFlag = false;
 
         } else {
-            Serial.print(F("failed, code "));
-            Serial.println(this->PingPongVarible.transmissionState);
+            String str;
+            this->PingPongVarible.state = radio.readData(str);
 
+            if (this->PingPongVarible.state == RADIOLIB_ERR_NONE) {
+                SerialLog::eventMsg("sx1262_rx", "packet");
+                SerialLog::eventMsg("sx1262_rx_data", str.c_str());
+                SerialLog::eventMsgInt("sx1262_rssi", "dbm", (int32_t)radio.getRSSI());
+                char snrbuf[20];
+                snprintf(snrbuf, sizeof(snrbuf), "%.1f", (double)radio.getSNR());
+                SerialLog::eventMsg("sx1262_snr", snrbuf);
+            }
+
+            delay(1000);
+
+            SerialLog::eventMsg("sx1262_tx", "another");
+            this->PingPongVarible.transmissionState = radio.startTransmit("Hello World!");
+            this->PingPongVarible.transmitFlag = true;
         }
-
-        // listen for response
-        radio.startReceive();
-        this->PingPongVarible.transmitFlag = false;
-
-        } else {
-        // the previous operation was reception
-        // print data and send another packet
-        String str;
-        this->PingPongVarible.state = radio.readData(str);
-
-        if (this->PingPongVarible.state == RADIOLIB_ERR_NONE) {
-            // packet was successfully received
-            Serial.println(F("[SX1262] Received packet!"));
-
-            // print data of the packet
-            Serial.print(F("[SX1262] Data:\t\t"));
-            Serial.println(str);
-
-            // print RSSI (Received Signal Strength Indicator)
-            Serial.print(F("[SX1262] RSSI:\t\t"));
-            Serial.print(radio.getRSSI());
-            Serial.println(F(" dBm"));
-
-            // print SNR (Signal-to-Noise Ratio)
-            Serial.print(F("[SX1262] SNR:\t\t"));
-            Serial.print(radio.getSNR());
-            Serial.println(F(" dB"));
-
-        }
-
-        // wait a second before transmitting again
-        delay(1000);
-
-        // send another one
-        Serial.print(F("[SX1262] Sending another packet ... "));
-        this->PingPongVarible.transmissionState = radio.startTransmit("Hello World!");
-        this->PingPongVarible.transmitFlag = true;
-        }
-    
     }
 }
-void LapTimer::PingPongSetFlag(void){
-    // we sent or received a packet, set the flag
+
+void LapTimer::PingPongSetFlag(void) {
     this->PingPongVarible.operationDone = true;
 }
 
@@ -220,16 +176,7 @@ void LapTimer::pingMasterEmitSummaryAndStop(void) {
     this->pingMasterAwaitingRx_ = false;
     uint16_t total = (uint16_t)this->PingVarible.repeat;
     float lossPct = (100.0f * (float)this->PingVarible.lostCount) / (float)total;
-    Serial.println(F("[SX1262] Ping: --- summary ---"));
-    Serial.print(F("  rounds: "));
-    Serial.println(total);
-    Serial.print(F("  OK:   "));
-    Serial.println(this->PingVarible.okCount);
-    Serial.print(F("  lost: "));
-    Serial.print(this->PingVarible.lostCount);
-    Serial.print(F(" ("));
-    Serial.print(lossPct, 1);
-    Serial.println(F("% loss)"));
+    SerialLog::eventPingSummary(total, this->PingVarible.okCount, this->PingVarible.lostCount, lossPct);
     this->PingVarible.pingComplete = true;
     (void)radio.standby();
 }
@@ -249,11 +196,7 @@ void LapTimer::pingMasterFinishLostRound_(int16_t code) {
         (void)this->radio.standby();
 
         this->PingVarible.lostCount++;
-        Serial.print(F("[SX1262] Ping: lost seq "));
-        Serial.print(this->PingVarible.seq);
-        Serial.print(F(" (code "));
-        Serial.print(code);
-        Serial.println(F(")"));
+        SerialLog::eventPingLost(this->PingVarible.seq, code);
 
         this->PingVarible.seq++;
         if (this->PingVarible.seq >= this->PingVarible.repeat) {
@@ -264,14 +207,9 @@ void LapTimer::pingMasterFinishLostRound_(int16_t code) {
     #endif
 }
 
-// LoRa link ping (echo) test: master sends `repeat` frames of `dataLength` bytes; slave echoes each frame.
-// Packet loss = failed round-trips / repeat. Uses the same non-blocking DIO1 pattern as PingPong.
-//
-// dataLength: payload bytes per frame (minimum 2: type + sequence).
-// repeat: number of ping attempts (0 is treated as 1).
-void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat, bool stampTimestampHeader){
+void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat, bool stampTimestampHeader) {
     if (!this->radioOk_) {
-        Serial.println(F("[SX1262] Ping: radio not ready (run: radio init)"));
+        SerialLog::eventPingRadioNotReady();
         return;
     }
 
@@ -296,7 +234,7 @@ void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat, 
     #if defined(LAP_TIMER_MASTER)
         this->PingVarible.stampTimestampHeader = stampTimestampHeader;
         if (stampTimestampHeader && dataLength < 2 + LapTimerClock::kTimestampFieldBytes) {
-            Serial.println(F("[SX1262] Ping: timestamp header needs payload >= 25 B; stamp disabled."));
+            SerialLog::eventPingStampDisabled();
             this->PingVarible.stampTimestampHeader = false;
         }
     #elif defined(LAP_TIMER_SLAVE)
@@ -305,36 +243,26 @@ void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat, 
     #endif
 
     #if defined(LAP_TIMER_MASTER)
-        Serial.print(F("[SX1262] Ping master: "));
-        Serial.print(dataLength);
-        Serial.print(F(" B/frame, "));
-        Serial.print(repeat);
-        Serial.print(F(" rounds, "));
-        Serial.print(kPingRxTimeoutMs);
-        Serial.println(F(" ms RX timeout"));
+        SerialLog::eventPingConfig(dataLength, repeat, kPingRxTimeoutMs, this->PingVarible.stampTimestampHeader);
         fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeReq, 0, this->PingVarible.stampTimestampHeader);
         this->PingVarible.transmissionState = radio.startTransmit(this->PingVarible.txBuf, this->PingVarible.dataLength);
         this->PingVarible.transmitFlag = true;
     #elif defined(LAP_TIMER_SLAVE)
-        Serial.print(F("[SX1262] Ping echo slave: "));
-        Serial.print(dataLength);
-        Serial.println(F(" B/frame (match master `ping <len>`; slave has no round count)"));
+        SerialLog::eventPingEchoSlaveConfig(dataLength);
         this->PingVarible.transmitFlag = false;
         this->PingVarible.state = radio.startReceive();
         if (this->PingVarible.state != RADIOLIB_ERR_NONE) {
-            Serial.print(F("[SX1262] Ping: startReceive failed, code "));
-            Serial.println(this->PingVarible.state);
+            SerialLog::eventPingEchoRxStartFail(this->PingVarible.state);
         }
     #endif
 }
 
-void LapTimer::PingLoop(void){
+void LapTimer::PingLoop(void) {
     #if defined(LAP_TIMER_MASTER)
         if (this->PingVarible.pingComplete) {
             return;
         }
 
-        // If DIO1 never fires on RX timeout, IRQ-based wait would hang forever; recover in software.
         if (this->pingMasterAwaitingRx_ && !this->PingVarible.operationDone) {
             if ((int32_t)(millis() - this->pingMasterRxDeadlineMs_) >= 0) {
                 this->pingMasterFinishLostRound_(RADIOLIB_ERR_RX_TIMEOUT);
@@ -349,15 +277,13 @@ void LapTimer::PingLoop(void){
 
         if (this->PingVarible.transmitFlag) {
             if (this->PingVarible.transmissionState != RADIOLIB_ERR_NONE) {
-                Serial.print(F("[SX1262] Ping: TX start failed, code "));
-                Serial.println(this->PingVarible.transmissionState);
+                SerialLog::eventPingTxFail(this->PingVarible.transmissionState);
                 this->pingMasterFinishLostRound_(this->PingVarible.transmissionState);
                 return;
             }
             this->PingVarible.state = radio.startReceive(rxTimeoutRawFromMs(kPingRxTimeoutMs));
             if (this->PingVarible.state != RADIOLIB_ERR_NONE) {
-                Serial.print(F("[SX1262] Ping: startReceive failed, code "));
-                Serial.println(this->PingVarible.state);
+                SerialLog::eventPingRxSetupFail(this->PingVarible.state);
                 this->pingMasterFinishLostRound_(this->PingVarible.state);
                 return;
             }
@@ -370,13 +296,7 @@ void LapTimer::PingLoop(void){
             if (this->PingVarible.state == RADIOLIB_ERR_NONE
                 && isValidPingRsp(this->PingVarible.rxBuf, this->PingVarible.dataLength, this->PingVarible.seq)) {
                 this->PingVarible.okCount++;
-                Serial.print(F("[SX1262] Ping: OK seq "));
-                Serial.print(this->PingVarible.seq);
-                Serial.print(F(" RSSI "));
-                Serial.print(radio.getRSSI());
-                Serial.print(F(" dBm, SNR "));
-                Serial.print(radio.getSNR());
-                Serial.println(F(" dB"));
+                SerialLog::eventPingOk(this->PingVarible.seq, radio.getRSSI(), radio.getSNR());
 
                 this->PingVarible.seq++;
                 if (this->PingVarible.seq >= this->PingVarible.repeat) {
@@ -398,44 +318,33 @@ void LapTimer::PingLoop(void){
             this->PingVarible.state = radio.readData(this->PingVarible.rxBuf, this->PingVarible.dataLength);
             if (this->PingVarible.state == RADIOLIB_ERR_NONE && isValidPingReq(this->PingVarible.rxBuf, this->PingVarible.dataLength)) {
                 uint8_t seq = this->PingVarible.rxBuf[1];
-                Serial.print(F("[SX1262] Ping echo: RX req seq "));
-                Serial.print(seq);
-                Serial.print(F(" RSSI "));
-                Serial.print(radio.getRSSI());
-                Serial.print(F(" dBm, SNR "));
-                Serial.print(radio.getSNR());
-                Serial.println(F(" dB"));
+                SerialLog::eventPingEchoRx(seq, radio.getRSSI(), radio.getSNR());
                 fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeRsp, seq, this->PingVarible.stampTimestampHeader);
                 this->PingVarible.transmissionState = radio.startTransmit(this->PingVarible.txBuf, this->PingVarible.dataLength);
                 this->PingVarible.transmitFlag = true;
             } else {
                 if (this->PingVarible.state != RADIOLIB_ERR_NONE) {
-                    Serial.print(F("[SX1262] Ping echo: RX error, code "));
-                    Serial.println(this->PingVarible.state);
+                    SerialLog::eventPingEchoRxError(this->PingVarible.state);
                 } else {
-                    Serial.println(F("[SX1262] Ping echo: ignored non-ping frame"));
+                    SerialLog::eventPingEchoIgnored();
                 }
                 this->PingVarible.state = radio.startReceive();
             }
         } else {
             if (this->PingVarible.transmissionState == RADIOLIB_ERR_NONE) {
-                Serial.print(F("[SX1262] Ping echo: TX pong seq "));
-                Serial.println(this->PingVarible.rxBuf[1]);
+                SerialLog::eventPingEchoTx(this->PingVarible.rxBuf[1]);
             } else {
-                Serial.print(F("[SX1262] Ping echo: TX failed, code "));
-                Serial.println(this->PingVarible.transmissionState);
+                SerialLog::eventPingEchoTxFail(this->PingVarible.transmissionState);
             }
             this->PingVarible.transmitFlag = false;
             this->PingVarible.state = radio.startReceive();
             if (this->PingVarible.state != RADIOLIB_ERR_NONE) {
-                Serial.print(F("[SX1262] Ping echo: startReceive failed, code "));
-                Serial.println(this->PingVarible.state);
+                SerialLog::eventPingEchoRxStartFail(this->PingVarible.state);
             }
         }
     #endif
 }
 
-void LapTimer::PingSetFlag(void){
-    // we sent or received a packet, set the flag
+void LapTimer::PingSetFlag(void) {
     this->PingVarible.operationDone = true;
 }

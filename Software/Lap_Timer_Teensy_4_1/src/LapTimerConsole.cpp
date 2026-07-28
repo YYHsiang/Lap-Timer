@@ -1,5 +1,7 @@
 #include "LapTimerConsole.h"
 #include "LapTimerClock.h"
+#include "RadioCommands.h"
+#include "SerialLog.h"
 #include <LapTimer.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,14 +13,7 @@ void LapTimerConsole::begin(LapTimer* lapTimer, void (*dio1Callback)(void)) {
 }
 
 void LapTimerConsole::printHelp() {
-    Serial.println(F("Serial commands (end line with Enter / CR or LF):"));
-    Serial.println(F("  ping           run ping (default payload / rounds)"));
-    Serial.println(F("  ping stamp ... optional 23 B datetime in payload (needs len >= 25)"));
-    Serial.println(F("  ping <len> <n> payload bytes [2..255], rounds [1..255]"));
-    Serial.println(F("  time           print datetime (YYYY-MM-DD HH:MM:SS.mmm)"));
-    Serial.println(F("  time set Y M D h m s   set clock (local time)"));
-    Serial.println(F("  radio init     SX1262 init (4 tries, 500 ms apart; auto every 30 s if fail)"));
-    Serial.println(F("  help           show this text"));
+    SerialLog::eventHelp();
 }
 
 char* LapTimerConsole::skipSpaces_(char* s) {
@@ -58,17 +53,19 @@ void LapTimerConsole::tryStartPing_(char* args) {
     }
 
     if (!lt_->isRadioReady()) {
-        Serial.println(F("[serial] Radio not ready. Try: radio init"));
+        SerialLog::eventSerialRadioNotReady();
         return;
     }
 
     if (!lt_->pingMasterIdle()) {
-        Serial.println(F("[serial] Ping already running; wait for summary."));
+        SerialLog::eventSerialPingBusy();
         return;
     }
 
-    Serial.println(F("[serial] Starting ping..."));
-    lt_->PingInit(dio1_, len, rep, stamp);
+    SerialLog::eventSerialStartingPing();
+    if (!RadioCommands::pushPing(len, rep, stamp)) {
+        SerialLog::eventRadioCmdDropped();
+    }
 }
 
 void LapTimerConsole::handleLine_(char* line) {
@@ -96,10 +93,10 @@ void LapTimerConsole::handleLine_(char* line) {
             long mi = strtol(p, &p, 10);
             long s = strtol(p, &p, 10);
             if (LapTimerClock::setDateTime((int)y, (int)mo, (int)d, (int)h, (int)mi, (int)s)) {
-                Serial.println(F("[serial] Clock set."));
+                SerialLog::eventClockSetOk();
                 LapTimerClock::printNow();
             } else {
-                Serial.println(F("[serial] Clock set failed (check values / RTC)."));
+                SerialLog::eventClockSetFail();
             }
             return;
         }
@@ -111,24 +108,26 @@ void LapTimerConsole::handleLine_(char* line) {
         char* rest = line + 5;
         rest = skipSpaces_(rest);
         if (*rest == '\0' || lineStartsWith_(rest, "init")) {
-            (void)lt_->initRadioWithRetries();
+            if (!RadioCommands::pushInit()) {
+                SerialLog::eventRadioCmdDropped();
+            }
             return;
         }
-        Serial.println(F("[serial] Unknown radio subcommand. Use: radio init"));
+        SerialLog::eventSerialRadioSubUnknown();
         return;
     }
 
     if (lineStartsWith_(line, "ping")) {
         char* rest = line + 4;
         if (*rest != '\0' && *rest != ' ' && *rest != '\t') {
-            Serial.println(F("[serial] Unknown command. Try: help"));
+            SerialLog::eventSerialUnknown();
             return;
         }
         tryStartPing_(rest);
         return;
     }
 
-    Serial.println(F("[serial] Unknown command. Try: help"));
+    SerialLog::eventSerialUnknown();
 }
 
 void LapTimerConsole::flushLine_() {
@@ -170,7 +169,7 @@ void LapTimerConsole::poll() {
             } else {
                 lineLen_ = 0;
                 Serial.println();
-                Serial.println(F("[serial] Line too long (ignored)."));
+                SerialLog::eventSerialLineTooLong();
             }
             continue;
         }
