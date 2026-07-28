@@ -3,7 +3,9 @@
 #include "LapTimerClock.h"
 #include "LapTimerConsole.h"
 #include "RadioCommands.h"
+#include "SdLog.h"
 #include "SerialLog.h"
+#include "SettingsStore.h"
 
 LapTimer LT;
 LapTimerConsole gLapTimerConsole;
@@ -13,11 +15,19 @@ void onRadioDio1(void) {
 }
 
 void threadRadio(void* /*arg*/) {
+    static bool slaveEchoArmed = false;
+    static SettingsStore::Role lastRole = SettingsStore::Role::Master;
+
     for (;;) {
+        SettingsStore::Role role = SettingsStore::role();
+        if (role != lastRole) {
+            slaveEchoArmed = false;
+            lastRole = role;
+        }
+
         LT.pollRadioInitAutoRetry();
 
-        #if defined(LAP_TIMER_SLAVE)
-            static bool slaveEchoArmed = false;
+        if (SettingsStore::isSlave()) {
             if (LT.isRadioReady()) {
                 if (!slaveEchoArmed) {
                     LT.PingInit(onRadioDio1, LapTimerConsole::kDefaultPingPayloadBytes, LapTimerConsole::kDefaultPingRepeat);
@@ -26,7 +36,9 @@ void threadRadio(void* /*arg*/) {
             } else {
                 slaveEchoArmed = false;
             }
-        #endif
+        } else {
+            slaveEchoArmed = false;
+        }
 
         RadioCommands::drainAll();
         LT.PingLoop();
@@ -37,9 +49,14 @@ void threadRadio(void* /*arg*/) {
 void threadSerial(void* /*arg*/) {
     for (;;) {
         SerialLog::flush();
-        #if defined(LAP_TIMER_MASTER)
-            gLapTimerConsole.poll();
-        #endif
+        gLapTimerConsole.poll();
+        threads.yield();
+    }
+}
+
+void threadSdLog(void* /*arg*/) {
+    for (;;) {
+        SdLog::flush();
         threads.yield();
     }
 }
@@ -47,21 +64,32 @@ void threadSerial(void* /*arg*/) {
 void setup() {
     Serial.begin(115200);
 
+    (void)SettingsStore::begin();
+
     LapTimerClock::begin();
     SerialLog::begin();
+    SettingsStore::emitBootEvents();
+    SdLog::begin();
 
     LT.init();
 
     RadioCommands::begin(&LT, onRadioDio1);
-
-    #if defined(LAP_TIMER_MASTER)
-        gLapTimerConsole.begin(&LT, onRadioDio1);
-        gLapTimerConsole.printHelp();
-    #endif
+    gLapTimerConsole.begin(&LT, onRadioDio1);
+    gLapTimerConsole.printHelp();
 
     threads.setSliceMillis(2);
-    threads.addThread(threadRadio, nullptr, 10240);
-    threads.addThread(threadSerial, nullptr, 8192);
+    int idRadio = threads.addThread(threadRadio, nullptr, 10240);
+    int idSerial = threads.addThread(threadSerial, nullptr, 8192);
+    int idSd = threads.addThread(threadSdLog, nullptr, 8192);
+    if (idRadio >= 0) {
+        threads.setTimeSlice(idRadio, 4);
+    }
+    if (idSerial >= 0) {
+        threads.setTimeSlice(idSerial, 2);
+    }
+    if (idSd >= 0) {
+        threads.setTimeSlice(idSd, 1);
+    }
 }
 
 void loop() {

@@ -11,7 +11,17 @@ class SerialLog {
     static constexpr int kSchemaVersion = 1;
 
     static void begin();
+    // Drain USB ring to Serial (serial thread only).
     static void flush();
+    // Pop one line from SD ring into out (null-terminated). Returns false if empty.
+    // outCap must be >= line capacity used by SerialLog (256).
+    static bool popSdLine(char* out, size_t outCap);
+    // Take and clear SD drop count (for USB-only sd_log_drop events).
+    static uint32_t takeSdDropCount();
+
+    static void eventRoleBusy();
+    static void eventRoleSet(const char* roleStr);
+    static void eventSdLogDrop(uint32_t n);
 
     static void eventRadioInitAttempt(uint8_t attempt, uint8_t total, int16_t code);
     static void eventRadioInitStopped(uint32_t nextRetrySec);

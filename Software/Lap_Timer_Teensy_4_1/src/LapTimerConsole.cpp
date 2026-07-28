@@ -2,6 +2,7 @@
 #include "LapTimerClock.h"
 #include "RadioCommands.h"
 #include "SerialLog.h"
+#include "SettingsStore.h"
 #include <LapTimer.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,11 @@ bool LapTimerConsole::lineStartsWith_(const char* line, const char* prefix) {
 }
 
 void LapTimerConsole::tryStartPing_(char* args) {
+    if (!SettingsStore::isMaster()) {
+        SerialLog::eventMsg("serial_ping_slave", "ping is master-only");
+        return;
+    }
+
     args = skipSpaces_(args);
     bool stamp = false;
     if (strncmp(args, "stamp", 5) == 0 && (args[5] == '\0' || args[5] == ' ' || args[5] == '\t')) {
@@ -101,6 +107,33 @@ void LapTimerConsole::handleLine_(char* line) {
             return;
         }
         LapTimerClock::printNow();
+        return;
+    }
+
+    if (lineStartsWith_(line, "role")) {
+        char* rest = line + 4;
+        rest = skipSpaces_(rest);
+        if (*rest == '\0') {
+            SerialLog::eventMsg("role", SettingsStore::isMaster() ? "master" : "slave");
+            return;
+        }
+        SettingsStore::Role next = SettingsStore::Role::Master;
+        if (lineStartsWith_(rest, "master")) {
+            next = SettingsStore::Role::Master;
+        } else if (lineStartsWith_(rest, "slave")) {
+            next = SettingsStore::Role::Slave;
+        } else {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+
+        if (SettingsStore::isMaster() && next == SettingsStore::Role::Slave && !lt_->pingMasterIdle()) {
+            SerialLog::eventRoleBusy();
+            return;
+        }
+
+        (void)SettingsStore::setRoleAndSave(next);
+        SerialLog::eventRoleSet(SettingsStore::isMaster() ? "master" : "slave");
         return;
     }
 

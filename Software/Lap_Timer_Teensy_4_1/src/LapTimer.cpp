@@ -1,6 +1,7 @@
 #include <LapTimer.h>
 #include "LapTimerClock.h"
 #include "SerialLog.h"
+#include "SettingsStore.h"
 
 #include <stdio.h>
 
@@ -106,11 +107,11 @@ void LapTimer::pollRadioInitAutoRetry(void) {
 void LapTimer::PingPongInit(void* Dio1Callback) {
     radio.setDio1Action(Dio1Callback);
 
-    #if defined(LAP_TIMER_MASTER)
+    if (SettingsStore::isMaster()) {
         SerialLog::eventMsg("sx1262_tx_first", "start");
         this->PingPongVarible.transmissionState = radio.startTransmit("Hello World!");
         this->PingPongVarible.transmitFlag = true;
-    #else
+    } else {
         SerialLog::eventMsg("sx1262_listen", "start");
         this->PingPongVarible.state = radio.startReceive();
         if (this->PingPongVarible.state == RADIOLIB_ERR_NONE) {
@@ -121,7 +122,7 @@ void LapTimer::PingPongInit(void* Dio1Callback) {
                 delay(10);
             }
         }
-    #endif
+    }
 }
 
 void LapTimer::PingPongLoop(void) {
@@ -165,11 +166,10 @@ void LapTimer::PingPongSetFlag(void) {
 }
 
 bool LapTimer::pingMasterIdle(void) const {
-    #if defined(LAP_TIMER_MASTER)
-        return this->PingVarible.pingComplete;
-    #else
+    if (!SettingsStore::isMaster()) {
         return true;
-    #endif
+    }
+    return this->PingVarible.pingComplete;
 }
 
 void LapTimer::pingMasterEmitSummaryAndStop(void) {
@@ -188,23 +188,23 @@ void LapTimer::pingMasterStartNextPing(void) {
 }
 
 void LapTimer::pingMasterFinishLostRound_(int16_t code) {
-    #if !defined(LAP_TIMER_MASTER)
+    if (!SettingsStore::isMaster()) {
         (void)code;
-    #else
-        this->pingMasterAwaitingRx_ = false;
-        this->PingVarible.operationDone = false;
-        (void)this->radio.standby();
+        return;
+    }
+    this->pingMasterAwaitingRx_ = false;
+    this->PingVarible.operationDone = false;
+    (void)this->radio.standby();
 
-        this->PingVarible.lostCount++;
-        SerialLog::eventPingLost(this->PingVarible.seq, code);
+    this->PingVarible.lostCount++;
+    SerialLog::eventPingLost(this->PingVarible.seq, code);
 
-        this->PingVarible.seq++;
-        if (this->PingVarible.seq >= this->PingVarible.repeat) {
-            this->pingMasterEmitSummaryAndStop();
-        } else {
-            this->pingMasterStartNextPing();
-        }
-    #endif
+    this->PingVarible.seq++;
+    if (this->PingVarible.seq >= this->PingVarible.repeat) {
+        this->pingMasterEmitSummaryAndStop();
+    } else {
+        this->pingMasterStartNextPing();
+    }
 }
 
 void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat, bool stampTimestampHeader) {
@@ -231,34 +231,31 @@ void LapTimer::PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat, 
     this->PingVarible.pingComplete = false;
     this->PingVarible.operationDone = false;
     this->pingMasterAwaitingRx_ = false;
-    #if defined(LAP_TIMER_MASTER)
+
+    if (SettingsStore::isMaster()) {
         this->PingVarible.stampTimestampHeader = stampTimestampHeader;
         if (stampTimestampHeader && dataLength < 2 + LapTimerClock::kTimestampFieldBytes) {
             SerialLog::eventPingStampDisabled();
             this->PingVarible.stampTimestampHeader = false;
         }
-    #elif defined(LAP_TIMER_SLAVE)
-        (void)stampTimestampHeader;
-        this->PingVarible.stampTimestampHeader = (dataLength >= 2 + LapTimerClock::kTimestampFieldBytes);
-    #endif
-
-    #if defined(LAP_TIMER_MASTER)
         SerialLog::eventPingConfig(dataLength, repeat, kPingRxTimeoutMs, this->PingVarible.stampTimestampHeader);
         fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeReq, 0, this->PingVarible.stampTimestampHeader);
         this->PingVarible.transmissionState = radio.startTransmit(this->PingVarible.txBuf, this->PingVarible.dataLength);
         this->PingVarible.transmitFlag = true;
-    #elif defined(LAP_TIMER_SLAVE)
+    } else {
+        (void)stampTimestampHeader;
+        this->PingVarible.stampTimestampHeader = (dataLength >= 2 + LapTimerClock::kTimestampFieldBytes);
         SerialLog::eventPingEchoSlaveConfig(dataLength);
         this->PingVarible.transmitFlag = false;
         this->PingVarible.state = radio.startReceive();
         if (this->PingVarible.state != RADIOLIB_ERR_NONE) {
             SerialLog::eventPingEchoRxStartFail(this->PingVarible.state);
         }
-    #endif
+    }
 }
 
 void LapTimer::PingLoop(void) {
-    #if defined(LAP_TIMER_MASTER)
+    if (SettingsStore::isMaster()) {
         if (this->PingVarible.pingComplete) {
             return;
         }
@@ -308,41 +305,43 @@ void LapTimer::PingLoop(void) {
                 this->pingMasterFinishLostRound_(this->PingVarible.state);
             }
         }
-    #elif defined(LAP_TIMER_SLAVE)
-        if (!this->PingVarible.operationDone) {
-            return;
-        }
-        this->PingVarible.operationDone = false;
+        return;
+    }
 
-        if (!this->PingVarible.transmitFlag) {
-            this->PingVarible.state = radio.readData(this->PingVarible.rxBuf, this->PingVarible.dataLength);
-            if (this->PingVarible.state == RADIOLIB_ERR_NONE && isValidPingReq(this->PingVarible.rxBuf, this->PingVarible.dataLength)) {
-                uint8_t seq = this->PingVarible.rxBuf[1];
-                SerialLog::eventPingEchoRx(seq, radio.getRSSI(), radio.getSNR());
-                fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeRsp, seq, this->PingVarible.stampTimestampHeader);
-                this->PingVarible.transmissionState = radio.startTransmit(this->PingVarible.txBuf, this->PingVarible.dataLength);
-                this->PingVarible.transmitFlag = true;
-            } else {
-                if (this->PingVarible.state != RADIOLIB_ERR_NONE) {
-                    SerialLog::eventPingEchoRxError(this->PingVarible.state);
-                } else {
-                    SerialLog::eventPingEchoIgnored();
-                }
-                this->PingVarible.state = radio.startReceive();
-            }
+    // Slave echo path
+    if (!this->PingVarible.operationDone) {
+        return;
+    }
+    this->PingVarible.operationDone = false;
+
+    if (!this->PingVarible.transmitFlag) {
+        this->PingVarible.state = radio.readData(this->PingVarible.rxBuf, this->PingVarible.dataLength);
+        if (this->PingVarible.state == RADIOLIB_ERR_NONE && isValidPingReq(this->PingVarible.rxBuf, this->PingVarible.dataLength)) {
+            uint8_t seq = this->PingVarible.rxBuf[1];
+            SerialLog::eventPingEchoRx(seq, radio.getRSSI(), radio.getSNR());
+            fillPingPayload(this->PingVarible.txBuf, this->PingVarible.dataLength, kPingTypeRsp, seq, this->PingVarible.stampTimestampHeader);
+            this->PingVarible.transmissionState = radio.startTransmit(this->PingVarible.txBuf, this->PingVarible.dataLength);
+            this->PingVarible.transmitFlag = true;
         } else {
-            if (this->PingVarible.transmissionState == RADIOLIB_ERR_NONE) {
-                SerialLog::eventPingEchoTx(this->PingVarible.rxBuf[1]);
-            } else {
-                SerialLog::eventPingEchoTxFail(this->PingVarible.transmissionState);
-            }
-            this->PingVarible.transmitFlag = false;
-            this->PingVarible.state = radio.startReceive();
             if (this->PingVarible.state != RADIOLIB_ERR_NONE) {
-                SerialLog::eventPingEchoRxStartFail(this->PingVarible.state);
+                SerialLog::eventPingEchoRxError(this->PingVarible.state);
+            } else {
+                SerialLog::eventPingEchoIgnored();
             }
+            this->PingVarible.state = radio.startReceive();
         }
-    #endif
+    } else {
+        if (this->PingVarible.transmissionState == RADIOLIB_ERR_NONE) {
+            SerialLog::eventPingEchoTx(this->PingVarible.rxBuf[1]);
+        } else {
+            SerialLog::eventPingEchoTxFail(this->PingVarible.transmissionState);
+        }
+        this->PingVarible.transmitFlag = false;
+        this->PingVarible.state = radio.startReceive();
+        if (this->PingVarible.state != RADIOLIB_ERR_NONE) {
+            SerialLog::eventPingEchoRxStartFail(this->PingVarible.state);
+        }
+    }
 }
 
 void LapTimer::PingSetFlag(void) {

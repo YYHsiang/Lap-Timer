@@ -11,12 +11,18 @@ namespace {
 Threads::Mutex gMutex;
 
 constexpr size_t kLineCap = 256;
-constexpr size_t kRing = 24;
+constexpr size_t kUsbRing = 24;
+constexpr size_t kSdRing = 48;
 
-char gLines[kRing][kLineCap];
-size_t gHead = 0;
-size_t gTail = 0;
-uint32_t gDropCount = 0;
+char gUsbLines[kUsbRing][kLineCap];
+size_t gUsbHead = 0;
+size_t gUsbTail = 0;
+uint32_t gUsbDropCount = 0;
+
+char gSdLines[kSdRing][kLineCap];
+size_t gSdHead = 0;
+size_t gSdTail = 0;
+uint32_t gSdDropCount = 0;
 
 void appendTs(JsonDocument& doc) {
     char ts[LapTimerClock::kTimestampStrBufMin];
@@ -25,6 +31,28 @@ void appendTs(JsonDocument& doc) {
     } else {
         doc["ts"] = "invalid";
     }
+}
+
+void enqueueRing(char lines[][kLineCap], size_t cap, size_t& head, size_t& tail, uint32_t& drops, const char* line) {
+    size_t next = (head + 1) % cap;
+    if (next == tail) {
+        tail = (tail + 1) % cap;
+        drops++;
+    }
+    strncpy(lines[head], line, kLineCap - 1);
+    lines[head][kLineCap - 1] = '\0';
+    head = next;
+}
+
+void emitDocUsbOnly(JsonDocument& doc) {
+    char line[kLineCap];
+    size_t n = serializeJson(doc, line, sizeof(line));
+    if (n == 0 || n >= sizeof(line)) {
+        return;
+    }
+    line[n] = '\0';
+    Threads::Scope lock(gMutex);
+    enqueueRing(gUsbLines, kUsbRing, gUsbHead, gUsbTail, gUsbDropCount, line);
 }
 
 void emitDoc(JsonDocument& doc) {
@@ -36,28 +64,43 @@ void emitDoc(JsonDocument& doc) {
     line[n] = '\0';
 
     Threads::Scope lock(gMutex);
-    size_t next = (gHead + 1) % kRing;
-    if (next == gTail) {
-        gTail = (gTail + 1) % kRing;
-        gDropCount++;
-    }
-    strncpy(gLines[gHead], line, kLineCap - 1);
-    gLines[gHead][kLineCap - 1] = '\0';
-    gHead = next;
+    enqueueRing(gUsbLines, kUsbRing, gUsbHead, gUsbTail, gUsbDropCount, line);
+    enqueueRing(gSdLines, kSdRing, gSdHead, gSdTail, gSdDropCount, line);
 }
 
 } // namespace
 
 void SerialLog::begin() {}
 
+bool SerialLog::popSdLine(char* out, size_t outCap) {
+    if (out == nullptr || outCap < 2) {
+        return false;
+    }
+    Threads::Scope lock(gMutex);
+    if (gSdTail == gSdHead) {
+        return false;
+    }
+    strncpy(out, gSdLines[gSdTail], outCap - 1);
+    out[outCap - 1] = '\0';
+    gSdTail = (gSdTail + 1) % kSdRing;
+    return true;
+}
+
+uint32_t SerialLog::takeSdDropCount() {
+    Threads::Scope lock(gMutex);
+    uint32_t n = gSdDropCount;
+    gSdDropCount = 0;
+    return n;
+}
+
 void SerialLog::flush() {
     char line[kLineCap];
     for (;;) {
         uint32_t drops = 0;
         gMutex.lock();
-        if (gTail == gHead) {
-            drops = gDropCount;
-            gDropCount = 0;
+        if (gUsbTail == gUsbHead) {
+            drops = gUsbDropCount;
+            gUsbDropCount = 0;
             gMutex.unlock();
 
             if (drops > 0) {
@@ -74,8 +117,8 @@ void SerialLog::flush() {
             }
             break;
         }
-        strncpy(line, gLines[gTail], kLineCap);
-        gTail = (gTail + 1) % kRing;
+        strncpy(line, gUsbLines[gUsbTail], kLineCap);
+        gUsbTail = (gUsbTail + 1) % kUsbRing;
         gMutex.unlock();
         Serial.print(line);
         Serial.print('\n');
@@ -382,8 +425,38 @@ void SerialLog::eventHelp() {
     cmds.add("ping | ping stamp | ping <len> <n>");
     cmds.add("time | time set Y M D h m s");
     cmds.add("radio init");
+    cmds.add("role | role master | role slave");
     cmds.add("help");
     emitDoc(doc);
+}
+
+void SerialLog::eventRoleBusy() {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "role_busy";
+    appendTs(doc);
+    emitDoc(doc);
+}
+
+void SerialLog::eventRoleSet(const char* roleStr) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "role_set";
+    appendTs(doc);
+    doc["role"] = roleStr;
+    emitDoc(doc);
+}
+
+void SerialLog::eventSdLogDrop(uint32_t n) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sd_log_drop";
+    appendTs(doc);
+    doc["n"] = n;
+    emitDocUsbOnly(doc);
 }
 
 void SerialLog::eventMsg(const char* evt, const char* detail) {
