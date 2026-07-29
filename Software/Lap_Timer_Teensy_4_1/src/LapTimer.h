@@ -2,6 +2,7 @@
 #define LAP_TIMER_H
 
 #include <RadioLib.h>
+#include <stdint.h>
 
 class LapTimer {
   public:
@@ -20,8 +21,9 @@ class LapTimer {
     // Master: true when no ping session is active. Slave: always true.
     bool pingMasterIdle(void) const;
 
+    SX1262& radio();
+
   private:
-    void configureExternalRfSwitch_(void);
     void pingMasterEmitSummaryAndStop(void);
     void pingMasterStartNextPing(void);
     void pingMasterFinishLostRound_(int16_t code);
@@ -29,7 +31,6 @@ class LapTimer {
     uint32_t pingMasterRxDeadlineMs_ = 0;
     bool radioOk_ = false;
     uint32_t nextRadioAutoRetryMs_ = 0;
-    SX1262 radio = new Module(11, A2, A1, A3);
 
     struct {
         int transmissionState = RADIOLIB_ERR_NONE;

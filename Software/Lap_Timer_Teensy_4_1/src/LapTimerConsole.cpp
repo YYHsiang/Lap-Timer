@@ -74,6 +74,161 @@ void LapTimerConsole::tryStartPing_(char* args) {
     }
 }
 
+bool LapTimerConsole::parseHexByte_(const char*& p, uint8_t& out) {
+    auto nib = [](char c) -> int {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return c - 'a' + 10;
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        return -1;
+    };
+    int hi = nib(p[0]);
+    int lo = nib(p[1]);
+    if (hi < 0 || lo < 0) {
+        return false;
+    }
+    out = static_cast<uint8_t>((hi << 4) | lo);
+    p += 2;
+    return true;
+}
+
+void LapTimerConsole::tryLwJoin_() {
+    if (!SettingsStore::isSlave()) {
+        SerialLog::eventMsg("lw_join", "slave_only");
+        return;
+    }
+    if (!lt_->isRadioReady()) {
+        SerialLog::eventSerialRadioNotReady();
+        return;
+    }
+    if (!RadioCommands::pushJoin()) {
+        SerialLog::eventRadioCmdDropped();
+    }
+}
+
+void LapTimerConsole::tryLwAbp_() {
+    if (!SettingsStore::isSlave()) {
+        SerialLog::eventMsg("lw_abp", "slave_only");
+        return;
+    }
+    if (!RadioCommands::pushAbp()) {
+        SerialLog::eventRadioCmdDropped();
+    }
+}
+
+void LapTimerConsole::tryLwUplink_(char* args) {
+    if (!SettingsStore::isSlave()) {
+        SerialLog::eventMsg("lw_up", "slave_only");
+        return;
+    }
+    args = skipSpaces_(args);
+    long port = 1;
+    bool confirmed = false;
+    if (strncmp(args, "conf", 4) == 0 && (args[4] == '\0' || args[4] == ' ' || args[4] == '\t')) {
+        confirmed = true;
+        args += 4;
+        args = skipSpaces_(args);
+    }
+    if (*args != '\0' && *args != '"') {
+        port = strtol(args, &args, 10);
+        args = skipSpaces_(args);
+    }
+    if (port < 1 || port > 223) {
+        port = 1;
+    }
+
+    uint8_t payload[64];
+    uint8_t len = 0;
+    if (*args == '"') {
+        args++;
+        while (*args && *args != '"' && len < sizeof(payload)) {
+            payload[len++] = static_cast<uint8_t>(*args++);
+        }
+    } else if (*args != '\0') {
+        const char* p = args;
+        while (len < sizeof(payload) && p[0] && p[1]) {
+            uint8_t b = 0;
+            if (!parseHexByte_(p, b)) {
+                break;
+            }
+            payload[len++] = b;
+            while (*p == ' ' || *p == '\t') {
+                p++;
+            }
+        }
+    } else {
+        payload[0] = 'H';
+        payload[1] = 'I';
+        len = 2;
+    }
+
+    if (!lt_->isRadioReady()) {
+        SerialLog::eventSerialRadioNotReady();
+        return;
+    }
+    if (!RadioCommands::pushUplink(static_cast<uint8_t>(port), payload, len, confirmed)) {
+        SerialLog::eventRadioCmdDropped();
+    }
+}
+
+void LapTimerConsole::tryLwDownlink_(char* args) {
+    if (!SettingsStore::isMaster()) {
+        SerialLog::eventMsg("lw_down", "master_only");
+        return;
+    }
+    args = skipSpaces_(args);
+    uint32_t addr = strtoul(args, &args, 0);
+    args = skipSpaces_(args);
+    long port = 1;
+    if (*args != '\0' && *args != '"') {
+        port = strtol(args, &args, 10);
+        args = skipSpaces_(args);
+    }
+    if (port < 1 || port > 223) {
+        port = 1;
+    }
+    uint8_t payload[64];
+    uint8_t len = 0;
+    if (*args == '"') {
+        args++;
+        while (*args && *args != '"' && len < sizeof(payload)) {
+            payload[len++] = static_cast<uint8_t>(*args++);
+        }
+    } else {
+        payload[0] = 'O';
+        payload[1] = 'K';
+        len = 2;
+    }
+    if (!RadioCommands::pushDownlink(addr, static_cast<uint8_t>(port), payload, len)) {
+        SerialLog::eventRadioCmdDropped();
+    }
+}
+
+void LapTimerConsole::tryLwBand_(char* args) {
+    args = skipSpaces_(args);
+    if (*args == '\0') {
+        SerialLog::eventMsg("lw_band", SettingsStore::bandName());
+        return;
+    }
+    if (strcmp(args, "AS923") == 0 || strcmp(args, "as923") == 0) {
+        (void)SettingsStore::setBandAndSave("AS923");
+    } else if (strcmp(args, "EU868") == 0 || strcmp(args, "eu868") == 0) {
+        (void)SettingsStore::setBandAndSave("EU868");
+    } else {
+        SerialLog::eventSerialUnknown();
+        return;
+    }
+    SerialLog::eventMsg("lw_band", SettingsStore::bandName());
+    if (!RadioCommands::pushInit()) {
+        SerialLog::eventRadioCmdDropped();
+    }
+}
+
 void LapTimerConsole::handleLine_(char* line) {
     line = skipSpaces_(line);
     if (*line == '\0') {
@@ -197,6 +352,33 @@ void LapTimerConsole::handleLine_(char* line) {
             return;
         }
         SerialLog::eventSerialRadioSubUnknown();
+        return;
+    }
+
+    if (lineStartsWith_(line, "lw")) {
+        char* rest = line + 2;
+        rest = skipSpaces_(rest);
+        if (lineStartsWith_(rest, "join")) {
+            tryLwJoin_();
+            return;
+        }
+        if (lineStartsWith_(rest, "abp")) {
+            tryLwAbp_();
+            return;
+        }
+        if (lineStartsWith_(rest, "up")) {
+            tryLwUplink_(rest + 2);
+            return;
+        }
+        if (lineStartsWith_(rest, "down")) {
+            tryLwDownlink_(rest + 4);
+            return;
+        }
+        if (lineStartsWith_(rest, "band")) {
+            tryLwBand_(rest + 4);
+            return;
+        }
+        SerialLog::eventSerialUnknown();
         return;
     }
 

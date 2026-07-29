@@ -6,41 +6,38 @@
 #include "SdLog.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
+#include "lorawan/LwStack.h"
 
 LapTimer LT;
 LapTimerConsole gLapTimerConsole;
 
 void onRadioDio1(void) {
+    // Legacy ping path flag + LoRaWAN stack IRQ.
     LT.PingSetFlag();
+    LwStack::instance().onRadioIrq();
 }
 
 void threadRadio(void* /*arg*/) {
-    static bool slaveEchoArmed = false;
     static SettingsStore::Role lastRole = SettingsStore::Role::Master;
 
     for (;;) {
         SettingsStore::Role role = SettingsStore::role();
         if (role != lastRole) {
-            slaveEchoArmed = false;
             lastRole = role;
+            // Role change: re-init stack listen / identity side.
+            if (LT.isRadioReady()) {
+                (void)LwStack::instance().reinitRadio();
+                LwStack::instance().phy().setDio1Action(onRadioDio1);
+            }
         }
 
         LT.pollRadioInitAutoRetry();
 
-        if (SettingsStore::isSlave()) {
-            if (LT.isRadioReady()) {
-                if (!slaveEchoArmed) {
-                    LT.PingInit(onRadioDio1, LapTimerConsole::kDefaultPingPayloadBytes, LapTimerConsole::kDefaultPingRepeat);
-                    slaveEchoArmed = true;
-                }
-            } else {
-                slaveEchoArmed = false;
-            }
-        } else {
-            slaveEchoArmed = false;
-        }
-
         RadioCommands::drainAll();
+        // LoRaWAN Class A ED / Master NS poll.
+        // Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A
+        LwStack::instance().poll();
+        // Gated legacy ping: only runs when a ping session was explicitly started.
         LT.PingLoop();
         threads.yield();
     }
@@ -72,6 +69,7 @@ void setup() {
     SdLog::begin();
 
     LT.init();
+    LwStack::instance().phy().setDio1Action(onRadioDio1);
 
     RadioCommands::begin(&LT, onRadioDio1);
     gLapTimerConsole.begin(&LT, onRadioDio1);

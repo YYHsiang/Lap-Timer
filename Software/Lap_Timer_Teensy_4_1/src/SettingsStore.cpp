@@ -15,9 +15,20 @@ SettingsStore::Role SettingsStore::role_ = SettingsStore::Role::Master;
 char SettingsStore::uid64_[17] = {0};
 char SettingsStore::deviceCode_[9] = {0};
 
+char SettingsStore::bandName_[8] = "AS923";
+char SettingsStore::joinEuiHex_[17] = "0000000000000000";
+char SettingsStore::devEuiHex_[17] = "";
+// Default private-network AppKey (lab). Override in settings.json.
+char SettingsStore::appKeyHex_[33] = "2B7E151628AED2A6ABF7158809CF4F3C";
+char SettingsStore::nwkSKeyHex_[33] = "2B7E151628AED2A6ABF7158809CF4F3C";
+char SettingsStore::appSKeyHex_[33] = "2B7E151628AED2A6ABF7158809CF4F3C";
+uint32_t SettingsStore::abpDevAddr_ = 0;
+uint32_t SettingsStore::fCntUp_ = 0;
+uint32_t SettingsStore::fCntDown_ = 0;
+
 namespace {
 constexpr const char* kSettingsPath = "/settings.json";
-constexpr int kSettingsVersion = 2;
+constexpr int kSettingsVersion = 3;
 
 void copyUid(char* out, size_t outCap, const char* value) {
     if (outCap == 0) {
@@ -37,7 +48,6 @@ void generateDeviceCode(char* out, size_t outCap) {
     if (outCap < 9) {
         return;
     }
-    // Generate 8 chars A-Z0-9. Collision probability is negligible for a small fleet.
     for (int i = 0; i < 8; i++) {
         uint32_t r = (uint32_t)random(0, (int)strlen(kDeviceCodeAlphabet));
         out[i] = kDeviceCodeAlphabet[r];
@@ -64,6 +74,15 @@ bool SettingsStore::loadOrCreate_() {
     role_ = Role::Master;
     copyUid(uid64_, sizeof(uid64_), DeviceIdentity::uid64());
     deviceCode_[0] = '\0';
+    copyStr(bandName_, sizeof(bandName_), "AS923");
+    copyStr(joinEuiHex_, sizeof(joinEuiHex_), "0000000000000000");
+    devEuiHex_[0] = '\0';
+    copyStr(appKeyHex_, sizeof(appKeyHex_), "2B7E151628AED2A6ABF7158809CF4F3C");
+    copyStr(nwkSKeyHex_, sizeof(nwkSKeyHex_), "2B7E151628AED2A6ABF7158809CF4F3C");
+    copyStr(appSKeyHex_, sizeof(appSKeyHex_), "2B7E151628AED2A6ABF7158809CF4F3C");
+    abpDevAddr_ = 0;
+    fCntUp_ = 0;
+    fCntDown_ = 0;
 
     if (!SD.exists(kSettingsPath)) {
         usedDefault_ = true;
@@ -100,9 +119,18 @@ bool SettingsStore::loadOrCreate_() {
 
     initialized_ = doc["initialized"] | false;
     if (initialized_ && deviceCode_[0] == '\0') {
-        // Old/partial settings: require explicit init again.
         initialized_ = false;
     }
+
+    copyStr(bandName_, sizeof(bandName_), doc["lw_band"] | "AS923");
+    copyStr(joinEuiHex_, sizeof(joinEuiHex_), doc["lw_join_eui"] | "0000000000000000");
+    copyStr(devEuiHex_, sizeof(devEuiHex_), doc["lw_dev_eui"] | "");
+    copyStr(appKeyHex_, sizeof(appKeyHex_), doc["lw_app_key"] | "2B7E151628AED2A6ABF7158809CF4F3C");
+    copyStr(nwkSKeyHex_, sizeof(nwkSKeyHex_), doc["lw_nwk_skey"] | "2B7E151628AED2A6ABF7158809CF4F3C");
+    copyStr(appSKeyHex_, sizeof(appSKeyHex_), doc["lw_app_skey"] | "2B7E151628AED2A6ABF7158809CF4F3C");
+    abpDevAddr_ = doc["lw_dev_addr"] | 0;
+    fCntUp_ = doc["lw_fcnt_up"] | 0;
+    fCntDown_ = doc["lw_fcnt_down"] | 0;
     return true;
 }
 
@@ -123,6 +151,15 @@ bool SettingsStore::save_() {
     doc["uid64"] = uid64_;
     doc["device_code"] = deviceCode_;
     doc["initialized"] = initialized_;
+    doc["lw_band"] = bandName_;
+    doc["lw_join_eui"] = joinEuiHex_;
+    doc["lw_dev_eui"] = devEuiHex_;
+    doc["lw_app_key"] = appKeyHex_;
+    doc["lw_nwk_skey"] = nwkSKeyHex_;
+    doc["lw_app_skey"] = appSKeyHex_;
+    doc["lw_dev_addr"] = abpDevAddr_;
+    doc["lw_fcnt_up"] = fCntUp_;
+    doc["lw_fcnt_down"] = fCntDown_;
     serializeJson(doc, f);
     f.close();
     return true;
@@ -130,7 +167,6 @@ bool SettingsStore::save_() {
 
 bool SettingsStore::begin() {
     copyUid(uid64_, sizeof(uid64_), DeviceIdentity::uid64());
-    // Seed PRNG for random device_code generation (only used on first init).
     randomSeed((uint32_t)micros());
     sdOk_ = SD.begin(BUILTIN_SDCARD);
     if (!sdOk_) {
@@ -164,6 +200,34 @@ bool SettingsStore::initializeAndSave(Role r, bool force) {
     return save_();
 }
 
+bool SettingsStore::setBandAndSave(const char* band) {
+    if (band == nullptr || band[0] == '\0') {
+        return false;
+    }
+    copyStr(bandName_, sizeof(bandName_), band);
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
+bool SettingsStore::setSessionCounters(uint32_t fCntUp, uint32_t fCntDown) {
+    // Avoid SD thrash: only persist when values change.
+    if (fCntUp_ == fCntUp && fCntDown_ == fCntDown) {
+        return true;
+    }
+    fCntUp_ = fCntUp;
+    fCntDown_ = fCntDown;
+    if (!sdOk_) {
+        return false;
+    }
+    // Persist every 10 uplinks to reduce wear.
+    if ((fCntUp_ % 10) == 0) {
+        return save_();
+    }
+    return true;
+}
+
 void SettingsStore::emitBootEvents() {
     if (!sdOk_) {
         SerialLog::eventMsg("sd_error", "mount_failed");
@@ -172,5 +236,6 @@ void SettingsStore::emitBootEvents() {
         SerialLog::eventMsg("settings_default", isMaster() ? "master" : "slave");
     }
     SerialLog::eventMsg("role", isMaster() ? "master" : "slave");
+    SerialLog::eventMsg("lw_band", bandName_);
     SerialLog::eventDeviceInfo();
 }

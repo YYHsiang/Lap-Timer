@@ -2,6 +2,9 @@
 
 #include "LapTimer.h"
 #include "SerialLog.h"
+#include "lorawan/LwStack.h"
+
+#include <string.h>
 
 LapTimer* RadioCommands::sLt_ = nullptr;
 void (*RadioCommands::sDio1_)(void) = nullptr;
@@ -22,10 +25,8 @@ bool RadioCommands::pushInit() {
     if (next == sTail_) {
         return false;
     }
+    sQ_[sHead_] = Item{};
     sQ_[sHead_].type = Type::Init;
-    sQ_[sHead_].len = 0;
-    sQ_[sHead_].rep = 0;
-    sQ_[sHead_].stamp = false;
     sHead_ = next;
     return true;
 }
@@ -36,10 +37,77 @@ bool RadioCommands::pushPing(uint8_t payloadLen, uint8_t rounds, bool stamp) {
     if (next == sTail_) {
         return false;
     }
+    sQ_[sHead_] = Item{};
     sQ_[sHead_].type = Type::Ping;
     sQ_[sHead_].len = payloadLen;
     sQ_[sHead_].rep = rounds;
     sQ_[sHead_].stamp = stamp;
+    sHead_ = next;
+    return true;
+}
+
+bool RadioCommands::pushJoin() {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::Join;
+    sHead_ = next;
+    return true;
+}
+
+bool RadioCommands::pushAbp() {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::Abp;
+    sHead_ = next;
+    return true;
+}
+
+bool RadioCommands::pushUplink(uint8_t fPort, const uint8_t* payload, uint8_t len, bool confirmed) {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    if (len > sizeof(sQ_[0].payload)) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::Uplink;
+    sQ_[sHead_].fPort = fPort;
+    sQ_[sHead_].len = len;
+    sQ_[sHead_].confirmed = confirmed;
+    if (len > 0 && payload != nullptr) {
+        memcpy(sQ_[sHead_].payload, payload, len);
+    }
+    sHead_ = next;
+    return true;
+}
+
+bool RadioCommands::pushDownlink(uint32_t devAddr, uint8_t fPort, const uint8_t* payload, uint8_t len) {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    if (len > sizeof(sQ_[0].payload)) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::Downlink;
+    sQ_[sHead_].devAddr = devAddr;
+    sQ_[sHead_].fPort = fPort;
+    sQ_[sHead_].len = len;
+    if (len > 0 && payload != nullptr) {
+        memcpy(sQ_[sHead_].payload, payload, len);
+    }
     sHead_ = next;
     return true;
 }
@@ -60,8 +128,21 @@ void RadioCommands::drainAll() {
         }
         if (it.type == Type::Init) {
             (void)sLt_->initRadioWithRetries();
+            LwStack::instance().phy().setDio1Action(sDio1_);
         } else if (it.type == Type::Ping) {
             sLt_->PingInit(sDio1_, it.len, it.rep, it.stamp);
+        } else if (it.type == Type::Join) {
+            LwMac::Status st = LwStack::instance().join();
+            SerialLog::eventMsgInt("lw_join", "status", static_cast<int32_t>(st));
+        } else if (it.type == Type::Abp) {
+            LwMac::Status st = LwStack::instance().activateAbpFromSettings();
+            SerialLog::eventMsgInt("lw_abp", "status", static_cast<int32_t>(st));
+        } else if (it.type == Type::Uplink) {
+            LwMac::Status st = LwStack::instance().uplink(it.payload, it.len, it.fPort, it.confirmed);
+            SerialLog::eventMsgInt("lw_uplink", "status", static_cast<int32_t>(st));
+        } else if (it.type == Type::Downlink) {
+            LwMac::Status st = LwStack::instance().queueDownlink(it.devAddr, it.payload, it.len, it.fPort);
+            SerialLog::eventMsgInt("lw_downlink", "status", static_cast<int32_t>(st));
         }
     }
 }

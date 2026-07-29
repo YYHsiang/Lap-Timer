@@ -1,0 +1,111 @@
+#ifndef LW_NETWORK_SERVER_H
+#define LW_NETWORK_SERVER_H
+
+#include "../phy/LwPhy.h"
+#include "../phy/LwRegion.h"
+#include "LwMacTypes.h"
+#include "LwSession.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/**
+ * Private single-channel Gateway + Network Server (Master role).
+ * Ref: LoRaWAN TS001-1.0.3 §3 Network architecture
+ * Ref: LoRaWAN TS001-1.0.3 §6.2.5 Join-accept message
+ * Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A downlink timing (RX1/RX2)
+ *
+ * Limitation: one SX1262 = half-duplex single channel (not a multi-SF concentrator).
+ */
+class LwNetworkServer {
+  public:
+    static constexpr size_t kMaxDevices = 4;
+
+    struct DeviceSlot {
+        bool used = false;
+        uint8_t joinEui[8]{};
+        uint8_t devEui[8]{};
+        uint8_t appKey[16]{};
+        LwSession session{};
+
+        bool hasPendingDl = false;
+        uint8_t pendingPort = 1;
+        uint8_t pendingPayload[64]{};
+        size_t pendingLen = 0;
+        bool pendingConfirmed = false;
+
+        bool joinPending = false;
+        uint32_t joinRxDoneMs = 0;
+        uint32_t joinUplinkFreq = 0;
+        uint8_t joinUplinkDr = 0;
+        uint8_t jaPhy[33]{};
+        size_t jaPhyLen = 0;
+        uint8_t jaAttempt = 0; // 0 → DELAY1, 1 → DELAY2
+    };
+
+    void begin(LwPhy* phy, const LwRegion::Plan& plan);
+
+    /**
+     * Register an OTAA device (AppKey / EUIs known to NS).
+     * Ref: LoRaWAN TS001-1.0.3 §6.2.2 OTAA
+     */
+    bool provisionOtaa(const uint8_t joinEui[8], const uint8_t devEui[8], const uint8_t appKey[16]);
+
+    /**
+     * Provision ABP device session on NS.
+     * Ref: LoRaWAN TS001-1.0.3 §6.2.3 ABP
+     */
+    bool provisionAbp(const uint8_t joinEui[8], const uint8_t devEui[8], uint32_t devAddr, const uint8_t nwkSKey[16],
+                      const uint8_t appSKey[16]);
+
+    /**
+     * Queue application downlink for a joined DevAddr (next Class A RX1/RX2).
+     * Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A
+     */
+    LwMac::Status queueDownlink(uint32_t devAddr, const uint8_t* payload, size_t len, uint8_t fPort, bool confirmed);
+
+    void onRadioIrq();
+    void poll();
+
+    size_t lastUplink(uint8_t* out, size_t cap, uint8_t& fPort, uint32_t& devAddr) const;
+
+    /** Start continuous single-channel listen (Master only). */
+    void startListening();
+
+  private:
+    DeviceSlot* findByDevEui_(const uint8_t devEui[8]);
+    DeviceSlot* findByDevAddr_(uint32_t addr);
+    DeviceSlot* allocSlot_();
+    void startListen_();
+    void handleRx_();
+    void handleTxDone_();
+    void handleJoinRequest_(const uint8_t* phy, size_t len, uint32_t freq, uint8_t dr);
+    void handleDataUp_(const uint8_t* phy, size_t len, float snr);
+    void pollJoinAcceptTx_();
+    void pollDownlinkTx_();
+    uint32_t nextDevAddr_();
+
+    LwPhy* phy_ = nullptr;
+    LwRegion::Plan plan_{};
+    DeviceSlot devices_[kMaxDevices]{};
+    volatile bool irqFlag_ = false;
+    bool listening_ = false;
+    bool txPending_ = false;
+
+    uint32_t nextAddr_ = 0x26000001UL;
+    uint32_t nextJoinNonce_ = 1;
+
+    uint8_t lastUl_[LwMac::kMaxFrmPayload]{};
+    size_t lastUlLen_ = 0;
+    uint8_t lastUlPort_ = 0;
+    uint32_t lastUlAddr_ = 0;
+
+    DeviceSlot* dlDevice_ = nullptr;
+    uint32_t dlUplinkDoneMs_ = 0;
+    uint32_t dlUplinkFreq_ = 0;
+    uint8_t dlUplinkDr_ = 0;
+    bool dlArmed_ = false;
+    uint8_t dlWindow_ = 0;
+};
+
+#endif

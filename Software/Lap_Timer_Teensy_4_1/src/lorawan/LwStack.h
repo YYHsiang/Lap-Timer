@@ -1,0 +1,74 @@
+#ifndef LW_STACK_H
+#define LW_STACK_H
+
+#include "mac/LwEndDevice.h"
+#include "mac/LwNetworkServer.h"
+#include "phy/LwPhy.h"
+#include "phy/LwRegion.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/**
+ * Role facade: Master = GW+NS, Slave = Class A end-device.
+ * Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A (end-device)
+ * Ref: LoRaWAN TS001-1.0.3 §3 Network architecture (NS)
+ */
+class LwStack {
+  public:
+    static LwStack& instance();
+
+    /**
+     * Attach PHY, load regional plan / credentials from SettingsStore, begin role.
+     * Ref: LoRaWAN TS001-1.0.3 §6.2 End-Device activation
+     */
+    bool begin();
+
+    bool reinitRadio();
+    bool isRadioReady() const;
+
+    void onRadioIrq();
+    void poll();
+
+    /**
+     * Slave: start OTAA join.
+     * Ref: LoRaWAN TS001-1.0.3 §6.2.4 Join-request
+     */
+    LwMac::Status join();
+
+    /**
+     * Slave: ABP activate using settings keys.
+     * Ref: LoRaWAN TS001-1.0.3 §6.2.3 ABP
+     */
+    LwMac::Status activateAbpFromSettings();
+
+    /**
+     * Slave: send uplink application payload.
+     * Ref: LoRaWAN TS001-1.0.3 §4.2 Data messages
+     */
+    LwMac::Status uplink(const uint8_t* payload, size_t len, uint8_t fPort = 1, bool confirmed = false);
+
+    /**
+     * Master: queue downlink to DevAddr.
+     * Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A
+     */
+    LwMac::Status queueDownlink(uint32_t devAddr, const uint8_t* payload, size_t len, uint8_t fPort = 1);
+
+    LwPhy& phy() { return phy_; }
+    LwEndDevice& endDevice() { return ed_; }
+    LwNetworkServer& networkServer() { return ns_; }
+
+  private:
+    LwStack() = default;
+
+    void applyCredentials_();
+    void hexToBytes_(const char* hex, uint8_t* out, size_t outLen);
+
+    LwPhy phy_;
+    LwRegion::Plan plan_{};
+    LwEndDevice ed_;
+    LwNetworkServer ns_;
+    bool begun_ = false;
+};
+
+#endif

@@ -1,0 +1,181 @@
+#include "LwPhy.h"
+
+#include <math.h>
+
+LwPhy::LwPhy()
+    : radio_(new Module(LwPhyConfig::kPinNss, LwPhyConfig::kPinDio1, LwPhyConfig::kPinNrst, LwPhyConfig::kPinBusy)),
+      ready_(false),
+      band_(LwRegion::Band::AS923),
+      currentDr_(5),
+      currentFreqHz_(923200000UL),
+      txPowerDbm_(14) {}
+
+void LwPhy::configureExternalRfSwitch_() {
+    static const uint32_t rfswitch_pins[Module::RFSWITCH_MAX_PINS] = {
+        LwPhyConfig::kPinRfSwitch, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC, RADIOLIB_NC
+    };
+    static const Module::RfSwitchMode_t rfswitch_table[] = {
+        {Module::MODE_IDLE, {(uint32_t)HIGH, 0, 0, 0, 0}},
+        {Module::MODE_RX, {(uint32_t)HIGH, 0, 0, 0, 0}},
+        {Module::MODE_TX, {(uint32_t)HIGH, 0, 0, 0, 0}},
+        END_OF_MODE_TABLE
+    };
+    radio_.setRfSwitchTable(rfswitch_pins, rfswitch_table);
+    pinMode(LwPhyConfig::kPinRfSwitch, OUTPUT);
+    digitalWrite(LwPhyConfig::kPinRfSwitch, HIGH);
+}
+
+void LwPhy::attach() {
+    configureExternalRfSwitch_();
+}
+
+/**
+ * Initialize SX1262 in LoRa mode with public LoRaWAN sync word.
+ * Ref: LoRaWAN TS001-1.0.3 §6.1.1 Preamble length / Sync word (0x34)
+ * Ref: LoRaWAN RP002-1.0.3 regional default channels / data rates
+ */
+int16_t LwPhy::begin(LwRegion::Band band, uint8_t dataRate, int8_t txPowerDbm) {
+    band_ = band;
+    currentDr_ = dataRate;
+    txPowerDbm_ = txPowerDbm;
+
+    LwRegion::Plan plan;
+    LwRegion::getPlan(band_, plan);
+    if (plan.uplinkCount == 0) {
+        return RADIOLIB_ERR_INVALID_FREQUENCY;
+    }
+    currentFreqHz_ = plan.uplink[0].freqHz;
+
+    LwRegion::DataRate drParams;
+    if (!LwRegion::dataRateParams(band_, currentDr_, drParams)) {
+        return RADIOLIB_ERR_INVALID_DATA_RATE;
+    }
+
+    int16_t state = radio_.begin(currentFreqHz_ / 1000000.0f, drParams.bwKhz, drParams.sf, 5, LwPhyConfig::kPublicSyncWord,
+                                 txPowerDbm_, LwPhyConfig::kPreambleLength);
+    if (state != RADIOLIB_ERR_NONE) {
+        ready_ = false;
+        return state;
+    }
+    // Explicit sync word and CRC on (LoRaWAN requires PHY CRC).
+    // Ref: LoRaWAN TS001-1.0.3 §4 — LoRaWAN packets use LoRa CRC
+    (void)radio_.setSyncWord(LwPhyConfig::kPublicSyncWord);
+    (void)radio_.setCRC(2);
+    (void)radio_.setCurrentLimit(140);
+    ready_ = true;
+    return RADIOLIB_ERR_NONE;
+}
+
+/**
+ * Apply frequency and data-rate for the next TX/RX.
+ * Ref: LoRaWAN RP002-1.0.3 data rates / channel frequencies
+ */
+int16_t LwPhy::configureChannel(uint32_t freqHz, uint8_t dataRate) {
+    LwRegion::DataRate drParams;
+    if (!LwRegion::dataRateParams(band_, dataRate, drParams)) {
+        return RADIOLIB_ERR_INVALID_DATA_RATE;
+    }
+    int16_t state = radio_.setFrequency(freqHz / 1000000.0f);
+    if (state != RADIOLIB_ERR_NONE) {
+        return state;
+    }
+    state = radio_.setBandwidth(drParams.bwKhz);
+    if (state != RADIOLIB_ERR_NONE) {
+        return state;
+    }
+    state = radio_.setSpreadingFactor(drParams.sf);
+    if (state != RADIOLIB_ERR_NONE) {
+        return state;
+    }
+    currentFreqHz_ = freqHz;
+    currentDr_ = dataRate;
+    return RADIOLIB_ERR_NONE;
+}
+
+int16_t LwPhy::startTransmit(const uint8_t* data, size_t len) {
+    if (!ready_ || data == nullptr || len == 0 || len > LwPhyConfig::kMaxPhyPayload) {
+        return RADIOLIB_ERR_PACKET_TOO_LONG;
+    }
+    return radio_.startTransmit(const_cast<uint8_t*>(data), len);
+}
+
+uint32_t LwPhy::rxTimeoutRawFromMs_(uint16_t ms) {
+    // SX1262 timeout unit is 15.625 us.
+    return static_cast<uint32_t>((static_cast<float>(ms) * 1000.0f) / 15.625f);
+}
+
+/**
+ * Start receive; timeoutMs == 0 means continuous RX (Master listen).
+ * Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A receive windows
+ */
+int16_t LwPhy::startReceive(uint16_t timeoutMs) {
+    if (!ready_) {
+        return RADIOLIB_ERR_WRONG_MODEM;
+    }
+    if (timeoutMs == 0) {
+        return radio_.startReceive();
+    }
+    return radio_.startReceive(rxTimeoutRawFromMs_(timeoutMs));
+}
+
+int16_t LwPhy::readPacket(uint8_t* buf, size_t capacity, size_t& outLen) {
+    outLen = 0;
+    if (buf == nullptr || capacity == 0) {
+        return RADIOLIB_ERR_MEMORY_ALLOCATION_FAILED;
+    }
+    int16_t state = radio_.readData(buf, capacity);
+    if (state != RADIOLIB_ERR_NONE) {
+        return state;
+    }
+    outLen = radio_.getPacketLength();
+    if (outLen > capacity) {
+        outLen = capacity;
+    }
+    return RADIOLIB_ERR_NONE;
+}
+
+int16_t LwPhy::standby() {
+    return radio_.standby();
+}
+
+void LwPhy::setDio1Action(void (*cb)(void)) {
+    radio_.setDio1Action(cb);
+}
+
+void LwPhy::clearDio1Action() {
+    radio_.clearDio1Action();
+}
+
+float LwPhy::getRssi() {
+    return radio_.getRSSI();
+}
+
+float LwPhy::getSnr() {
+    return radio_.getSNR();
+}
+
+/**
+ * Estimate LoRa airtime in ms for symbol-count planning of RX windows.
+ * Ref: LoRaWAN TS001-1.0.3 §3 Physical layer / Semtech LoRa modem design guide
+ */
+uint32_t LwPhy::estimateAirtimeMs(size_t payloadLen, uint8_t dataRate) const {
+    LwRegion::DataRate dr;
+    if (!LwRegion::dataRateParams(band_, dataRate, dr)) {
+        return 0;
+    }
+    const float bw = dr.bwKhz * 1000.0f;
+    const float sf = static_cast<float>(dr.sf);
+    const float tSym = powf(2.0f, sf) / bw;
+    const float tPreamble = (LwPhyConfig::kPreambleLength + 4.25f) * tSym;
+    const bool lowDrOptimize = (dr.sf >= 11);
+    const float de = lowDrOptimize ? 1.0f : 0.0f;
+    const float cr = 1.0f; // 4/5 → numerator 1 in Semtech formula (CR=1)
+    float payloadSymbNb =
+        8.0f +
+        fmaxf(ceilf((8.0f * static_cast<float>(payloadLen) - 4.0f * sf + 28.0f + 16.0f - 20.0f * 0.0f) /
+                    (4.0f * (sf - 2.0f * de))) *
+                  (cr + 4.0f),
+              0.0f);
+    const float tPayload = payloadSymbNb * tSym;
+    return static_cast<uint32_t>((tPreamble + tPayload) * 1000.0f + 0.5f);
+}

@@ -430,6 +430,8 @@ void SerialLog::eventHelp() {
     doc["evt"] = "help";
     appendTs(doc);
     JsonArray cmds = doc["cmds"].to<JsonArray>();
+    cmds.add("lw join | lw abp | lw up [conf] [port] [hex|\"text\"]");
+    cmds.add("lw down <devAddr> [port] [\"text\"] | lw band [AS923|EU868]");
     cmds.add("ping | ping stamp | ping <len> <n>");
     cmds.add("time | time set Y M D h m s");
     cmds.add("radio init");
