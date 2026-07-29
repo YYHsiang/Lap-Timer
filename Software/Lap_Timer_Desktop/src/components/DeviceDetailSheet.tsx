@@ -2,7 +2,8 @@ import type { Device, NdjsonEvent } from '@/store/appStore'
 import {
   deriveLoraConnected,
   deriveSerialConnected,
-  shortDeviceCode
+  displayDeviceTitle,
+  isSyntheticDeviceCode
 } from '@/store/appStore'
 
 type Props = {
@@ -40,50 +41,70 @@ export function DeviceDetailSheet({
       <div className="sheet-backdrop" onClick={onClose} aria-hidden />
       <div className="detail-sheet" role="dialog" aria-label="Device detail">
         <div className="sheet-handle" />
-        <h2>{shortDeviceCode(device.deviceCode)}</h2>
+        <h2>{displayDeviceTitle(device)}</h2>
         <p style={{ color: 'var(--text-muted)', margin: 0 }}>
-          {device.role ?? 'unknown'} · {device.lastTs ?? '—'}
+          {device.status === 'error'
+            ? device.probeError ?? 'Not a Teensy / no response'
+            : `${device.role ?? 'unknown'} · ${device.lastTs ?? '—'}`}
         </p>
         <p style={{ color: 'var(--text-muted)', marginTop: 8, fontFamily: 'var(--mono)' }}>
-          Device code {device.deviceCode}
+          {device.status === 'ready' && !isSyntheticDeviceCode(device.deviceCode)
+            ? `Device code ${device.deviceCode}`
+            : 'No device code yet'}
           {device.comPath ? ` · ${device.comPath}` : ''}
         </p>
         <div className="status-pills" style={{ marginTop: 16 }}>
+          {device.status === 'error' && <span className="status-pill error">Error</span>}
           {serialOn && <span className="status-pill serial">Serial</span>}
           {loraOn && <span className="status-pill lora">LoRa</span>}
-          {!serialOn && !loraOn && <span className="status-pill offline">Offline</span>}
+          {!serialOn && !loraOn && device.status !== 'error' && (
+            <span className="status-pill offline">Offline</span>
+          )}
         </div>
-        <p style={{ marginTop: 20, fontSize: '1.25rem' }}>
-          RSSI {device.lastRssi != null ? `${device.lastRssi} dBm` : '—'}
-          {device.lastSnr != null ? ` · SNR ${device.lastSnr.toFixed(1)} dB` : ''}
-        </p>
+        {device.status === 'ready' && (
+          <p style={{ marginTop: 20, fontSize: '1.25rem' }}>
+            RSSI {device.lastRssi != null ? `${device.lastRssi} dBm` : '—'}
+            {device.lastSnr != null ? ` · SNR ${device.lastSnr.toFixed(1)} dB` : ''}
+          </p>
+        )}
         <div className="sheet-actions">
-          <button type="button" className="secondary icon-button" onClick={onToggleSerial}>
-            <span className="icon-wrap" aria-hidden>
-              {serialOn ? (
-                <svg viewBox="0 0 24 24" focusable="false">
-                  <path
-                    d="M7 3h10v4h2a2 2 0 0 1 2 2v7h-4v5H7v-5H3V9a2 2 0 0 1 2-2h2V3Zm2 2v2h6V5H9Zm-4 4v5h14V9H5Zm4 7v3h6v-3H9Zm8-6h-2v2h2v-2Zm-8 0H7v2h2v-2Z"
-                    fill="currentColor"
-                  />
-                </svg>
-              ) : (
-                <svg viewBox="0 0 24 24" focusable="false">
-                  <path
-                    d="M7 3h10v4h2a2 2 0 0 1 2 2v7h-4v5H7v-5H3V9a2 2 0 0 1 2-2h2V3Zm2 2v2h6V5H9Zm-4 4v5h14V9H5Zm4 7v3h6v-3H9Zm3-10 4 3h-3v4h-2v-4H8l4-3Z"
-                    fill="currentColor"
-                  />
-                </svg>
-              )}
-            </span>
-            {serialOn ? 'Disconnect' : 'Reconnect'}
-          </button>
-          <button type="button" className="secondary" onClick={onPing} disabled={!commandsEnabled}>
-            Ping
-          </button>
-          <button type="button" className="secondary" onClick={onRadioInit} disabled={!commandsEnabled}>
-            Radio init
-          </button>
+          {device.status === 'ready' && (
+            <button type="button" className="secondary icon-button" onClick={onToggleSerial}>
+              <span className="icon-wrap" aria-hidden>
+                {serialOn ? (
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <path
+                      d="M7 3h10v4h2a2 2 0 0 1 2 2v7h-4v5H7v-5H3V9a2 2 0 0 1 2-2h2V3Zm2 2v2h6V5H9Zm-4 4v5h14V9H5Zm4 7v3h6v-3H9Zm8-6h-2v2h2v-2Zm-8 0H7v2h2v-2Z"
+                      fill="currentColor"
+                    />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <path
+                      d="M7 3h10v4h2a2 2 0 0 1 2 2v7h-4v5H7v-5H3V9a2 2 0 0 1 2-2h2V3Zm2 2v2h6V5H9Zm-4 4v5h14V9H5Zm4 7v3h6v-3H9Zm3-10 4 3h-3v4h-2v-4H8l4-3Z"
+                      fill="currentColor"
+                    />
+                  </svg>
+                )}
+              </span>
+              {serialOn ? 'Disconnect' : 'Reconnect'}
+            </button>
+          )}
+          {device.status === 'ready' && (
+            <>
+              <button type="button" className="secondary" onClick={onPing} disabled={!commandsEnabled}>
+                Ping
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={onRadioInit}
+                disabled={!commandsEnabled}
+              >
+                Radio init
+              </button>
+            </>
+          )}
           <button type="button" className="secondary danger icon-button" onClick={onDelete}>
             <span className="icon-wrap" aria-hidden>
               <svg viewBox="0 0 24 24" focusable="false">

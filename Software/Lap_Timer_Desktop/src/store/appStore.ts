@@ -1,11 +1,15 @@
 import { create } from 'zustand'
 
+export type DeviceStatus = 'ready' | 'needs_init' | 'error' | 'probing'
+
 export type Device = {
   deviceCode: string
   comPath?: string
   serialNumber?: string
   role?: 'master' | 'slave'
   initialized?: boolean
+  status: DeviceStatus
+  probeError?: string
   serialConnected: boolean
   loraConnected: boolean
   lastRssi?: number
@@ -32,8 +36,36 @@ export function deriveSerialConnected(d: Device, connectedPaths: string[]): bool
   return Boolean(d.comPath && connectedPaths.includes(d.comPath))
 }
 
+export function isSyntheticDeviceCode(deviceCode: string): boolean {
+  return (
+    deviceCode.startsWith('probing:') ||
+    deviceCode.startsWith('needs_init:') ||
+    deviceCode.startsWith('error:')
+  )
+}
+
+export function provisionalDeviceCode(
+  status: Exclude<DeviceStatus, 'ready'>,
+  comPath: string
+): string {
+  return `${status}:${comPath}`
+}
+
 export function shortDeviceCode(deviceCode: string): string {
+  if (isSyntheticDeviceCode(deviceCode)) {
+    return ''
+  }
   return deviceCode.slice(0, 8)
+}
+
+export function displayDeviceTitle(device: Device): string {
+  if (device.status === 'needs_init' || device.status === 'probing') {
+    return 'New device'
+  }
+  if (device.status === 'error') {
+    return 'Error'
+  }
+  return shortDeviceCode(device.deviceCode) || device.deviceCode
 }
 
 type AppState = {
@@ -75,7 +107,51 @@ function boolField(obj: NdjsonEvent, key: string): boolean | undefined {
 }
 
 function deriveMasterDeviceCode(devices: Device[]): string | null {
-  return devices.find((device) => device.role === 'master')?.deviceCode ?? null
+  return (
+    devices.find(
+      (device) =>
+        device.role === 'master' &&
+        device.status === 'ready' &&
+        !isSyntheticDeviceCode(device.deviceCode)
+    )?.deviceCode ?? null
+  )
+}
+
+function normalizeDevice(raw: Partial<Device> & { deviceCode: string }): Device | null {
+  if (!raw.deviceCode || typeof raw.deviceCode !== 'string') {
+    return null
+  }
+
+  const status: DeviceStatus =
+    raw.status ??
+    (isSyntheticDeviceCode(raw.deviceCode)
+      ? raw.deviceCode.startsWith('error:')
+        ? 'error'
+        : raw.deviceCode.startsWith('probing:')
+          ? 'probing'
+          : 'needs_init'
+      : raw.initialized === false
+        ? 'needs_init'
+        : 'ready')
+
+  return {
+    deviceCode: raw.deviceCode,
+    comPath: raw.comPath,
+    serialNumber: raw.serialNumber,
+    role: raw.role,
+    initialized: raw.initialized,
+    status,
+    probeError: raw.probeError,
+    serialConnected: Boolean(raw.serialConnected),
+    loraConnected: Boolean(raw.loraConnected),
+    lastRssi: raw.lastRssi,
+    lastSnr: raw.lastSnr,
+    lastEvt: raw.lastEvt,
+    lastTs: raw.lastTs,
+    lastSeenSerialMs: raw.lastSeenSerialMs,
+    lastSeenLoraMs: raw.lastSeenLoraMs,
+    addedAtMs: raw.addedAtMs ?? Date.now()
+  }
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -123,7 +199,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       devices[idx] = {
         ...devices[idx],
         ...partial,
-        serialConnected
+        serialConnected,
+        status: partial.status ?? devices[idx].status
       }
     } else {
       devices.push({
@@ -132,6 +209,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         serialNumber: partial.serialNumber,
         role: partial.role,
         initialized: partial.initialized,
+        status: partial.status ?? 'ready',
+        probeError: partial.probeError,
         serialConnected,
         loraConnected: partial.loraConnected ?? false,
         lastRssi: partial.lastRssi,
@@ -144,8 +223,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       })
     }
 
+    const nextStatus = partial.status ?? (idx >= 0 ? devices[idx].status : 'ready')
     const masterDeviceCode =
-      partial.role === 'master' ? partial.deviceCode : get().masterDeviceCode ?? deriveMasterDeviceCode(devices)
+      partial.role === 'master' &&
+      nextStatus === 'ready' &&
+      !isSyntheticDeviceCode(partial.deviceCode)
+        ? partial.deviceCode
+        : get().masterDeviceCode ?? deriveMasterDeviceCode(devices)
 
     set({ devices, masterDeviceCode })
   },
@@ -182,8 +266,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const msg = strField(evt, 'msg')
     const comPath = strField(evt, 'comPath')
     const serialNumber = strField(evt, 'serialNumber')
+    const eventDeviceCode = strField(evt, 'device_code')
 
-    let deviceCode = strField(evt, 'device_code')
+    let deviceCode = eventDeviceCode
     if (!deviceCode && comPath) {
       deviceCode = get().devices.find((d) => d.comPath === comPath)?.deviceCode
     }
@@ -198,6 +283,31 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
 
+    // Empty device_code events should only update an existing provisional row, not invent a blank ready key.
+    if (!eventDeviceCode && isSyntheticDeviceCode(deviceCode)) {
+      const patchProvisional: Partial<Device> & { deviceCode: string } = {
+        deviceCode,
+        comPath,
+        serialNumber,
+        lastEvt: evtName,
+        lastTs: ts
+      }
+      const initialized = boolField(evt, 'initialized')
+      if (initialized != null) {
+        patchProvisional.initialized = initialized
+      }
+      if (msg === 'master' || msg === 'slave') {
+        patchProvisional.role = msg
+      }
+      if (comPath && get().connectedPaths.includes(comPath)) {
+        patchProvisional.serialConnected = true
+        patchProvisional.lastSeenSerialMs = now
+      }
+      get().upsertDevice(patchProvisional)
+      void get().persistDevices()
+      return
+    }
+
     const patch: Partial<Device> & { deviceCode: string } = {
       deviceCode,
       comPath,
@@ -209,6 +319,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const initialized = boolField(evt, 'initialized')
     if (initialized != null) {
       patch.initialized = initialized
+      if (initialized && !isSyntheticDeviceCode(deviceCode)) {
+        patch.status = 'ready'
+      }
     }
 
     if (msg === 'master' || msg === 'slave') {
@@ -227,7 +340,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       patch.loraConnected = true
 
       if (evtName === 'ping_ok' && get().masterDeviceCode === deviceCode) {
-        const slaves = get().devices.filter((d) => d.role === 'slave')
+        const slaves = get().devices.filter((d) => d.role === 'slave' && d.status === 'ready')
         if (slaves.length === 1) {
           get().upsertDevice({
             deviceCode: slaves[0].deviceCode,
@@ -247,6 +360,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       patch.lastSeenSerialMs = now
     }
 
+    if (comPath && eventDeviceCode && !isSyntheticDeviceCode(deviceCode)) {
+      const provisional = get().devices.find(
+        (d) => d.comPath === comPath && isSyntheticDeviceCode(d.deviceCode)
+      )
+      if (provisional) {
+        get().removeDevice(provisional.deviceCode)
+        patch.status = initialized === false ? 'needs_init' : 'ready'
+      }
+    }
+
     get().upsertDevice(patch)
     void get().persistDevices()
   },
@@ -257,9 +380,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadDevices: async () => {
     const raw = await window.lapTimer.devices.load()
-    const devices = (raw as Device[]).filter(
-      (d) => d && typeof d.deviceCode === 'string' && d.deviceCode.length > 0
-    )
+    const devices = (raw as Partial<Device>[])
+      .map((d) => (d && typeof d.deviceCode === 'string' ? normalizeDevice(d as Device) : null))
+      .filter((d): d is Device => d != null)
     const masterDeviceCode = deriveMasterDeviceCode(devices)
     set({ devices, masterDeviceCode })
   }

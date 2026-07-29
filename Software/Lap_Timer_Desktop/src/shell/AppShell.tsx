@@ -57,6 +57,7 @@ export function AppShell() {
       deviceCode: board.deviceCode,
       role: board.role,
       initialized: board.initialized,
+      status: 'ready',
       comPath: pickPort,
       serialConnected: true,
       addedAtMs: Date.now()

@@ -1,7 +1,8 @@
-import { useAppStore } from '@/store/appStore'
+import { useAppStore, displayDeviceTitle, provisionalDeviceCode } from '@/store/appStore'
 import { queryBoard } from '@/lib/serialQuery'
 import { DeviceCard } from '@/components/DeviceCard'
 import { DeviceDetailSheet } from '@/components/DeviceDetailSheet'
+import { InitializeDeviceSheet } from '@/components/InitializeDeviceSheet'
 import { AddDeviceFlow } from '@/components/AddDeviceFlow'
 
 export function DevicesView() {
@@ -52,10 +53,28 @@ export function DevicesView() {
 
       const board = await queryBoard(selected.comPath)
       removeDevicesByComPath(selected.comPath)
+      if (!board.initialized) {
+        const code = provisionalDeviceCode('needs_init', selected.comPath)
+        upsertDevice({
+          deviceCode: code,
+          role: board.role,
+          initialized: false,
+          status: 'needs_init',
+          comPath: selected.comPath,
+          serialNumber: selected.serialNumber,
+          serialConnected: true,
+          lastSeenSerialMs: Date.now()
+        })
+        await persistDevices()
+        setSelectedDeviceCode(code)
+        return
+      }
+
       upsertDevice({
         deviceCode: board.deviceCode,
         role: board.role,
         initialized: board.initialized,
+        status: 'ready',
         comPath: selected.comPath,
         serialNumber: selected.serialNumber,
         serialConnected: true,
@@ -64,7 +83,19 @@ export function DevicesView() {
       await persistDevices()
       setSelectedDeviceCode(board.deviceCode)
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'Reconnect failed')
+      removeDevicesByComPath(selected.comPath)
+      const code = provisionalDeviceCode('error', selected.comPath)
+      upsertDevice({
+        deviceCode: code,
+        comPath: selected.comPath,
+        serialNumber: selected.serialNumber,
+        status: 'error',
+        probeError: error instanceof Error ? error.message : 'Not a Teensy / no response',
+        serialConnected: true,
+        lastSeenSerialMs: Date.now()
+      })
+      await persistDevices()
+      setSelectedDeviceCode(code)
     }
   }
 
@@ -72,7 +103,8 @@ export function DevicesView() {
     if (!selected) {
       return
     }
-    const confirmed = window.confirm(`Delete device ${selected.deviceCode}? This will disconnect it first.`)
+    const label = displayDeviceTitle(selected) || selected.comPath || selected.deviceCode
+    const confirmed = window.confirm(`Delete device ${label}? This will disconnect it first.`)
     if (!confirmed) {
       return
     }
@@ -114,7 +146,15 @@ export function DevicesView() {
         </>
       )}
 
-      {selected && (
+      {selected && selected.status === 'needs_init' && (
+        <InitializeDeviceSheet
+          device={selected}
+          onClose={() => setSelectedDeviceCode(null)}
+          onInitialized={(deviceCode) => setSelectedDeviceCode(deviceCode)}
+        />
+      )}
+
+      {selected && selected.status !== 'needs_init' && selected.status !== 'probing' && (
         <DeviceDetailSheet
           device={selected}
           connectedPaths={connectedPaths}
@@ -124,7 +164,7 @@ export function DevicesView() {
           onRadioInit={() => void sendCmd('radio init')}
           onToggleSerial={() => void toggleSerial()}
           onDelete={() => void deleteSelected()}
-          commandsEnabled={masterConnected}
+          commandsEnabled={masterConnected && selected.status === 'ready'}
         />
       )}
 
