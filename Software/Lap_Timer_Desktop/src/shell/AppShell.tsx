@@ -3,6 +3,7 @@ import { useAppStore } from '@/store/appStore'
 import { queryBoard } from '@/lib/serialQuery'
 import { DevicesView } from '@/views/DevicesView'
 import { LogsView } from '@/views/LogsView'
+import { CommandView } from '@/views/CommandView'
 
 export function AppShell() {
   const view = useAppStore((s) => s.view)
@@ -91,6 +92,13 @@ export function AppShell() {
           >
             Logs
           </button>
+          <button
+            type="button"
+            className={`ghost${view === 'command' ? ' active' : ''}`}
+            onClick={() => setView('command')}
+          >
+            Command
+          </button>
           <span className={`pill${masterConnected ? ' connected' : ' disconnected'}`}>
             <span className="dot" />
             {masterConnected ? `Master ${masterPath ?? ''}` : 'Master disconnected'}
@@ -107,7 +115,15 @@ export function AppShell() {
         </div>
       </header>
 
-      <main className="main-canvas">{view === 'devices' ? <DevicesView /> : <LogsView />}</main>
+      <main className={`main-canvas${view === 'command' ? ' command-canvas' : ''}`}>
+        {view === 'devices' ? (
+          <DevicesView />
+        ) : view === 'logs' ? (
+          <LogsView />
+        ) : (
+          <CommandView />
+        )}
+      </main>
 
       {showConnect && (
         <div className="add-flow-overlay" style={{ zIndex: 300 }}>

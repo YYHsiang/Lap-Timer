@@ -110,6 +110,14 @@ async function openPort(path: string): Promise<{ ok: boolean; error?: string }> 
         }
       })
 
+      port.on('data', (chunk: Buffer) => {
+        sendToRenderer('serial:data', {
+          comPath: path,
+          serialNumber: session.serialNumber,
+          data: chunk.toString('utf8')
+        })
+      })
+
       port.on('close', () => {
         sessions.delete(path)
         sendToRenderer('serial:status', {
@@ -174,6 +182,18 @@ async function writeLine(path: string, cmd: string): Promise<{ ok: boolean; erro
   })
 }
 
+async function writeRaw(path: string, data: string): Promise<{ ok: boolean; error?: string }> {
+  const session = sessions.get(path)
+  if (!session?.port.isOpen) {
+    return { ok: false, error: `Port ${path} is not connected` }
+  }
+  return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    session.port.write(data, (err) => {
+      resolve(err ? { ok: false, error: err.message } : { ok: true })
+    })
+  })
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -202,6 +222,7 @@ app.whenReady().then(() => {
   ipcMain.handle('serial:writeLine', async (_e, path: string, cmd: string) =>
     writeLine(path, cmd)
   )
+  ipcMain.handle('serial:write', async (_e, path: string, data: string) => writeRaw(path, data))
 
   ipcMain.handle('devices:load', async () => loadDevicesFile())
   ipcMain.handle('devices:save', async (_e, devices: unknown[]) => {

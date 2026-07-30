@@ -69,14 +69,14 @@ export function displayDeviceTitle(device: Device): string {
 }
 
 type AppState = {
-  view: 'devices' | 'logs'
+  view: 'devices' | 'logs' | 'command'
   devices: Device[]
   events: NdjsonEvent[]
   selectedDeviceCode: string | null
   showAddFlow: boolean
   connectedPaths: string[]
   masterDeviceCode: string | null
-  setView: (v: 'devices' | 'logs') => void
+  setView: (v: 'devices' | 'logs' | 'command') => void
   setSelectedDeviceCode: (deviceCode: string | null) => void
   setShowAddFlow: (show: boolean) => void
   setPortStatus: (status: { connected: boolean; path: string; serialNumber?: string }) => void
