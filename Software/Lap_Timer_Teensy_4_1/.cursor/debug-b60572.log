@@ -1,0 +1,16 @@
+{"sessionId":"b60572","location":"serialQuery.ts","message":"queryBoard start","data":{"comPath":"COM4","timeoutMs":2500},"hypothesisId":"H3","timestamp":1785398023566,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"write device","data":{"ok":true},"hypothesisId":"H2","timestamp":1785398023569,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"raw serial line","data":{"line":"device"},"hypothesisId":"H4","timestamp":1785398023569,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"evt received","data":{"evtName":"device","device_code":"M5KIUSVL","eventCount":1},"hypothesisId":"H2","timestamp":1785398023571,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"write role","data":{"ok":true},"hypothesisId":"H2","timestamp":1785398023573,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"raw serial line","data":{"line":"role"},"hypothesisId":"H4","timestamp":1785398023574,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"evt received","data":{"evtName":"role","msg":"slave","device_code":"M5KIUSVL","eventCount":2},"hypothesisId":"H2","timestamp":1785398023574,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"queryBoard resolve","data":{"deviceCode":"M5KIUSVL","initialized":true,"role":"slave"},"hypothesisId":"H2","timestamp":1785398023575,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"queryBoard start","data":{"comPath":"COM3","timeoutMs":2500},"hypothesisId":"H3","timestamp":1785398052991,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"raw serial line","data":{"line":"device"},"hypothesisId":"H4","timestamp":1785398052993,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"evt received","data":{"evtName":"device","device_code":"H120M877","eventCount":1},"hypothesisId":"H2","timestamp":1785398052994,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"write device","data":{"ok":true},"hypothesisId":"H2","timestamp":1785398052993,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"write role","data":{"ok":true},"hypothesisId":"H2","timestamp":1785398052997,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"raw serial line","data":{"line":"role"},"hypothesisId":"H4","timestamp":1785398052998,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"evt received","data":{"evtName":"role","msg":"master","device_code":"H120M877","eventCount":2},"hypothesisId":"H2","timestamp":1785398052999,"runId":"pre-fix"}
+{"sessionId":"b60572","location":"serialQuery.ts","message":"queryBoard resolve","data":{"deviceCode":"H120M877","initialized":true,"role":"master"},"hypothesisId":"H2","timestamp":1785398052999,"runId":"pre-fix"}

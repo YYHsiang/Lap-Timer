@@ -86,14 +86,17 @@ Vendored `lib/RadioLib-master/.../LoRaWAN/` is **not** used by the app path (AES
 | `role` | `master` \| `slave` | `master` |
 | `lw_band` | `AS923` \| `EU868` | `AS923` |
 | `lw_join_eui` | JoinEUI hex (16 chars) | `0000000000000000` |
-| `lw_dev_eui` | DevEUI hex; empty → Teensy UID64 | empty |
+| `lw_dev_eui` | DevEUI hex (runtime = Teensy UID64) | UID64 |
 | `lw_app_key` | OTAA AppKey hex | lab default `2B7E…4F3C` |
 | `lw_nwk_skey` / `lw_app_skey` | ABP session keys | same lab default |
 | `lw_dev_addr` | ABP DevAddr (0 = ABP unused) | `0` |
 | `lw_fcnt_up` / `lw_fcnt_down` | Persisted counters | `0` |
 | `lw_linkcheck_interval_ms` | Slave probe period; `0` = off | `5000` |
+| `lw_join_interval_ms` | Slave auto-join when not joined; `0` = off | `30000` |
 
-Settings schema version: **4**.
+Settings schema version: **5**.
+
+**Identity:** UID64 and DevEUI are **16 contiguous lowercase hex chars** from the Teensy UID byte API (`DeviceIdentity`), not the dashed `teensyUID64()` string. `device_code` = last 4 UID bytes as **8 hex chars** (bytes `[4…7]`). On SD load, `uid64` is always refreshed from the chip; invalid `device_code` is repaired from UID bytes. AppEUI (`lw_join_eui`) is shared across Master and all Slaves (desktop global setting).
 
 ### 3.2 Activation
 
@@ -184,7 +187,12 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 |---------|-----------|--------|
 | `help` / `?` | — | List commands (JSON `help`) |
 | `lw join` | — | Slave: start OTAA JoinRequest |
+| `lw join interval` | — | Print auto-join interval |
+| `lw join interval <ms>` | `0` = off | Save interval; Slave retries join when not joined |
 | `lw abp` | — | Slave: ABP from settings |
+| `lw set appeui <16hex>` | — | Save shared AppEUI / JoinEUI |
+| `lw set appkey <32hex>` | — | Save OTAA AppKey |
+| `lw provision otaa <deveui16hex>` | Master only | `provisionOtaa` for DevEUI using stored AppEUI+AppKey |
 | `lw up [conf] [port] [hex\|"text"]` | optional confirmed, FPort, payload | Slave: application uplink |
 | `lw down <devAddr> [port] ["text"]` | Master only | Queue Class A downlink |
 | `lw band [AS923\|EU868]` | omit = print | Set band + radio re-init |
@@ -195,12 +203,17 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `role` / `role master\|slave` | — | Print / save role |
 | `device` | — | Device info event |
 | `init master\|slave [force]` | — | First-time device init |
+| `reset` | — | Factory reset SD settings (`initialized=false`, LoRaWAN defaults); **role preserved**; radio re-init; emits `device` + `reset_ok` |
 
 Commands that touch the radio are queued via `RadioCommands` and drained on the radio thread.
 
 ### 5.2 Role / device settings
 
-Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `initialized()`, `bandName()`, `linkCheckIntervalMs()`, LoRaWAN key getters.
+Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `initialized()`, `bandName()`, `linkCheckIntervalMs()`, `joinIntervalMs()`, LoRaWAN key getters.
+
+### 5.4 Auto-join (Slave)
+
+When `lw_join_interval_ms` > 0 and ED is **not joined**, firmware calls `lw join` every N ms (ED state must be `Ready`). Stops after successful JoinAccept. Default **30000** ms.
 
 ### 5.3 Clock (`LapTimerClock`)
 
@@ -219,7 +232,11 @@ NDJSON, one object per line (`evt` field). Selection:
 |-------|------|---------|
 | `lw_begin` | both | Stack started (`master_ns` / `slave_ed`) |
 | `lw_band` | both | Active regional plan name |
-| `lw_join` / `lw_abp` / `lw_uplink` | slave | Command status codes |
+| `lw_join` / `lw_join_ok` / `lw_abp` / `lw_uplink` | slave | Join status / successful join (`dev_addr`, `join_eui`, `dev_eui`) |
+| `lw_join_interval_cfg` | slave | Auto-join interval (`interval_ms`) |
+| `lw_provision_otaa` | master | Provision status |
+| `device` | both | `uid64`, `join_eui`, `dev_eui`, `joined`, `dev_addr`, intervals |
+| `reset_ok` | both | Factory reset complete (`initialized=false`, `uid64` from chip) |
 | `link_probe_cfg` | either | Interval applied (`interval_ms`) |
 | `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `margin` |
 | `link_probe_dl` | **slave** | Ans window metrics (USB debug): `seq`, `rssi`, `snr`, `margin`, `ans_ok` |
@@ -237,6 +254,8 @@ Desktop attributes `link_probe_*` (and legacy `ping_*` if any) to the master COM
 | Device detail RSSI/SNR | From `link_probe_ul`: **GW** UL `rssi`/`snr`; **ED** piggybacked `ed_rssi`/`ed_snr` |
 | `probeLost` / `lastProbeSeq` | Seq-gap accounting on each `link_probe_ul` |
 | **LinkCheck 5s** button | Sends `lw linkcheck 5000` to the **selected** device’s serial (configure the **slave**) |
+| **OTAA** button (slave detail) | AppEUI / AppKey / join interval; provisions Master + `lw join` |
+| **Settings** view | Global AppEUI, AppKey, default join interval (`appSettings.json`) |
 | **Radio init** | `radio init` to selected device |
 
 Connect Master USB to see `link_probe_ul` while the Slave probes over LoRa.
@@ -277,4 +296,5 @@ When implementing, update §§2–7 and move items out of this list.
 | Date | Change |
 |------|--------|
 | 2026-07-29 | Initial datasheet: proprietary ping payload, serial/API inputs |
-| 2026-07-30 | LoRaWAN 1.0.3 Class A stack; LinkCheck probe replaces ping; settings v4; desktop `link_probe_ul` |
+| 2026-07-30 | OTAA desktop flow; UID64 DevEUI; device_code from UID last 4 bytes; auto-join interval; settings v5 |
+| 2026-07-30 | Fix UID/device_code from dashed string slice; `DeviceIdentity` byte API; `reset` command + desktop Reset button |

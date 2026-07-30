@@ -58,6 +58,9 @@ class LwStack {
     LwEndDevice& endDevice() { return ed_; }
     LwNetworkServer& networkServer() { return ns_; }
 
+    void applyCredentials();
+    LwMac::Status provisionOtaaDevEui(const uint8_t devEui[8]);
+
   private:
     LwStack() = default;
 

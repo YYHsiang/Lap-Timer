@@ -4,6 +4,12 @@ export type BoardInfo = {
   deviceCode: string
   initialized: boolean
   role?: BoardRole
+  uid64?: string
+  devEui?: string
+  appEui?: string
+  joinIntervalMs?: number
+  joined?: boolean
+  devAddr?: number
 }
 
 function strField(obj: Record<string, unknown>, key: string): string | undefined {
@@ -16,6 +22,11 @@ function boolField(obj: Record<string, unknown>, key: string): boolean | undefin
   return typeof v === 'boolean' ? v : undefined
 }
 
+function numField(obj: Record<string, unknown>, key: string): number | undefined {
+  const v = obj[key]
+  return typeof v === 'number' ? v : undefined
+}
+
 export async function queryBoard(
   comPath: string,
   timeoutMs = 2500
@@ -24,21 +35,40 @@ export async function queryBoard(
     let deviceCode: string | undefined
     let initialized = false
     let role: BoardRole | undefined
+    let uid64: string | undefined
+    let devEui: string | undefined
+    let appEui: string | undefined
+    let joinIntervalMs: number | undefined
+    let joined: boolean | undefined
+    let devAddr: number | undefined
     let sawDeviceEvent = false
 
     const finish = () => {
       if (sawDeviceEvent && role) {
         cleanup()
-        resolve({ deviceCode: deviceCode ?? '', initialized, role })
+        resolve({
+          deviceCode: deviceCode ?? '',
+          initialized,
+          role,
+          uid64,
+          devEui,
+          appEui,
+          joinIntervalMs,
+          joined,
+          devAddr
+        })
       }
     }
+
+    let unsub: () => void
+    let timer: number
 
     const cleanup = () => {
       clearTimeout(timer)
       unsub()
     }
 
-    const unsub = window.lapTimer.serial.onLine((evt) => {
+    unsub = window.lapTimer.serial.onLine((evt) => {
       if (String(evt.comPath ?? '') !== comPath) {
         return
       }
@@ -47,23 +77,47 @@ export async function queryBoard(
         sawDeviceEvent = true
         deviceCode = strField(evt, 'device_code')
         initialized = boolField(evt, 'initialized') ?? false
+        uid64 = strField(evt, 'uid64')
+        devEui = strField(evt, 'dev_eui')
+        appEui = strField(evt, 'join_eui')
+        joinIntervalMs = numField(evt, 'lw_join_interval_ms')
+        joined = boolField(evt, 'joined')
+        devAddr = numField(evt, 'dev_addr')
       }
       if (evtName === 'role') {
         const msg = strField(evt, 'msg')
         if (msg === 'master' || msg === 'slave') {
           role = msg
+          const dc = strField(evt, 'device_code')
+          if (dc !== undefined) {
+            deviceCode = dc
+          }
+          const init = boolField(evt, 'initialized')
+          if (init !== undefined) {
+            initialized = init
+          }
+          sawDeviceEvent = true
         }
       }
       if (evtName === 'role_set') {
         const value = strField(evt, 'role')
         if (value === 'master' || value === 'slave') {
           role = value
+          const dc = strField(evt, 'device_code')
+          if (dc !== undefined) {
+            deviceCode = dc
+          }
+          const init = boolField(evt, 'initialized')
+          if (init !== undefined) {
+            initialized = init
+          }
+          sawDeviceEvent = true
         }
       }
       finish()
     })
 
-    const timer = window.setTimeout(() => {
+    timer = window.setTimeout(() => {
       cleanup()
       reject(new Error('Timed out waiting for device identity'))
     }, timeoutMs)

@@ -59,5 +59,17 @@ contextBridge.exposeInMainWorld('lapTimer', {
     load: (): Promise<unknown[]> => ipcRenderer.invoke('devices:load'),
     save: (devices: unknown[]): Promise<{ ok: boolean }> =>
       ipcRenderer.invoke('devices:save', devices)
+  },
+  settings: {
+    load: (): Promise<{
+      appEui: string
+      appKey: string
+      joinIntervalMs: number
+    }> => ipcRenderer.invoke('settings:load'),
+    save: (settings: {
+      appEui: string
+      appKey: string
+      joinIntervalMs: number
+    }): Promise<{ ok: boolean }> => ipcRenderer.invoke('settings:save', settings)
   }
 })

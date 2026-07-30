@@ -47,6 +47,47 @@ function saveDevicesFile(devices: unknown[]): void {
   writeFileSync(devicesPath(), JSON.stringify(devices, null, 2), 'utf8')
 }
 
+function appSettingsPath(): string {
+  return join(app.getPath('userData'), 'appSettings.json')
+}
+
+type AppSettings = {
+  appEui: string
+  appKey: string
+  joinIntervalMs: number
+}
+
+const DEFAULT_APP_SETTINGS: AppSettings = {
+  appEui: '0000000000000000',
+  appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
+  joinIntervalMs: 30000
+}
+
+function loadAppSettingsFile(): AppSettings {
+  const p = appSettingsPath()
+  if (!existsSync(p)) {
+    return { ...DEFAULT_APP_SETTINGS }
+  }
+  try {
+    const raw = JSON.parse(readFileSync(p, 'utf8')) as Partial<AppSettings>
+    return {
+      appEui: raw.appEui ?? DEFAULT_APP_SETTINGS.appEui,
+      appKey: raw.appKey ?? DEFAULT_APP_SETTINGS.appKey,
+      joinIntervalMs: raw.joinIntervalMs ?? DEFAULT_APP_SETTINGS.joinIntervalMs
+    }
+  } catch {
+    return { ...DEFAULT_APP_SETTINGS }
+  }
+}
+
+function saveAppSettingsFile(settings: AppSettings): void {
+  const dir = app.getPath('userData')
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true })
+  }
+  writeFileSync(appSettingsPath(), JSON.stringify(settings, null, 2), 'utf8')
+}
+
 function sendToRenderer(channel: string, payload: unknown): void {
   mainWindow?.webContents.send(channel, payload)
 }
@@ -227,6 +268,12 @@ app.whenReady().then(() => {
   ipcMain.handle('devices:load', async () => loadDevicesFile())
   ipcMain.handle('devices:save', async (_e, devices: unknown[]) => {
     saveDevicesFile(devices)
+    return { ok: true }
+  })
+
+  ipcMain.handle('settings:load', async () => loadAppSettingsFile())
+  ipcMain.handle('settings:save', async (_e, settings: AppSettings) => {
+    saveAppSettingsFile(settings)
     return { ok: true }
   })
 

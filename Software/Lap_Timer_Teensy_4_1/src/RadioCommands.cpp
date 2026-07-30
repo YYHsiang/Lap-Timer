@@ -5,6 +5,7 @@
 #include "SettingsStore.h"
 #include "lorawan/LwStack.h"
 #include "lorawan/mac/LwLinkProbe.h"
+#include "lorawan/mac/LwJoinRetry.h"
 
 #include <string.h>
 
@@ -112,6 +113,56 @@ bool RadioCommands::pushLinkCheckInterval(uint32_t intervalMs) {
     return true;
 }
 
+bool RadioCommands::pushJoinInterval(uint32_t intervalMs) {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::JoinInterval;
+    sQ_[sHead_].intervalMs = intervalMs;
+    sHead_ = next;
+    return true;
+}
+
+bool RadioCommands::pushApplyCredentials() {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::ApplyCredentials;
+    sHead_ = next;
+    return true;
+}
+
+bool RadioCommands::pushProvisionOtaa(const uint8_t devEui[8]) {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::ProvisionOtaa;
+    memcpy(sQ_[sHead_].devEui, devEui, 8);
+    sHead_ = next;
+    return true;
+}
+
+bool RadioCommands::pushReset() {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::Reset;
+    sHead_ = next;
+    return true;
+}
+
 void RadioCommands::drainAll() {
     for (;;) {
         Item it;
@@ -148,6 +199,25 @@ void RadioCommands::drainAll() {
                 LwLinkProbe::onJoined();
             }
             SerialLog::eventLinkProbeCfg(it.intervalMs);
+        } else if (it.type == Type::JoinInterval) {
+            (void)SettingsStore::setJoinIntervalAndSave(it.intervalMs);
+            LwJoinRetry::resetTimer();
+            SerialLog::eventLwJoinIntervalCfg(it.intervalMs);
+        } else if (it.type == Type::ApplyCredentials) {
+            LwStack::instance().applyCredentials();
+            SerialLog::eventMsg("lw_credentials", "applied");
+        } else if (it.type == Type::ProvisionOtaa) {
+            LwMac::Status st = LwStack::instance().provisionOtaaDevEui(it.devEui);
+            SerialLog::eventMsgInt("lw_provision_otaa", "status", static_cast<int32_t>(st));
+        } else if (it.type == Type::Reset) {
+            (void)SettingsStore::factoryResetAndSave();
+            LwLinkProbe::resetSession();
+            LwJoinRetry::resetTimer();
+            LwStack::instance().applyCredentials();
+            (void)sLt_->initRadioWithRetries();
+            LwStack::instance().phy().setDio1Action(sDio1_);
+            SerialLog::eventDeviceInfo();
+            SerialLog::eventResetOk();
         }
     }
 }

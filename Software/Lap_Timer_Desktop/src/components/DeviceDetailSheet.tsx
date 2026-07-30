@@ -13,6 +13,8 @@ type Props = {
   onClose: () => void
   onLinkCheck: () => void
   onRadioInit: () => void
+  onOtaa: () => void
+  onReset: () => void
   onToggleSerial: () => void
   onDelete: () => void
   commandsEnabled: boolean
@@ -25,6 +27,8 @@ export function DeviceDetailSheet({
   onClose,
   onLinkCheck,
   onRadioInit,
+  onOtaa,
+  onReset,
   onToggleSerial,
   onDelete,
   commandsEnabled
@@ -75,6 +79,15 @@ export function DeviceDetailSheet({
             {device.lastProbeSeq != null ? ` · seq ${device.lastProbeSeq}` : ''}
           </p>
         )}
+        {device.status === 'ready' && device.otaaConfigured && (
+          <div style={{ marginTop: 16, fontFamily: 'var(--mono)', fontSize: '0.85rem' }}>
+            <div>AppEUI {device.appEui ?? '—'}</div>
+            <div>DevEUI {device.devEui ?? device.uid64 ?? '—'}</div>
+            <div>DevAddr {device.devAddr != null ? device.devAddr.toString(16).toUpperCase() : '—'}</div>
+            <div>Joined {device.joined ? 'yes' : 'no'}</div>
+            {device.joinIntervalMs != null && <div>Join interval {device.joinIntervalMs} ms</div>}
+          </div>
+        )}
         <div className="sheet-actions">
           {device.status === 'ready' && (
             <button type="button" className="secondary icon-button" onClick={onToggleSerial}>
@@ -98,6 +111,11 @@ export function DeviceDetailSheet({
               {serialOn ? 'Disconnect' : 'Reconnect'}
             </button>
           )}
+          {device.status === 'ready' && device.role === 'slave' && (
+            <button type="button" className="secondary" onClick={onOtaa} disabled={!commandsEnabled}>
+              OTAA
+            </button>
+          )}
           {device.status === 'ready' && (
             <>
               <button type="button" className="secondary" onClick={onLinkCheck} disabled={!commandsEnabled}>
@@ -110,6 +128,9 @@ export function DeviceDetailSheet({
                 disabled={!commandsEnabled}
               >
                 Radio init
+              </button>
+              <button type="button" className="secondary" onClick={onReset} disabled={!commandsEnabled}>
+                Reset
               </button>
             </>
           )}

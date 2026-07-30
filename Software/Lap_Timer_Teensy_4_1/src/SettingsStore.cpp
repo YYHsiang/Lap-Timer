@@ -6,7 +6,6 @@
 #include <ArduinoJson.h>
 #include <SD.h>
 #include <string.h>
-#include <TeensyID.h>
 
 bool SettingsStore::sdOk_ = false;
 bool SettingsStore::usedDefault_ = false;
@@ -26,10 +25,11 @@ uint32_t SettingsStore::abpDevAddr_ = 0;
 uint32_t SettingsStore::fCntUp_ = 0;
 uint32_t SettingsStore::fCntDown_ = 0;
 uint32_t SettingsStore::linkCheckIntervalMs_ = 5000;
+uint32_t SettingsStore::joinIntervalMs_ = 30000;
 
 namespace {
 constexpr const char* kSettingsPath = "/settings.json";
-constexpr int kSettingsVersion = 4;
+constexpr int kSettingsVersion = 5;
 
 void copyUid(char* out, size_t outCap, const char* value) {
     if (outCap == 0) {
@@ -43,17 +43,18 @@ void copyUid(char* out, size_t outCap, const char* value) {
     out[outCap - 1] = '\0';
 }
 
-constexpr const char kDeviceCodeAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-
-void generateDeviceCode(char* out, size_t outCap) {
-    if (outCap < 9) {
-        return;
+bool isHexLen(const char* hex, size_t expectLen) {
+    if (hex == nullptr || strlen(hex) != expectLen) {
+        return false;
     }
-    for (int i = 0; i < 8; i++) {
-        uint32_t r = (uint32_t)random(0, (int)strlen(kDeviceCodeAlphabet));
-        out[i] = kDeviceCodeAlphabet[r];
+    for (size_t i = 0; i < expectLen; i++) {
+        char c = hex[i];
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+            continue;
+        }
+        return false;
     }
-    out[8] = '\0';
+    return true;
 }
 
 void copyStr(char* out, size_t outCap, const char* value) {
@@ -85,6 +86,7 @@ bool SettingsStore::loadOrCreate_() {
     fCntUp_ = 0;
     fCntDown_ = 0;
     linkCheckIntervalMs_ = 5000;
+    joinIntervalMs_ = 30000;
 
     if (!SD.exists(kSettingsPath)) {
         usedDefault_ = true;
@@ -134,6 +136,12 @@ bool SettingsStore::loadOrCreate_() {
     fCntUp_ = doc["lw_fcnt_up"] | 0;
     fCntDown_ = doc["lw_fcnt_down"] | 0;
     linkCheckIntervalMs_ = doc["lw_linkcheck_interval_ms"] | 5000;
+    joinIntervalMs_ = doc["lw_join_interval_ms"] | 30000;
+
+    copyStr(uid64_, sizeof(uid64_), DeviceIdentity::uid64());
+    if (initialized_ && !isHexLen(deviceCode_, 8)) {
+        copyStr(deviceCode_, sizeof(deviceCode_), DeviceIdentity::deviceCode());
+    }
     return true;
 }
 
@@ -164,6 +172,7 @@ bool SettingsStore::save_() {
     doc["lw_fcnt_up"] = fCntUp_;
     doc["lw_fcnt_down"] = fCntDown_;
     doc["lw_linkcheck_interval_ms"] = linkCheckIntervalMs_;
+    doc["lw_join_interval_ms"] = joinIntervalMs_;
     serializeJson(doc, f);
     f.close();
     return true;
@@ -196,7 +205,7 @@ bool SettingsStore::initializeAndSave(Role r, bool force) {
         return false;
     }
     role_ = r;
-    generateDeviceCode(deviceCode_, sizeof(deviceCode_));
+    copyStr(deviceCode_, sizeof(deviceCode_), DeviceIdentity::deviceCode());
     initialized_ = true;
     if (!sdOk_) {
         return false;
@@ -223,6 +232,36 @@ bool SettingsStore::setLinkCheckIntervalAndSave(uint32_t intervalMs) {
     return save_();
 }
 
+bool SettingsStore::setJoinIntervalAndSave(uint32_t intervalMs) {
+    joinIntervalMs_ = intervalMs;
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
+bool SettingsStore::setJoinEuiAndSave(const char* hex16) {
+    if (!isHexLen(hex16, 16)) {
+        return false;
+    }
+    copyStr(joinEuiHex_, sizeof(joinEuiHex_), hex16);
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
+bool SettingsStore::setAppKeyAndSave(const char* hex32) {
+    if (!isHexLen(hex32, 32)) {
+        return false;
+    }
+    copyStr(appKeyHex_, sizeof(appKeyHex_), hex32);
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
 bool SettingsStore::setSessionCounters(uint32_t fCntUp, uint32_t fCntDown) {
     // Avoid SD thrash: only persist when values change.
     if (fCntUp_ == fCntUp && fCntDown_ == fCntDown) {
@@ -240,6 +279,32 @@ bool SettingsStore::setSessionCounters(uint32_t fCntUp, uint32_t fCntDown) {
     return true;
 }
 
+bool SettingsStore::factoryResetAndSave() {
+    Role keep = role_;
+    role_ = keep;
+    copyStr(uid64_, sizeof(uid64_), DeviceIdentity::uid64());
+    deviceCode_[0] = '\0';
+    initialized_ = false;
+    copyStr(bandName_, sizeof(bandName_), "AS923");
+    copyStr(joinEuiHex_, sizeof(joinEuiHex_), "0000000000000000");
+    devEuiHex_[0] = '\0';
+    copyStr(appKeyHex_, sizeof(appKeyHex_), "2B7E151628AED2A6ABF7158809CF4F3C");
+    copyStr(nwkSKeyHex_, sizeof(nwkSKeyHex_), "2B7E151628AED2A6ABF7158809CF4F3C");
+    copyStr(appSKeyHex_, sizeof(appSKeyHex_), "2B7E151628AED2A6ABF7158809CF4F3C");
+    abpDevAddr_ = 0;
+    fCntUp_ = 0;
+    fCntDown_ = 0;
+    linkCheckIntervalMs_ = 5000;
+    joinIntervalMs_ = 30000;
+    if (!sdOk_) {
+        return false;
+    }
+    if (SD.exists(kSettingsPath)) {
+        SD.remove(kSettingsPath);
+    }
+    return save_();
+}
+
 void SettingsStore::emitBootEvents() {
     if (!sdOk_) {
         SerialLog::eventMsg("sd_error", "mount_failed");
@@ -250,5 +315,6 @@ void SettingsStore::emitBootEvents() {
     SerialLog::eventMsg("role", isMaster() ? "master" : "slave");
     SerialLog::eventMsg("lw_band", bandName_);
     SerialLog::eventMsgInt("lw_linkcheck_interval_ms", "ms", (int32_t)linkCheckIntervalMs_);
+    SerialLog::eventMsgInt("lw_join_interval_ms", "ms", (int32_t)joinIntervalMs_);
     SerialLog::eventDeviceInfo();
 }

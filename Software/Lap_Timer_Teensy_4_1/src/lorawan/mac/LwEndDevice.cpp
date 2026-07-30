@@ -4,6 +4,7 @@
 #include "LwFrame.h"
 #include "LwLinkProbe.h"
 #include "LwMacCommands.h"
+#include "SerialLog.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -221,6 +222,7 @@ void LwEndDevice::processDownlinkPhy_(uint8_t* phy, size_t len) {
         state_ = State::Ready;
         awaitingRx_ = false;
         LwLinkProbe::onJoined();
+        SerialLog::eventLwJoinOk(session_.devAddr);
         return;
     }
 

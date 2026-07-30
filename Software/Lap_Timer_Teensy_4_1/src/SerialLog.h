@@ -22,6 +22,7 @@ class SerialLog {
     static void eventRoleBusy();
     static void eventRoleSet(const char* roleStr);
     static void eventDeviceInfo();
+    static void eventDeviceInfoWithSession(bool joined, uint32_t devAddr);
     static void eventInitFail(const char* reason);
     static void eventSdLogDrop(uint32_t n);
 
@@ -34,6 +35,10 @@ class SerialLog {
                                  uint32_t devAddr, uint8_t margin);
     static void eventLinkProbeDl(uint32_t seq, float rssi, float snr, uint8_t margin, uint8_t ansOk);
     static void eventLinkProbeCfg(uint32_t intervalMs);
+
+    static void eventLwJoinOk(uint32_t devAddr);
+    static void eventLwJoinIntervalCfg(uint32_t intervalMs);
+    static void eventResetOk();
 
     static void eventSerialRadioNotReady();
     static void eventSerialUnknown();

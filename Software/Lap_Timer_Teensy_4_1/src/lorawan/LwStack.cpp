@@ -3,6 +3,7 @@
 #include "SettingsStore.h"
 #include "SerialLog.h"
 #include "mac/LwLinkProbe.h"
+#include "mac/LwJoinRetry.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -52,20 +53,8 @@ void LwStack::applyCredentials_() {
     uint8_t devEui[8];
     uint8_t appKey[16];
     hexToBytes_(SettingsStore::joinEuiHex(), joinEui, 8);
-    hexToBytes_(SettingsStore::devEuiHex(), devEui, 8);
+    hexToBytes_(SettingsStore::uid64(), devEui, 8);
     hexToBytes_(SettingsStore::appKeyHex(), appKey, 16);
-
-    // If DevEUI empty, derive from Teensy uid64 hex string.
-    bool devEmpty = true;
-    for (int i = 0; i < 8; i++) {
-        if (devEui[i] != 0) {
-            devEmpty = false;
-            break;
-        }
-    }
-    if (devEmpty) {
-        hexToBytes_(SettingsStore::uid64(), devEui, 8);
-    }
 
     ed_.setOtaaIdentity(joinEui, devEui, appKey);
     (void)ns_.provisionOtaa(joinEui, devEui, appKey);
@@ -108,6 +97,9 @@ bool LwStack::begin() {
     begun_ = true;
     SerialLog::eventMsg("lw_begin", SettingsStore::isMaster() ? "master_ns" : "slave_ed");
     SerialLog::eventMsg("lw_band", plan_.name);
+    if (SettingsStore::isSlave()) {
+        LwJoinRetry::resetTimer();
+    }
     return true;
 }
 
@@ -135,6 +127,7 @@ void LwStack::poll() {
         ns_.poll();
     } else {
         ed_.poll();
+        LwJoinRetry::pollSlave(ed_);
         LwLinkProbe::pollSlave(ed_);
         if (ed_.isJoined()) {
             SettingsStore::setSessionCounters(ed_.session().fCntUp, ed_.session().fCntDown);
@@ -192,4 +185,22 @@ LwMac::Status LwStack::queueDownlink(uint32_t devAddr, const uint8_t* payload, s
         return LwMac::Status::InvalidArg;
     }
     return ns_.queueDownlink(devAddr, payload, len, fPort, false);
+}
+
+void LwStack::applyCredentials() {
+    applyCredentials_();
+}
+
+LwMac::Status LwStack::provisionOtaaDevEui(const uint8_t devEui[8]) {
+    if (!SettingsStore::isMaster()) {
+        return LwMac::Status::InvalidArg;
+    }
+    uint8_t joinEui[8];
+    uint8_t appKey[16];
+    hexToBytes_(SettingsStore::joinEuiHex(), joinEui, 8);
+    hexToBytes_(SettingsStore::appKeyHex(), appKey, 16);
+    if (!ns_.provisionOtaa(joinEui, devEui, appKey)) {
+        return LwMac::Status::Busy;
+    }
+    return LwMac::Status::Ok;
 }

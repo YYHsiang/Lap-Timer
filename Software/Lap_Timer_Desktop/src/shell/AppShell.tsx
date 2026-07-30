@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useAppStore } from '@/store/appStore'
 import { queryBoard } from '@/lib/serialQuery'
+import { SettingsView } from '@/views/SettingsView'
 import { DevicesView } from '@/views/DevicesView'
 import { LogsView } from '@/views/LogsView'
 import { CommandView } from '@/views/CommandView'
@@ -14,6 +15,7 @@ export function AppShell() {
   const setPortStatus = useAppStore((s) => s.setPortStatus)
   const ingestEvent = useAppStore((s) => s.ingestEvent)
   const loadDevices = useAppStore((s) => s.loadDevices)
+  const loadAppSettings = useAppStore((s) => s.loadAppSettings)
   const upsertDevice = useAppStore((s) => s.upsertDevice)
   const persistDevices = useAppStore((s) => s.persistDevices)
 
@@ -30,6 +32,7 @@ export function AppShell() {
 
   useEffect(() => {
     void loadDevices()
+    void loadAppSettings()
     const unsubLine = window.lapTimer.serial.onLine((obj) => ingestEvent(obj))
     const unsubStatus = window.lapTimer.serial.onStatus((status) => setPortStatus(status))
     void window.lapTimer.serial.list().then(setPorts)
@@ -37,7 +40,7 @@ export function AppShell() {
       unsubLine()
       unsubStatus()
     }
-  }, [ingestEvent, loadDevices, setPortStatus])
+  }, [ingestEvent, loadDevices, loadAppSettings, setPortStatus])
 
   const connectMaster = async () => {
     if (!pickPort) {
@@ -94,6 +97,13 @@ export function AppShell() {
           </button>
           <button
             type="button"
+            className={`ghost${view === 'settings' ? ' active' : ''}`}
+            onClick={() => setView('settings')}
+          >
+            Settings
+          </button>
+          <button
+            type="button"
             className={`ghost${view === 'command' ? ' active' : ''}`}
             onClick={() => setView('command')}
           >
@@ -120,6 +130,8 @@ export function AppShell() {
           <DevicesView />
         ) : view === 'logs' ? (
           <LogsView />
+        ) : view === 'settings' ? (
+          <SettingsView />
         ) : (
           <CommandView />
         )}

@@ -2,6 +2,12 @@ import { create } from 'zustand'
 
 export type DeviceStatus = 'ready' | 'needs_init' | 'error' | 'probing'
 
+export type AppSettings = {
+  appEui: string
+  appKey: string
+  joinIntervalMs: number
+}
+
 export type Device = {
   deviceCode: string
   comPath?: string
@@ -23,6 +29,14 @@ export type Device = {
   lastSeenSerialMs?: number
   lastSeenLoraMs?: number
   addedAtMs: number
+  uid64?: string
+  appEui?: string
+  appKey?: string
+  devEui?: string
+  devAddr?: number
+  joinIntervalMs?: number
+  joined?: boolean
+  otaaConfigured?: boolean
 }
 
 export type NdjsonEvent = Record<string, unknown>
@@ -73,14 +87,15 @@ export function displayDeviceTitle(device: Device): string {
 }
 
 type AppState = {
-  view: 'devices' | 'logs' | 'command'
+  view: 'devices' | 'logs' | 'command' | 'settings'
   devices: Device[]
   events: NdjsonEvent[]
+  appSettings: AppSettings
   selectedDeviceCode: string | null
   showAddFlow: boolean
   connectedPaths: string[]
   masterDeviceCode: string | null
-  setView: (v: 'devices' | 'logs' | 'command') => void
+  setView: (v: 'devices' | 'logs' | 'command' | 'settings') => void
   setSelectedDeviceCode: (deviceCode: string | null) => void
   setShowAddFlow: (show: boolean) => void
   setPortStatus: (status: { connected: boolean; path: string; serialNumber?: string }) => void
@@ -90,6 +105,8 @@ type AppState = {
   ingestEvent: (evt: NdjsonEvent) => void
   persistDevices: () => Promise<void>
   loadDevices: () => Promise<void>
+  loadAppSettings: () => Promise<void>
+  saveAppSettings: (settings: AppSettings) => Promise<void>
 }
 
 function numField(obj: NdjsonEvent, key: string): number | undefined {
@@ -158,7 +175,15 @@ function normalizeDevice(raw: Partial<Device> & { deviceCode: string }): Device 
     lastTs: raw.lastTs,
     lastSeenSerialMs: raw.lastSeenSerialMs,
     lastSeenLoraMs: raw.lastSeenLoraMs,
-    addedAtMs: raw.addedAtMs ?? Date.now()
+    addedAtMs: raw.addedAtMs ?? Date.now(),
+    uid64: raw.uid64,
+    appEui: raw.appEui,
+    appKey: raw.appKey,
+    devEui: raw.devEui,
+    devAddr: raw.devAddr,
+    joinIntervalMs: raw.joinIntervalMs,
+    joined: raw.joined,
+    otaaConfigured: raw.otaaConfigured
   }
 }
 
@@ -166,6 +191,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   view: 'devices',
   devices: [],
   events: [],
+  appSettings: {
+    appEui: '0000000000000000',
+    appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
+    joinIntervalMs: 30000
+  },
   selectedDeviceCode: null,
   showAddFlow: false,
   connectedPaths: [],
@@ -231,7 +261,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         lastTs: partial.lastTs,
         lastSeenSerialMs: partial.lastSeenSerialMs,
         lastSeenLoraMs: partial.lastSeenLoraMs,
-        addedAtMs: partial.addedAtMs ?? now
+        addedAtMs: partial.addedAtMs ?? now,
+        uid64: partial.uid64,
+        appEui: partial.appEui,
+        appKey: partial.appKey,
+        devEui: partial.devEui,
+        devAddr: partial.devAddr,
+        joinIntervalMs: partial.joinIntervalMs,
+        joined: partial.joined,
+        otaaConfigured: partial.otaaConfigured
       })
     }
 
@@ -335,6 +373,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       patch.initialized = initialized
       if (initialized && !isSyntheticDeviceCode(deviceCode)) {
         patch.status = 'ready'
+      } else if (!initialized) {
+        patch.status = 'needs_init'
+        patch.otaaConfigured = false
+        patch.joined = false
+      }
+    }
+
+    if (evtName === 'reset_ok') {
+      const uid64 = strField(evt, 'uid64')
+      if (uid64) {
+        patch.uid64 = uid64
+        patch.devEui = uid64
       }
     }
 
@@ -343,6 +393,58 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if (typeof evt.role === 'string' && (evt.role === 'master' || evt.role === 'slave')) {
       patch.role = evt.role
+    }
+
+    if (evtName === 'device') {
+      const uid64 = strField(evt, 'uid64')
+      const joinEui = strField(evt, 'join_eui')
+      const devEui = strField(evt, 'dev_eui')
+      const joinInterval = numField(evt, 'lw_join_interval_ms')
+      const joined = boolField(evt, 'joined')
+      const devAddr = numField(evt, 'dev_addr')
+      if (uid64) {
+        patch.uid64 = uid64
+        patch.devEui = devEui ?? uid64
+      }
+      if (joinEui) {
+        patch.appEui = joinEui
+      }
+      if (joinInterval != null) {
+        patch.joinIntervalMs = joinInterval
+      }
+      if (joined != null) {
+        patch.joined = joined
+      }
+      if (devAddr != null) {
+        patch.devAddr = devAddr
+      }
+    }
+
+    if (evtName === 'lw_join_ok') {
+      const devAddr = numField(evt, 'dev_addr')
+      const joinEui = strField(evt, 'join_eui')
+      const devEui = strField(evt, 'dev_eui')
+      patch.joined = true
+      patch.otaaConfigured = true
+      if (devAddr != null) {
+        patch.devAddr = devAddr
+      }
+      if (joinEui) {
+        patch.appEui = joinEui
+      }
+      if (devEui) {
+        patch.devEui = devEui
+        patch.uid64 = devEui
+      }
+      patch.lastSeenLoraMs = now
+      patch.loraConnected = true
+    }
+
+    if (evtName === 'lw_join_interval_cfg') {
+      const interval = numField(evt, 'interval_ms')
+      if (interval != null) {
+        patch.joinIntervalMs = interval
+      }
     }
 
     const rssi = numField(evt, 'rssi')
@@ -427,5 +529,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       .filter((d): d is Device => d != null)
     const masterDeviceCode = deriveMasterDeviceCode(devices)
     set({ devices, masterDeviceCode })
+  },
+
+  loadAppSettings: async () => {
+    const appSettings = await window.lapTimer.settings.load()
+    set({ appSettings })
+  },
+
+  saveAppSettings: async (settings) => {
+    await window.lapTimer.settings.save(settings)
+    set({ appSettings: settings })
   }
 }))

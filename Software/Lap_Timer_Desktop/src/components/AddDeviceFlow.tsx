@@ -125,7 +125,13 @@ export function AddDeviceFlow({ onClose }: Props) {
             serialConnected: true,
             loraConnected: false,
             lastSeenSerialMs: Date.now(),
-            addedAtMs: Date.now()
+            addedAtMs: Date.now(),
+            uid64: board.uid64,
+            devEui: board.devEui,
+            appEui: board.appEui,
+            joinIntervalMs: board.joinIntervalMs,
+            joined: board.joined,
+            devAddr: board.devAddr
           })
         }
         await persistDevices()

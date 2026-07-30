@@ -26,6 +26,18 @@ declare global {
         load: () => Promise<unknown[]>
         save: (devices: unknown[]) => Promise<{ ok: boolean }>
       }
+      settings: {
+        load: () => Promise<{
+          appEui: string
+          appKey: string
+          joinIntervalMs: number
+        }>
+        save: (settings: {
+          appEui: string
+          appKey: string
+          joinIntervalMs: number
+        }) => Promise<{ ok: boolean }>
+      }
     }
   }
 }

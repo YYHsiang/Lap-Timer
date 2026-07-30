@@ -18,11 +18,26 @@ class RadioCommands {
     static bool pushUplink(uint8_t fPort, const uint8_t* payload, uint8_t len, bool confirmed);
     static bool pushDownlink(uint32_t devAddr, uint8_t fPort, const uint8_t* payload, uint8_t len);
     static bool pushLinkCheckInterval(uint32_t intervalMs);
+    static bool pushJoinInterval(uint32_t intervalMs);
+    static bool pushApplyCredentials();
+    static bool pushProvisionOtaa(const uint8_t devEui[8]);
+    static bool pushReset();
 
     static void drainAll();
 
   private:
-    enum class Type : uint8_t { Init = 1, Join = 3, Abp = 4, Uplink = 5, Downlink = 6, LinkCheckInterval = 7 };
+    enum class Type : uint8_t {
+        Init = 1,
+        Join = 3,
+        Abp = 4,
+        Uplink = 5,
+        Downlink = 6,
+        LinkCheckInterval = 7,
+        JoinInterval = 8,
+        ApplyCredentials = 9,
+        ProvisionOtaa = 10,
+        Reset = 11
+    };
 
     struct Item {
         Type type;
@@ -31,6 +46,7 @@ class RadioCommands {
         uint8_t fPort;
         uint32_t devAddr;
         uint32_t intervalMs;
+        uint8_t devEui[8];
         uint8_t payload[64];
     };
 

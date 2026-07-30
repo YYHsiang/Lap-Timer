@@ -11,7 +11,7 @@ namespace {
 
 Threads::Mutex gMutex;
 
-constexpr size_t kLineCap = 256;
+constexpr size_t kLineCap = 512;
 constexpr size_t kUsbRing = 24;
 constexpr size_t kSdRing = 48;
 
@@ -220,6 +220,28 @@ void SerialLog::eventLinkProbeCfg(uint32_t intervalMs) {
     emitDoc(doc);
 }
 
+void SerialLog::eventLwJoinOk(uint32_t devAddr) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "lw_join_ok";
+    appendTs(doc);
+    doc["dev_addr"] = devAddr;
+    doc["join_eui"] = SettingsStore::joinEuiHex();
+    doc["dev_eui"] = SettingsStore::uid64();
+    emitDoc(doc);
+}
+
+void SerialLog::eventLwJoinIntervalCfg(uint32_t intervalMs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "lw_join_interval_cfg";
+    appendTs(doc);
+    doc["interval_ms"] = intervalMs;
+    emitDoc(doc);
+}
+
 void SerialLog::eventSerialRadioNotReady() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
@@ -300,13 +322,16 @@ void SerialLog::eventHelp() {
     doc["evt"] = "help";
     appendTs(doc);
     JsonArray cmds = doc["cmds"].to<JsonArray>();
-    cmds.add("lw join | lw abp | lw up [conf] [port] [hex|\"text\"]");
+    cmds.add("lw join | lw join interval <ms> | lw abp | lw up [conf] [port] [hex|\"text\"]");
     cmds.add("lw down <devAddr> [port] [\"text\"] | lw band [AS923|EU868]");
     cmds.add("lw linkcheck | lw linkcheck <ms>");
+    cmds.add("lw set appeui <16hex> | lw set appkey <32hex>");
+    cmds.add("lw provision otaa <deveui16hex>");
     cmds.add("time | time set Y M D h m s");
     cmds.add("radio init");
     cmds.add("role | role master | role slave");
     cmds.add("device | init master|slave [force]");
+    cmds.add("reset");
     cmds.add("help");
     emitDoc(doc);
 }
@@ -331,11 +356,34 @@ void SerialLog::eventRoleSet(const char* roleStr) {
 }
 
 void SerialLog::eventDeviceInfo() {
+    eventDeviceInfoWithSession(false, 0);
+}
+
+void SerialLog::eventDeviceInfoWithSession(bool joined, uint32_t devAddr) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
     doc["evt"] = "device";
     appendTs(doc);
+    doc["uid64"] = SettingsStore::uid64();
+    doc["join_eui"] = SettingsStore::joinEuiHex();
+    doc["dev_eui"] = SettingsStore::uid64();
+    doc["lw_join_interval_ms"] = SettingsStore::joinIntervalMs();
+    doc["lw_linkcheck_interval_ms"] = SettingsStore::linkCheckIntervalMs();
+    doc["joined"] = joined;
+    if (joined) {
+        doc["dev_addr"] = devAddr;
+    }
+    emitDoc(doc);
+}
+
+void SerialLog::eventResetOk() {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "reset_ok";
+    appendTs(doc);
+    doc["uid64"] = SettingsStore::uid64();
     emitDoc(doc);
 }
 

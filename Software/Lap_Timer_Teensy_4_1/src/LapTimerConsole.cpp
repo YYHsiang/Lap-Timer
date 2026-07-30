@@ -3,6 +3,7 @@
 #include "RadioCommands.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
+#include "lorawan/LwStack.h"
 #include <LapTimer.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,6 +78,82 @@ void LapTimerConsole::tryLwJoin_() {
         return;
     }
     if (!RadioCommands::pushJoin()) {
+        SerialLog::eventRadioCmdDropped();
+    }
+}
+
+void LapTimerConsole::tryLwJoinInterval_(char* args) {
+    args = skipSpaces_(args);
+    if (*args == '\0') {
+        SerialLog::eventLwJoinIntervalCfg(SettingsStore::joinIntervalMs());
+        return;
+    }
+    long ms = strtol(args, &args, 10);
+    if (ms < 0) {
+        SerialLog::eventSerialUnknown();
+        return;
+    }
+    if (!RadioCommands::pushJoinInterval(static_cast<uint32_t>(ms))) {
+        SerialLog::eventRadioCmdDropped();
+    }
+}
+
+void LapTimerConsole::tryLwSet_(char* args) {
+    args = skipSpaces_(args);
+    if (lineStartsWith_(args, "appeui")) {
+        args = skipSpaces_(args + 6);
+        if (strlen(args) != 16) {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        if (!SettingsStore::setJoinEuiAndSave(args)) {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        if (!RadioCommands::pushApplyCredentials()) {
+            SerialLog::eventRadioCmdDropped();
+        }
+        SerialLog::eventMsg("lw_join_eui", SettingsStore::joinEuiHex());
+        return;
+    }
+    if (lineStartsWith_(args, "appkey")) {
+        args = skipSpaces_(args + 6);
+        if (strlen(args) != 32) {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        if (!SettingsStore::setAppKeyAndSave(args)) {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        if (!RadioCommands::pushApplyCredentials()) {
+            SerialLog::eventRadioCmdDropped();
+        }
+        SerialLog::eventMsg("lw_app_key", "updated");
+        return;
+    }
+    SerialLog::eventSerialUnknown();
+}
+
+void LapTimerConsole::tryLwProvisionOtaa_(char* args) {
+    if (!SettingsStore::isMaster()) {
+        SerialLog::eventMsg("lw_provision_otaa", "master_only");
+        return;
+    }
+    args = skipSpaces_(args);
+    if (strlen(args) != 16) {
+        SerialLog::eventSerialUnknown();
+        return;
+    }
+    uint8_t devEui[8]{};
+    const char* p = args;
+    for (int i = 0; i < 8; i++) {
+        if (!parseHexByte_(p, devEui[i])) {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+    }
+    if (!RadioCommands::pushProvisionOtaa(devEui)) {
         SerialLog::eventRadioCmdDropped();
     }
 }
@@ -261,10 +338,28 @@ void LapTimerConsole::handleLine_(char* line) {
         char* rest = line + 6;
         rest = skipSpaces_(rest);
         if (*rest == '\0') {
-            SerialLog::eventDeviceInfo();
+            if (SettingsStore::isSlave() && lt_->isRadioReady()) {
+                const LwEndDevice& ed = LwStack::instance().endDevice();
+                SerialLog::eventDeviceInfoWithSession(ed.isJoined(), ed.session().devAddr);
+            } else {
+                SerialLog::eventDeviceInfo();
+            }
             return;
         }
         SerialLog::eventSerialUnknown();
+        return;
+    }
+
+    if (lineStartsWith_(line, "reset")) {
+        char* rest = line + 5;
+        rest = skipSpaces_(rest);
+        if (*rest != '\0') {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        if (!RadioCommands::pushReset()) {
+            SerialLog::eventRadioCmdDropped();
+        }
         return;
     }
 
@@ -324,6 +419,16 @@ void LapTimerConsole::handleLine_(char* line) {
         char* rest = line + 2;
         rest = skipSpaces_(rest);
         if (lineStartsWith_(rest, "join")) {
+            char* ja = rest + 4;
+            ja = skipSpaces_(ja);
+            if (lineStartsWith_(ja, "interval")) {
+                tryLwJoinInterval_(ja + 8);
+                return;
+            }
+            if (*ja != '\0') {
+                SerialLog::eventSerialUnknown();
+                return;
+            }
             tryLwJoin_();
             return;
         }
@@ -345,6 +450,20 @@ void LapTimerConsole::handleLine_(char* line) {
         }
         if (lineStartsWith_(rest, "linkcheck")) {
             tryLwLinkCheck_(rest + 9);
+            return;
+        }
+        if (lineStartsWith_(rest, "set")) {
+            tryLwSet_(rest + 3);
+            return;
+        }
+        if (lineStartsWith_(rest, "provision")) {
+            char* pa = rest + 9;
+            pa = skipSpaces_(pa);
+            if (lineStartsWith_(pa, "otaa")) {
+                tryLwProvisionOtaa_(pa + 4);
+                return;
+            }
+            SerialLog::eventSerialUnknown();
             return;
         }
         SerialLog::eventSerialUnknown();
