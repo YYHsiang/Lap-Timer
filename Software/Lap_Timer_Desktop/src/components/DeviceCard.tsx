@@ -40,7 +40,20 @@ export function DeviceCard({ device, connectedPaths, selected, onClick }: Props)
         <div className="rssi">Probing…</div>
       ) : (
         <div className="rssi">
-          {device.lastRssi != null ? `${device.lastRssi.toFixed(0)} dBm` : '—'}
+          {device.role === 'slave'
+            ? device.lastEdRssi != null
+              ? `${device.lastEdRssi.toFixed(0)} dBm`
+              : '—'
+            : device.lastRssi != null
+              ? `${device.lastRssi.toFixed(0)} dBm`
+              : '—'}
+          {device.role === 'slave'
+            ? device.lastEdSnr != null
+              ? ` · ${device.lastEdSnr.toFixed(1)} dB`
+              : ''
+            : device.lastSnr != null
+              ? ` · ${device.lastSnr.toFixed(1)} dB`
+              : ''}
         </div>
       )}
 

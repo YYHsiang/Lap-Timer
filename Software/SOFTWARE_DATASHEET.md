@@ -202,6 +202,7 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `radio` / `radio init` | — | Queue radio re-init |
 | `role` / `role master\|slave` | — | Print / save role |
 | `device` | — | Device info event |
+| `settings` | — | Full SD settings dump (`settings` event) |
 | `init master\|slave [force]` | — | First-time device init |
 | `reset` | — | Factory reset SD settings (`initialized=false`, LoRaWAN defaults); **role preserved**; radio re-init; emits `device` + `reset_ok` |
 
@@ -236,6 +237,7 @@ NDJSON, one object per line (`evt` field). Selection:
 | `lw_join_interval_cfg` | slave | Auto-join interval (`interval_ms`) |
 | `lw_provision_otaa` | master | Provision status |
 | `device` | both | `uid64`, `join_eui`, `dev_eui`, `joined`, `dev_addr`, intervals |
+| `settings` | both | Full `/settings.json` mirror (role, keys, counters, intervals) |
 | `reset_ok` | both | Factory reset complete (`initialized=false`, `uid64` from chip) |
 | `link_probe_cfg` | either | Interval applied (`interval_ms`) |
 | `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `margin` |
@@ -243,7 +245,7 @@ NDJSON, one object per line (`evt` field). Selection:
 | `radio_init` / init attempt events | both | SX1262 bring-up |
 | `help` | both | Command list |
 
-Desktop attributes `link_probe_*` (and legacy `ping_*` if any) to the master COM path when `device_code` is absent.
+Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates route to slaves by `dev_addr` (slave USB not required).
 
 ---
 
@@ -251,14 +253,16 @@ Desktop attributes `link_probe_*` (and legacy `ping_*` if any) to the master COM
 
 | UI | Behavior |
 |----|----------|
-| Device detail RSSI/SNR | From `link_probe_ul`: **GW** UL `rssi`/`snr`; **ED** piggybacked `ed_rssi`/`ed_snr` |
-| `probeLost` / `lastProbeSeq` | Seq-gap accounting on each `link_probe_ul` |
-| **LinkCheck 5s** button | Sends `lw linkcheck 5000` to the **selected** device’s serial (configure the **slave**) |
-| **OTAA** button (slave detail) | AppEUI / AppKey / join interval; provisions Master + `lw join` |
-| **Settings** view | Global AppEUI, AppKey, default join interval (`appSettings.json`) |
-| **Radio init** | `radio init` to selected device |
+| Device layout | Master card left column; slave cards right grid |
+| Device card RSSI/SNR | Master card: GW UL `rssi`/`snr` from `link_probe_ul`; slave card: ED piggyback `ed_rssi`/`ed_snr` only |
+| Device detail RSSI/SNR | Master: GW UL line; slave: single ED line + `lost` + `seq` |
+| `probeLost` / `lastProbeSeq` | Seq-gap accounting on slave `link_probe_ul` |
+| **LinkCheck 5s** (slave only) | `lw linkcheck 5000` on selected slave serial |
+| **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
+| **OTAA** (slave detail) | AppEUI / AppKey / join interval; provisions Master + `lw join` |
+| **Settings** view (app) | Global AppEUI, AppKey, default join interval (`appSettings.json`) |
 
-Connect Master USB to see `link_probe_ul` while the Slave probes over LoRa.
+Connect Master USB to receive `link_probe_ul` while slaves probe over LoRa (slave USB optional for metrics).
 
 ---
 
@@ -298,3 +302,4 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-07-29 | Initial datasheet: proprietary ping payload, serial/API inputs |
 | 2026-07-30 | OTAA desktop flow; UID64 DevEUI; device_code from UID last 4 bytes; auto-join interval; settings v5 |
 | 2026-07-30 | Fix UID/device_code from dashed string slice; `DeviceIdentity` byte API; `reset` command + desktop Reset button |
+| 2026-07-30 | Device page UX: `settings` dump, dev_addr RSSI routing, master-left layout, uppercase codes |

@@ -21,7 +21,8 @@ void pollSlave(LwEndDevice& ed) {
     if (interval == 0 || ed.isJoined()) {
         return;
     }
-    if (ed.state() != LwEndDevice::State::Ready) {
+    LwEndDevice::State st = ed.state();
+    if (st != LwEndDevice::State::Ready && st != LwEndDevice::State::Idle) {
         return;
     }
     uint32_t now = millis();

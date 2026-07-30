@@ -334,6 +334,17 @@ void LapTimerConsole::handleLine_(char* line) {
         return;
     }
 
+    if (lineStartsWith_(line, "settings")) {
+        char* rest = line + 8;
+        rest = skipSpaces_(rest);
+        if (*rest != '\0') {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        SerialLog::eventSettingsDump();
+        return;
+    }
+
     if (lineStartsWith_(line, "device")) {
         char* rest = line + 6;
         rest = skipSpaces_(rest);

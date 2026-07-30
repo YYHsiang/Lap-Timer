@@ -73,7 +73,14 @@ export function shortDeviceCode(deviceCode: string): string {
   if (isSyntheticDeviceCode(deviceCode)) {
     return ''
   }
-  return deviceCode.slice(0, 8)
+  return deviceCode.slice(0, 8).toUpperCase()
+}
+
+export function formatDeviceCodeForDisplay(deviceCode: string): string {
+  if (isSyntheticDeviceCode(deviceCode)) {
+    return deviceCode
+  }
+  return deviceCode.toUpperCase()
 }
 
 export function displayDeviceTitle(device: Device): string {
@@ -449,46 +456,16 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const rssi = numField(evt, 'rssi')
     const snr = numField(evt, 'snr')
-    if (
-      (evtName === 'ping_ok' ||
-        evtName === 'ping_echo_rx' ||
-        evtName === 'ping_echo_tx' ||
-        evtName === 'link_probe_ul') &&
-      rssi != null
-    ) {
-      patch.lastRssi = rssi
-      patch.lastSnr = snr
-      patch.lastSeenLoraMs = now
-      patch.loraConnected = true
-    }
 
     if (evtName === 'link_probe_ul') {
+      const probeDevAddr = numField(evt, 'dev_addr')
       const edRssi = numField(evt, 'ed_rssi')
       const edSnr = numField(evt, 'ed_snr')
       const seq = numField(evt, 'seq')
-      if (edRssi != null) {
-        patch.lastEdRssi = edRssi
-      }
-      if (edSnr != null) {
-        patch.lastEdSnr = edSnr
-      }
-      if (seq != null) {
-        const existing = get().devices.find((d) => d.deviceCode === deviceCode)
-        const lastSeq = existing?.lastProbeSeq
-        let lost = existing?.probeLost ?? 0
-        if (lastSeq != null && seq > lastSeq + 1) {
-          lost += seq - lastSeq - 1
-        }
-        patch.lastProbeSeq = seq
-        patch.probeLost = lost
-      }
-    }
-
-    if (evtName === 'ping_ok' && get().masterDeviceCode === deviceCode) {
-      const slaves = get().devices.filter((d) => d.role === 'slave' && d.status === 'ready')
-      if (slaves.length === 1) {
+      const masterCode = get().masterDeviceCode
+      if (masterCode && rssi != null) {
         get().upsertDevice({
-          deviceCode: slaves[0].deviceCode,
+          deviceCode: masterCode,
           lastRssi: rssi,
           lastSnr: snr,
           lastSeenLoraMs: now,
@@ -497,6 +474,47 @@ export const useAppStore = create<AppState>((set, get) => ({
           lastTs: ts
         })
       }
+      const targetSlave =
+        probeDevAddr != null
+          ? get().devices.find(
+              (d) => d.role === 'slave' && d.status === 'ready' && d.devAddr === probeDevAddr
+            )
+          : undefined
+      if (targetSlave) {
+        const slavePatch: Partial<Device> & { deviceCode: string } = {
+          deviceCode: targetSlave.deviceCode,
+          lastSeenLoraMs: now,
+          loraConnected: true,
+          lastEvt: evtName,
+          lastTs: ts
+        }
+        if (edRssi != null) {
+          slavePatch.lastEdRssi = edRssi
+        }
+        if (edSnr != null) {
+          slavePatch.lastEdSnr = edSnr
+        }
+        if (seq != null) {
+          const lastSeq = targetSlave.lastProbeSeq
+          let lost = targetSlave.probeLost ?? 0
+          if (lastSeq != null && seq > lastSeq + 1) {
+            lost += seq - lastSeq - 1
+          }
+          slavePatch.lastProbeSeq = seq
+          slavePatch.probeLost = lost
+        }
+        get().upsertDevice(slavePatch)
+      }
+    } else if (
+      (evtName === 'ping_ok' ||
+        evtName === 'ping_echo_rx' ||
+        evtName === 'ping_echo_tx') &&
+      rssi != null
+    ) {
+      patch.lastRssi = rssi
+      patch.lastSnr = snr
+      patch.lastSeenLoraMs = now
+      patch.loraConnected = true
     }
 
     if (comPath && get().connectedPaths.includes(comPath)) {

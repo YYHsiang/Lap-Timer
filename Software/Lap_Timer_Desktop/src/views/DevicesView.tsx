@@ -1,4 +1,5 @@
 import { OtaaSetupSheet } from '@/components/OtaaSetupSheet'
+import { DeviceSettingsSheet } from '@/components/DeviceSettingsSheet'
 import { useAppStore, displayDeviceTitle, provisionalDeviceCode } from '@/store/appStore'
 import { queryBoard } from '@/lib/serialQuery'
 import { useState } from 'react'
@@ -47,8 +48,13 @@ export function DevicesView() {
   const persistDevices = useAppStore((s) => s.persistDevices)
 
   const [showOtaa, setShowOtaa] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
 
   const selected = devices.find((d) => d.deviceCode === selectedDeviceCode)
+
+  const masterDevices = devices.filter((d) => d.role === 'master')
+  const slaveDevices = devices.filter((d) => d.role === 'slave')
+  const otherDevices = devices.filter((d) => d.role !== 'master' && d.role !== 'slave')
 
   const sendCmdToSelected = async (cmd: string) => {
     if (!selected?.comPath || !connectedPaths.includes(selected.comPath)) {
@@ -207,16 +213,44 @@ export function DevicesView() {
               Add device
             </button>
           </div>
-          <div className="device-grid">
-            {devices.map((d) => (
-              <DeviceCard
-                key={d.deviceCode}
-                device={d}
-                connectedPaths={connectedPaths}
-                selected={d.deviceCode === selectedDeviceCode}
-                onClick={() => setSelectedDeviceCode(d.deviceCode)}
-              />
-            ))}
+          <div className="device-layout">
+            <div className="device-column-master">
+              {masterDevices.map((d) => (
+                <DeviceCard
+                  key={d.deviceCode}
+                  device={d}
+                  connectedPaths={connectedPaths}
+                  selected={d.deviceCode === selectedDeviceCode}
+                  onClick={() => setSelectedDeviceCode(d.deviceCode)}
+                />
+              ))}
+            </div>
+            <div className="device-column-slaves">
+              <div className="device-grid">
+                {slaveDevices.map((d) => (
+                  <DeviceCard
+                    key={d.deviceCode}
+                    device={d}
+                    connectedPaths={connectedPaths}
+                    selected={d.deviceCode === selectedDeviceCode}
+                    onClick={() => setSelectedDeviceCode(d.deviceCode)}
+                  />
+                ))}
+              </div>
+              {otherDevices.length > 0 && (
+                <div className="device-grid device-grid-other" style={{ marginTop: 20 }}>
+                  {otherDevices.map((d) => (
+                    <DeviceCard
+                      key={d.deviceCode}
+                      device={d}
+                      connectedPaths={connectedPaths}
+                      selected={d.deviceCode === selectedDeviceCode}
+                      onClick={() => setSelectedDeviceCode(d.deviceCode)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </>
       )}
@@ -236,20 +270,29 @@ export function DevicesView() {
           events={events}
           onClose={() => setSelectedDeviceCode(null)}
           onLinkCheck={() => void sendCmdToSelected('lw linkcheck 5000')}
-          onRadioInit={() => void sendCmdToSelected('radio init')}
           onOtaa={() => setShowOtaa(true)}
           onReset={() => void resetSelected()}
+          onSettings={() => setShowSettings(true)}
           onToggleSerial={() => void toggleSerial()}
           onDelete={() => void deleteSelected()}
           commandsEnabled={
             Boolean(selected?.comPath && connectedPaths.includes(selected.comPath)) &&
             selected.status === 'ready'
           }
+          linkCheckEnabled={
+            Boolean(selected?.comPath && connectedPaths.includes(selected.comPath)) &&
+            selected.status === 'ready' &&
+            (selected.role !== 'slave' || selected.joined === true)
+          }
         />
       )}
 
       {showOtaa && selected && (
         <OtaaSetupSheet device={selected} onClose={() => setShowOtaa(false)} />
+      )}
+
+      {showSettings && selected && (
+        <DeviceSettingsSheet device={selected} onClose={() => setShowSettings(false)} />
       )}
 
       {showAddFlow && <AddDeviceFlow onClose={() => setShowAddFlow(false)} />}

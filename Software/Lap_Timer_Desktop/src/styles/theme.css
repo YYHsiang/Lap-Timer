@@ -239,6 +239,34 @@ button.ghost.active {
   gap: 20px;
 }
 
+.device-layout {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.device-column-master {
+  flex: 0 0 280px;
+  max-width: 280px;
+}
+
+.device-column-slaves {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 768px) {
+  .device-layout {
+    flex-direction: column;
+  }
+
+  .device-column-master {
+    flex: 1 1 auto;
+    max-width: none;
+    width: 100%;
+  }
+}
+
 .device-card {
   background: var(--bg-card);
   border-radius: var(--radius);

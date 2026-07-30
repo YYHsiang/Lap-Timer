@@ -331,6 +331,7 @@ void SerialLog::eventHelp() {
     cmds.add("radio init");
     cmds.add("role | role master | role slave");
     cmds.add("device | init master|slave [force]");
+    cmds.add("settings");
     cmds.add("reset");
     cmds.add("help");
     emitDoc(doc);
@@ -374,6 +375,30 @@ void SerialLog::eventDeviceInfoWithSession(bool joined, uint32_t devAddr) {
     if (joined) {
         doc["dev_addr"] = devAddr;
     }
+    emitDoc(doc);
+}
+
+void SerialLog::eventSettingsDump() {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "settings";
+    appendTs(doc);
+    doc["role"] = SettingsStore::isMaster() ? "master" : "slave";
+    doc["uid64"] = SettingsStore::uid64();
+    doc["device_code"] = SettingsStore::deviceCode();
+    doc["initialized"] = SettingsStore::initialized();
+    doc["lw_band"] = SettingsStore::bandName();
+    doc["lw_join_eui"] = SettingsStore::joinEuiHex();
+    doc["lw_dev_eui"] = SettingsStore::devEuiHex();
+    doc["lw_app_key"] = SettingsStore::appKeyHex();
+    doc["lw_nwk_skey"] = SettingsStore::nwkSKeyHex();
+    doc["lw_app_skey"] = SettingsStore::appSKeyHex();
+    doc["lw_dev_addr"] = SettingsStore::abpDevAddr();
+    doc["lw_fcnt_up"] = SettingsStore::fCntUp();
+    doc["lw_fcnt_down"] = SettingsStore::fCntDown();
+    doc["lw_linkcheck_interval_ms"] = SettingsStore::linkCheckIntervalMs();
+    doc["lw_join_interval_ms"] = SettingsStore::joinIntervalMs();
     emitDoc(doc);
 }
 

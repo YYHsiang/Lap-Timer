@@ -3,6 +3,7 @@ import {
   deriveLoraConnected,
   deriveSerialConnected,
   displayDeviceTitle,
+  formatDeviceCodeForDisplay,
   isSyntheticDeviceCode
 } from '@/store/appStore'
 
@@ -12,12 +13,13 @@ type Props = {
   events: NdjsonEvent[]
   onClose: () => void
   onLinkCheck: () => void
-  onRadioInit: () => void
   onOtaa: () => void
   onReset: () => void
+  onSettings: () => void
   onToggleSerial: () => void
   onDelete: () => void
   commandsEnabled: boolean
+  linkCheckEnabled?: boolean
 }
 
 export function DeviceDetailSheet({
@@ -26,15 +28,18 @@ export function DeviceDetailSheet({
   events,
   onClose,
   onLinkCheck,
-  onRadioInit,
   onOtaa,
   onReset,
+  onSettings,
   onToggleSerial,
   onDelete,
-  commandsEnabled
+  commandsEnabled,
+  linkCheckEnabled = commandsEnabled
 }: Props) {
   const serialOn = deriveSerialConnected(device, connectedPaths)
   const loraOn = deriveLoraConnected(device)
+  const isSlave = device.role === 'slave'
+  const isMaster = device.role === 'master'
   const filtered = events
     .filter((e) => String(e.device_code ?? '') === device.deviceCode || !e.device_code)
     .slice(-12)
@@ -53,7 +58,7 @@ export function DeviceDetailSheet({
         </p>
         <p style={{ color: 'var(--text-muted)', marginTop: 8, fontFamily: 'var(--mono)' }}>
           {device.status === 'ready' && !isSyntheticDeviceCode(device.deviceCode)
-            ? `Device code ${device.deviceCode}`
+            ? `Device code ${formatDeviceCodeForDisplay(device.deviceCode)}`
             : 'No device code yet'}
           {device.comPath ? ` · ${device.comPath}` : ''}
         </p>
@@ -65,21 +70,26 @@ export function DeviceDetailSheet({
             <span className="status-pill offline">Offline</span>
           )}
         </div>
-        {device.status === 'ready' && (
+        {device.status === 'ready' && isMaster && (
           <p style={{ marginTop: 20, fontSize: '1.25rem' }}>
             GW RSSI {device.lastRssi != null ? `${device.lastRssi} dBm` : '—'}
             {device.lastSnr != null ? ` · SNR ${device.lastSnr.toFixed(1)} dB` : ''}
           </p>
         )}
-        {device.status === 'ready' && (
-          <p style={{ marginTop: 8, color: 'var(--text-muted)' }}>
+        {device.status === 'ready' && isSlave && (
+          <p style={{ marginTop: 20, fontSize: '1.25rem' }}>
             ED RSSI {device.lastEdRssi != null ? `${device.lastEdRssi} dBm` : '—'}
             {device.lastEdSnr != null ? ` · SNR ${device.lastEdSnr.toFixed(1)} dB` : ''}
             {device.probeLost != null ? ` · lost ${device.probeLost}` : ''}
             {device.lastProbeSeq != null ? ` · seq ${device.lastProbeSeq}` : ''}
           </p>
         )}
-        {device.status === 'ready' && device.otaaConfigured && (
+        {device.status === 'ready' && isSlave && !device.joined && (
+          <p style={{ marginTop: 12, color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+            LinkCheck requires OTAA join. Use OTAA activation first.
+          </p>
+        )}
+        {device.status === 'ready' && device.otaaConfigured && isSlave && (
           <div style={{ marginTop: 16, fontFamily: 'var(--mono)', fontSize: '0.85rem' }}>
             <div>AppEUI {device.appEui ?? '—'}</div>
             <div>DevEUI {device.devEui ?? device.uid64 ?? '—'}</div>
@@ -111,28 +121,25 @@ export function DeviceDetailSheet({
               {serialOn ? 'Disconnect' : 'Reconnect'}
             </button>
           )}
-          {device.status === 'ready' && device.role === 'slave' && (
+          {device.status === 'ready' && isSlave && (
             <button type="button" className="secondary" onClick={onOtaa} disabled={!commandsEnabled}>
               OTAA
             </button>
           )}
+          {device.status === 'ready' && isSlave && (
+            <button type="button" className="secondary" onClick={onLinkCheck} disabled={!linkCheckEnabled}>
+              LinkCheck 5s
+            </button>
+          )}
           {device.status === 'ready' && (
-            <>
-              <button type="button" className="secondary" onClick={onLinkCheck} disabled={!commandsEnabled}>
-                LinkCheck 5s
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                onClick={onRadioInit}
-                disabled={!commandsEnabled}
-              >
-                Radio init
-              </button>
-              <button type="button" className="secondary" onClick={onReset} disabled={!commandsEnabled}>
-                Reset
-              </button>
-            </>
+            <button type="button" className="secondary" onClick={onSettings} disabled={!commandsEnabled}>
+              Settings
+            </button>
+          )}
+          {device.status === 'ready' && (
+            <button type="button" className="secondary" onClick={onReset} disabled={!commandsEnabled}>
+              Reset
+            </button>
           )}
           <button type="button" className="secondary danger icon-button" onClick={onDelete}>
             <span className="icon-wrap" aria-hidden>

@@ -39,6 +39,7 @@ class SerialLog {
     static void eventLwJoinOk(uint32_t devAddr);
     static void eventLwJoinIntervalCfg(uint32_t intervalMs);
     static void eventResetOk();
+    static void eventSettingsDump();
 
     static void eventSerialRadioNotReady();
     static void eventSerialUnknown();
