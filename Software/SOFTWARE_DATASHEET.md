@@ -252,12 +252,12 @@ NDJSON, one object per line (`evt` field). Selection:
 | `lw_ul_hop` / `lw_ul_channel` | both | Boot / set ack (`hop` / `ch` via `eventMsgInt`) |
 | `reset_ok` | both | Factory reset complete (`initialized=false`, `uid64` from chip) |
 | `link_probe_cfg` | either | Interval applied (`interval_ms`) |
-| `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `margin` |
+| `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `dev_eui`, `margin` |
 | `link_probe_dl` | **slave** | Ans window metrics (USB debug): `seq`, `rssi`, `snr`, `margin`, `ans_ok` |
 | `radio_init` / init attempt events | both | SX1262 bring-up |
 | `help` | both | Command list |
 
-Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates route to slaves by `dev_addr` (slave USB not required).
+Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates route to slaves by `dev_eui` (preferred) then `dev_addr`, with a single-slave fallback (slave USB not required). `dev_eui` enables Master-only attribution after re-join when DevAddr changes.
 
 ---
 
@@ -267,7 +267,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 |----|----------|
 | Device layout | Master card left column; slave cards right grid |
 | Device card RSSI/SNR | Master card: GW UL `rssi`/`snr` from `link_probe_ul`; slave card: ED piggyback `ed_rssi`/`ed_snr` only |
-| Device detail RSSI/SNR | Master: GW UL line; slave: single ED line + `lost` + `seq` |
+| Device detail RSSI/SNR | Master: GW UL line; slave: single ED line + `lost` + `seq`; hint when probes seen but ED metrics still pending Ans |
 | `probeLost` / `lastProbeSeq` | Seq-gap accounting on slave `link_probe_ul` |
 | **LinkCheck 5s** (slave only) | `lw linkcheck 5000` on selected slave serial |
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet (incl. `lw_ul_hop`, `lw_ul_channel`) |

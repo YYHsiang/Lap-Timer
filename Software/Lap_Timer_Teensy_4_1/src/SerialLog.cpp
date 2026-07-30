@@ -175,7 +175,7 @@ void SerialLog::eventRadioCmdDropped() {
 }
 
 void SerialLog::eventLinkProbeUl(uint32_t seq, float gwRssi, float gwSnr, int8_t edRssi, int8_t edSnrX4, uint8_t ansOk,
-                                 uint32_t devAddr, uint8_t margin) {
+                                 uint32_t devAddr, uint8_t margin, const uint8_t* devEui) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
@@ -193,6 +193,18 @@ void SerialLog::eventLinkProbeUl(uint32_t seq, float gwRssi, float gwSnr, int8_t
     doc["ans_ok"] = ansOk;
     doc["dev_addr"] = devAddr;
     doc["margin"] = margin;
+    if (devEui != nullptr) {
+        char hex[17];
+        for (size_t i = 0; i < 8; i++) {
+            const uint8_t b = devEui[i];
+            const char hi = (b >> 4) & 0x0F;
+            const char lo = b & 0x0F;
+            hex[i * 2] = static_cast<char>(hi < 10 ? '0' + hi : 'A' + (hi - 10));
+            hex[i * 2 + 1] = static_cast<char>(lo < 10 ? '0' + lo : 'A' + (lo - 10));
+        }
+        hex[16] = '\0';
+        doc["dev_eui"] = hex;
+    }
     emitDoc(doc);
 }
 

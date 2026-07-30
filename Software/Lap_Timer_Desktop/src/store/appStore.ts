@@ -459,6 +459,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (evtName === 'link_probe_ul') {
       const probeDevAddr = numField(evt, 'dev_addr')
+      const probeDevEui = strField(evt, 'dev_eui')?.toUpperCase()
       const edRssi = numField(evt, 'ed_rssi')
       const edSnr = numField(evt, 'ed_snr')
       const seq = numField(evt, 'seq')
@@ -474,12 +475,22 @@ export const useAppStore = create<AppState>((set, get) => ({
           lastTs: ts
         })
       }
-      const targetSlave =
-        probeDevAddr != null
-          ? get().devices.find(
-              (d) => d.role === 'slave' && d.status === 'ready' && d.devAddr === probeDevAddr
-            )
+      const readySlaves = get().devices.filter(
+        (d) => d.role === 'slave' && d.status === 'ready' && !isSyntheticDeviceCode(d.deviceCode)
+      )
+      let targetSlave =
+        probeDevEui != null
+          ? readySlaves.find((d) => {
+              const eui = (d.devEui ?? d.uid64)?.toUpperCase()
+              return eui != null && eui === probeDevEui
+            })
           : undefined
+      if (!targetSlave && probeDevAddr != null) {
+        targetSlave = readySlaves.find((d) => d.devAddr === probeDevAddr)
+      }
+      if (!targetSlave && readySlaves.length === 1) {
+        targetSlave = readySlaves[0]
+      }
       if (targetSlave) {
         const slavePatch: Partial<Device> & { deviceCode: string } = {
           deviceCode: targetSlave.deviceCode,
@@ -487,6 +498,15 @@ export const useAppStore = create<AppState>((set, get) => ({
           loraConnected: true,
           lastEvt: evtName,
           lastTs: ts
+        }
+        if (probeDevAddr != null) {
+          slavePatch.devAddr = probeDevAddr
+        }
+        if (probeDevEui) {
+          slavePatch.devEui = probeDevEui
+          if (!targetSlave.uid64) {
+            slavePatch.uid64 = probeDevEui
+          }
         }
         if (edRssi != null) {
           slavePatch.lastEdRssi = edRssi

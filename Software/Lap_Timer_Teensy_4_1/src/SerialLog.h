@@ -32,7 +32,7 @@ class SerialLog {
     static void eventRadioCmdDropped();
 
     static void eventLinkProbeUl(uint32_t seq, float gwRssi, float gwSnr, int8_t edRssi, int8_t edSnrX4, uint8_t ansOk,
-                                 uint32_t devAddr, uint8_t margin);
+                                 uint32_t devAddr, uint8_t margin, const uint8_t* devEui);
     static void eventLinkProbeDl(uint32_t seq, float rssi, float snr, uint8_t margin, uint8_t ansOk);
     static void eventLinkProbeCfg(uint32_t intervalMs);
 

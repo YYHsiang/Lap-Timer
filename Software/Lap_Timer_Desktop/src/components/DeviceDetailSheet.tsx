@@ -84,6 +84,14 @@ export function DeviceDetailSheet({
             {device.lastProbeSeq != null ? ` · seq ${device.lastProbeSeq}` : ''}
           </p>
         )}
+        {device.status === 'ready' &&
+          isSlave &&
+          device.lastProbeSeq != null &&
+          device.lastEdRssi == null && (
+            <p style={{ marginTop: 8, color: 'var(--text-muted)', fontSize: '0.9rem' }}>
+              UL probes seen; ED RSSI/SNR appear after a successful LinkCheckAns on the next probe.
+            </p>
+          )}
         {device.status === 'ready' && isSlave && !device.joined && (
           <p style={{ marginTop: 12, color: 'var(--text-muted)', fontSize: '0.9rem' }}>
             LinkCheck requires OTAA join. Use OTAA activation first.

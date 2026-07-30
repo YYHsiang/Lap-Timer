@@ -284,7 +284,8 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
         lastUlPort_ = df.fPort;
         lastUlAddr_ = devAddr;
         if (df.fPort == LwLinkProbe::kFPort) {
-            LwLinkProbe::onMasterUplink(*phy_, devAddr, df.frmPayload, df.frmPayloadLen, rssi, snr, linkMargin);
+            LwLinkProbe::onMasterUplink(*phy_, devAddr, df.frmPayload, df.frmPayloadLen, rssi, snr, linkMargin,
+                                       s->devEui);
         }
     }
 

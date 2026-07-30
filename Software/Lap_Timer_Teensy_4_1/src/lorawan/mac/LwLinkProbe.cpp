@@ -152,13 +152,14 @@ void pollSlave(LwEndDevice& ed) {
 }
 
 void onMasterUplink(LwPhy& phy, uint32_t devAddr, const uint8_t* payload, size_t len, float gwRssi, float gwSnr,
-                    uint8_t linkCheckMargin) {
+                    uint8_t linkCheckMargin, const uint8_t* devEui) {
     Payload p{};
     if (!decode(payload, len, p)) {
         return;
     }
     (void)phy;
-    SerialLog::eventLinkProbeUl(p.seq, gwRssi, gwSnr, p.lastDlRssiDbm, p.lastDlSnrX4, p.ansOk, devAddr, linkCheckMargin);
+    SerialLog::eventLinkProbeUl(p.seq, gwRssi, gwSnr, p.lastDlRssiDbm, p.lastDlSnrX4, p.ansOk, devAddr, linkCheckMargin,
+                                devEui);
 }
 
 } // namespace LwLinkProbe

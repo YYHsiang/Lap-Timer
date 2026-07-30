@@ -41,7 +41,7 @@ void pollSlave(LwEndDevice& ed);
 
 /** Master: handle FPort-2 uplink and emit Serial event. */
 void onMasterUplink(LwPhy& phy, uint32_t devAddr, const uint8_t* payload, size_t len, float gwRssi, float gwSnr,
-                    uint8_t linkCheckMargin);
+                    uint8_t linkCheckMargin, const uint8_t* devEui);
 
 } // namespace LwLinkProbe
 
