@@ -5,6 +5,7 @@
 #include "LwLinkProbe.h"
 #include "LwMacCommands.h"
 #include "SerialLog.h"
+#include "SettingsStore.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -14,6 +15,7 @@ void LwEndDevice::begin(LwPhy* phy, const LwRegion::Plan& plan) {
     plan_ = plan;
     session_.clear();
     session_.setDefaultRxParams(plan_);
+    syncUlChannelIndex_();
     state_ = State::Idle;
     classA_.reset();
 }
@@ -35,14 +37,42 @@ void LwEndDevice::setOtaaIdentity(const uint8_t joinEui[8], const uint8_t devEui
 LwMac::Status LwEndDevice::activateAbp(uint32_t devAddr, const uint8_t nwkSKey[16], const uint8_t appSKey[16],
                                        uint32_t fCntUp, uint32_t fCntDown) {
     session_.activateAbp(devAddr, nwkSKey, appSKey, fCntUp, fCntDown);
+    syncUlChannelIndex_();
     state_ = State::Ready;
     LwLinkProbe::onJoined();
     return LwMac::Status::Ok;
 }
 
+uint8_t LwEndDevice::resolvedUlChannel_() const {
+    if (plan_.uplinkCount == 0) {
+        return 0;
+    }
+    return static_cast<uint8_t>(SettingsStore::ulChannel() % plan_.uplinkCount);
+}
+
+void LwEndDevice::syncUlChannelIndex_() {
+    session_.channelIndex = resolvedUlChannel_();
+}
+
+void LwEndDevice::advanceUlChannelAfterTx_() {
+    if (plan_.uplinkCount == 0) {
+        return;
+    }
+    // Private single-channel GW: hop off keeps fixed uplink[lw_ul_channel].
+    // Enable hop when multi-channel listen (e.g. dual SX1262) is available.
+    if (SettingsStore::ulHop()) {
+        session_.channelIndex = static_cast<uint8_t>((session_.channelIndex + 1) % plan_.uplinkCount);
+    } else {
+        session_.channelIndex = resolvedUlChannel_();
+    }
+}
+
 uint32_t LwEndDevice::uplinkFreq_() {
     if (plan_.uplinkCount == 0) {
         return 0;
+    }
+    if (!SettingsStore::ulHop()) {
+        syncUlChannelIndex_();
     }
     size_t idx = session_.channelIndex % plan_.uplinkCount;
     return plan_.uplink[idx].freqHz;
@@ -86,6 +116,7 @@ LwMac::Status LwEndDevice::startJoin() {
     txPending_ = true;
     windowKind_ = LwClassA::WindowKind::JoinAccept;
     state_ = State::JoiningTx;
+    advanceUlChannelAfterTx_();
     return LwMac::Status::Ok;
 }
 
@@ -171,9 +202,7 @@ LwMac::Status LwEndDevice::sendUplinkInternal_(const uint8_t* payload, size_t le
     // FCntUp increments on each uplink transmission.
     // Ref: LoRaWAN TS001-1.0.3 §4.3.1.5 Frame counter (FCnt)
     session_.fCntUp++;
-    if (plan_.uplinkCount > 0) {
-        session_.channelIndex = static_cast<uint8_t>((session_.channelIndex + 1) % plan_.uplinkCount);
-    }
+    advanceUlChannelAfterTx_();
     return LwMac::Status::Ok;
 }
 
@@ -217,6 +246,7 @@ void LwEndDevice::processDownlinkPhy_(uint8_t* phy, size_t len) {
         if (session_.rx2FreqHz == 0) {
             session_.rx2FreqHz = p.rx2FreqHz;
         }
+        syncUlChannelIndex_();
         classA_.onWindowClosed(true);
         classA_.reset();
         state_ = State::Ready;

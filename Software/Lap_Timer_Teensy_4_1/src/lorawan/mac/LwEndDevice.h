@@ -88,6 +88,9 @@ class LwEndDevice {
     void openCurrentWindow_();
     void processDownlinkPhy_(uint8_t* phy, size_t len);
     uint32_t uplinkFreq_();
+    uint8_t resolvedUlChannel_() const;
+    void syncUlChannelIndex_();
+    void advanceUlChannelAfterTx_();
 
     LwPhy* phy_ = nullptr;
     LwRegion::Plan plan_{};

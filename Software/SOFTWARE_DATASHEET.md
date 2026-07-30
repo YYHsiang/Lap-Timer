@@ -35,7 +35,9 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 | **Master** | Single-channel **gateway + Network Server** | Continuous listen; Join Accept; Class A downlinks (RX1/RX2) |
 | **Slave** | **Class A end-device** | OTAA/ABP; uplinks; opens RX1/RX2 after TX |
 
-**Limitation:** One SX1262 Master is half-duplex and single-channel (not a multi-SF concentrator). Suitable for private lab / track pairs.
+**Limitation:** One SX1262 Master is half-duplex and **listens on a single uplink channel** (`plan.uplink[0]` only — AS923 **923.2 MHz**; not a multi-SF / multi-channel concentrator). Suitable for private lab / track pairs.
+
+Slaves default to **no channel hop** and **fixed channel 0** so uplinks match that listen frequency. Enabling hop on a single-radio Master causes ~50% probe loss on AS923 (2 uplink channels). Multi-channel listen is planned when the Master has **two SX1262** radios.
 
 Threads (firmware):
 
@@ -93,8 +95,12 @@ Vendored `lib/RadioLib-master/.../LoRaWAN/` is **not** used by the app path (AES
 | `lw_fcnt_up` / `lw_fcnt_down` | Persisted counters | `0` |
 | `lw_linkcheck_interval_ms` | Slave probe period; `0` = off | `5000` |
 | `lw_join_interval_ms` | Slave auto-join when not joined; `0` = off | `30000` |
+| `lw_ul_hop` | Slave: rotate uplink channel after each TX | `false` |
+| `lw_ul_channel` | Slave: fixed channel index when hop is off (`% uplinkCount`) | `0` |
 
-Settings schema version: **5**.
+Settings schema version: **6**.
+
+**Uplink channel policy (Slave):** With `lw_ul_hop=false` (default), every JoinRequest / data / LinkCheck probe uses `plan.uplink[lw_ul_channel]` (AS923 ch0 = 923.2 MHz, ch1 = 923.4 MHz). With `lw_ul_hop=true`, the ED advances `channelIndex` after each successful TX (standard-style hopping) — only enable when the Master can hear all regional uplinks.
 
 **Identity:** UID64 and DevEUI are **16 contiguous lowercase hex chars** from the Teensy UID byte API (`DeviceIdentity`), not the dashed `teensyUID64()` string. `device_code` = last 4 UID bytes as **8 hex chars** (bytes `[4…7]`). On SD load, `uid64` is always refreshed from the chip; invalid `device_code` is repaired from UID bytes. AppEUI (`lw_join_eui`) is shared across Master and all Slaves (desktop global setting).
 
@@ -173,7 +179,8 @@ Configure via serial `lw linkcheck <ms>` (saved to SD) or desktop **LinkCheck 5s
 | Probe poll / encode | `src/lorawan/mac/LwLinkProbe.*` |
 | LinkCheckReq append / Ans parse | `LwMacCommands`, `LwEndDevice::sendProbeUplink` |
 | NS Ans + `link_probe_ul` | `LwNetworkServer::handleDataUp_` |
-| Settings | `SettingsStore::linkCheckIntervalMs()` |
+| Probe interval | `SettingsStore::linkCheckIntervalMs()` |
+| UL channel / hop | `SettingsStore::ulHop()` / `ulChannel()`; `LwEndDevice` uplink freq |
 
 ---
 
@@ -192,6 +199,10 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `lw abp` | — | Slave: ABP from settings |
 | `lw set appeui <16hex>` | — | Save shared AppEUI / JoinEUI |
 | `lw set appkey <32hex>` | — | Save OTAA AppKey |
+| `lw set ul hop` | — | Print `lw_ul_hop` (`0`/`1`) |
+| `lw set ul hop <0\|1>` | — | Save uplink hop; takes effect on next TX |
+| `lw set ul channel` | — | Print `lw_ul_channel` |
+| `lw set ul channel <n>` | `0…255` (clamped by plan) | Save fixed uplink channel when hop is off |
 | `lw provision otaa <deveui16hex>` | Master only | `provisionOtaa` for DevEUI using stored AppEUI+AppKey |
 | `lw up [conf] [port] [hex\|"text"]` | optional confirmed, FPort, payload | Slave: application uplink |
 | `lw down <devAddr> [port] ["text"]` | Master only | Queue Class A downlink |
@@ -210,7 +221,7 @@ Commands that touch the radio are queued via `RadioCommands` and drained on the 
 
 ### 5.2 Role / device settings
 
-Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `initialized()`, `bandName()`, `linkCheckIntervalMs()`, `joinIntervalMs()`, LoRaWAN key getters.
+Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `initialized()`, `bandName()`, `linkCheckIntervalMs()`, `joinIntervalMs()`, `ulHop()`, `ulChannel()`, LoRaWAN key getters.
 
 ### 5.4 Auto-join (Slave)
 
@@ -236,8 +247,9 @@ NDJSON, one object per line (`evt` field). Selection:
 | `lw_join` / `lw_join_ok` / `lw_abp` / `lw_uplink` | slave | Join status / successful join (`dev_addr`, `join_eui`, `dev_eui`) |
 | `lw_join_interval_cfg` | slave | Auto-join interval (`interval_ms`) |
 | `lw_provision_otaa` | master | Provision status |
-| `device` | both | `uid64`, `join_eui`, `dev_eui`, `joined`, `dev_addr`, intervals |
-| `settings` | both | Full `/settings.json` mirror (role, keys, counters, intervals) |
+| `device` | both | `uid64`, `join_eui`, `dev_eui`, `joined`, `dev_addr`, intervals, `lw_ul_hop`, `lw_ul_channel` |
+| `settings` | both | Full `/settings.json` mirror (role, keys, counters, intervals, uplink hop/channel) |
+| `lw_ul_hop` / `lw_ul_channel` | both | Boot / set ack (`hop` / `ch` via `eventMsgInt`) |
 | `reset_ok` | both | Factory reset complete (`initialized=false`, `uid64` from chip) |
 | `link_probe_cfg` | either | Interval applied (`interval_ms`) |
 | `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `margin` |
@@ -258,11 +270,13 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | Device detail RSSI/SNR | Master: GW UL line; slave: single ED line + `lost` + `seq` |
 | `probeLost` / `lastProbeSeq` | Seq-gap accounting on slave `link_probe_ul` |
 | **LinkCheck 5s** (slave only) | `lw linkcheck 5000` on selected slave serial |
-| **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
+| **Settings** (device detail) | `settings` command → full SD snapshot on device sheet (incl. `lw_ul_hop`, `lw_ul_channel`) |
 | **OTAA** (slave detail) | AppEUI / AppKey / join interval; provisions Master + `lw join` |
 | **Settings** view (app) | Global AppEUI, AppKey, default join interval (`appSettings.json`) |
 
 Connect Master USB to receive `link_probe_ul` while slaves probe over LoRa (slave USB optional for metrics).
+
+**Note:** Strong GW/ED RSSI with ~50% `probeLost` usually means the slave was hopping onto a frequency the Master does not listen on — not weak RF. Prefer `lw_ul_hop=false`, `lw_ul_channel=0` with the current single-radio Master.
 
 ---
 
@@ -287,6 +301,7 @@ Reserved ideas (not implemented):
 | Idea | Notes |
 |------|--------|
 | Lap / split event | FPort 1; needs `srcId`, `gateId`, binary time |
+| Dual SX1262 Master listen | Hear AS923 ch0+ch1 (or EU868 trio); then default / enable `lw_ul_hop` |
 | DeviceTime (`0x0D`) | Sync `LapTimerClock` from NS GPS/Unix time |
 | Confirmed uplink retransmission | TS001 §4.3.1.3 |
 | Class C | Continuous RX on ED for low-latency downlinks |
@@ -303,3 +318,4 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-07-30 | OTAA desktop flow; UID64 DevEUI; device_code from UID last 4 bytes; auto-join interval; settings v5 |
 | 2026-07-30 | Fix UID/device_code from dashed string slice; `DeviceIdentity` byte API; `reset` command + desktop Reset button |
 | 2026-07-30 | Device page UX: `settings` dump, dev_addr RSSI routing, master-left layout, uppercase codes |
+| 2026-07-30 | Slave `lw_ul_hop` / `lw_ul_channel` (defaults off / 0); settings v6; single-channel GW listen note; dual-SX1262 future |

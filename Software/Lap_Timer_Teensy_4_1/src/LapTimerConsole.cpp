@@ -132,6 +132,47 @@ void LapTimerConsole::tryLwSet_(char* args) {
         SerialLog::eventMsg("lw_app_key", "updated");
         return;
     }
+    if (lineStartsWith_(args, "ul ")) {
+        args = skipSpaces_(args + 3);
+        if (lineStartsWith_(args, "hop")) {
+            args = skipSpaces_(args + 3);
+            if (*args == '\0') {
+                SerialLog::eventMsgInt("lw_ul_hop", "hop", SettingsStore::ulHop() ? 1 : 0);
+                return;
+            }
+            long v = strtol(args, &args, 10);
+            if (v != 0 && v != 1) {
+                SerialLog::eventSerialUnknown();
+                return;
+            }
+            if (!SettingsStore::setUlHopAndSave(v == 1)) {
+                SerialLog::eventSerialUnknown();
+                return;
+            }
+            SerialLog::eventMsgInt("lw_ul_hop", "hop", SettingsStore::ulHop() ? 1 : 0);
+            return;
+        }
+        if (lineStartsWith_(args, "channel")) {
+            args = skipSpaces_(args + 7);
+            if (*args == '\0') {
+                SerialLog::eventMsgInt("lw_ul_channel", "ch", (int32_t)SettingsStore::ulChannel());
+                return;
+            }
+            long v = strtol(args, &args, 10);
+            if (v < 0 || v > 255) {
+                SerialLog::eventSerialUnknown();
+                return;
+            }
+            if (!SettingsStore::setUlChannelAndSave(static_cast<uint8_t>(v))) {
+                SerialLog::eventSerialUnknown();
+                return;
+            }
+            SerialLog::eventMsgInt("lw_ul_channel", "ch", (int32_t)SettingsStore::ulChannel());
+            return;
+        }
+        SerialLog::eventSerialUnknown();
+        return;
+    }
     SerialLog::eventSerialUnknown();
 }
 

@@ -31,6 +31,10 @@ class SettingsStore {
     static uint32_t fCntDown() { return fCntDown_; }
     static uint32_t linkCheckIntervalMs() { return linkCheckIntervalMs_; }
     static uint32_t joinIntervalMs() { return joinIntervalMs_; }
+    /** Slave uplink: hop across regional channels after each TX (default false). */
+    static bool ulHop() { return ulHop_; }
+    /** Slave uplink: fixed channel index when hop is off (default 0 = plan.uplink[0]). */
+    static uint8_t ulChannel() { return ulChannel_; }
 
     static bool setRoleAndSave(Role r);
     static bool initializeAndSave(Role r, bool force = false);
@@ -38,6 +42,8 @@ class SettingsStore {
     static bool setSessionCounters(uint32_t fCntUp, uint32_t fCntDown);
     static bool setLinkCheckIntervalAndSave(uint32_t intervalMs);
     static bool setJoinIntervalAndSave(uint32_t intervalMs);
+    static bool setUlHopAndSave(bool hop);
+    static bool setUlChannelAndSave(uint8_t channel);
     static bool setJoinEuiAndSave(const char* hex16);
     static bool setAppKeyAndSave(const char* hex32);
     static bool factoryResetAndSave();
@@ -66,6 +72,8 @@ class SettingsStore {
     static uint32_t fCntDown_;
     static uint32_t linkCheckIntervalMs_;
     static uint32_t joinIntervalMs_;
+    static bool ulHop_;
+    static uint8_t ulChannel_;
 };
 
 #endif

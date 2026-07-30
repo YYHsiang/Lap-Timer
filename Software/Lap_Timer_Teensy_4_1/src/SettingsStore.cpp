@@ -26,10 +26,12 @@ uint32_t SettingsStore::fCntUp_ = 0;
 uint32_t SettingsStore::fCntDown_ = 0;
 uint32_t SettingsStore::linkCheckIntervalMs_ = 5000;
 uint32_t SettingsStore::joinIntervalMs_ = 30000;
+bool SettingsStore::ulHop_ = false;
+uint8_t SettingsStore::ulChannel_ = 0;
 
 namespace {
 constexpr const char* kSettingsPath = "/settings.json";
-constexpr int kSettingsVersion = 5;
+constexpr int kSettingsVersion = 6;
 
 void copyUid(char* out, size_t outCap, const char* value) {
     if (outCap == 0) {
@@ -87,6 +89,8 @@ bool SettingsStore::loadOrCreate_() {
     fCntDown_ = 0;
     linkCheckIntervalMs_ = 5000;
     joinIntervalMs_ = 30000;
+    ulHop_ = false;
+    ulChannel_ = 0;
 
     if (!SD.exists(kSettingsPath)) {
         usedDefault_ = true;
@@ -137,6 +141,17 @@ bool SettingsStore::loadOrCreate_() {
     fCntDown_ = doc["lw_fcnt_down"] | 0;
     linkCheckIntervalMs_ = doc["lw_linkcheck_interval_ms"] | 5000;
     joinIntervalMs_ = doc["lw_join_interval_ms"] | 30000;
+    ulHop_ = doc["lw_ul_hop"] | false;
+    {
+        int ch = doc["lw_ul_channel"] | 0;
+        if (ch < 0) {
+            ch = 0;
+        }
+        if (ch > 255) {
+            ch = 255;
+        }
+        ulChannel_ = static_cast<uint8_t>(ch);
+    }
 
     copyStr(uid64_, sizeof(uid64_), DeviceIdentity::uid64());
     if (initialized_ && !isHexLen(deviceCode_, 8)) {
@@ -173,6 +188,8 @@ bool SettingsStore::save_() {
     doc["lw_fcnt_down"] = fCntDown_;
     doc["lw_linkcheck_interval_ms"] = linkCheckIntervalMs_;
     doc["lw_join_interval_ms"] = joinIntervalMs_;
+    doc["lw_ul_hop"] = ulHop_;
+    doc["lw_ul_channel"] = ulChannel_;
     serializeJson(doc, f);
     f.close();
     return true;
@@ -240,6 +257,22 @@ bool SettingsStore::setJoinIntervalAndSave(uint32_t intervalMs) {
     return save_();
 }
 
+bool SettingsStore::setUlHopAndSave(bool hop) {
+    ulHop_ = hop;
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
+bool SettingsStore::setUlChannelAndSave(uint8_t channel) {
+    ulChannel_ = channel;
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
 bool SettingsStore::setJoinEuiAndSave(const char* hex16) {
     if (!isHexLen(hex16, 16)) {
         return false;
@@ -296,6 +329,8 @@ bool SettingsStore::factoryResetAndSave() {
     fCntDown_ = 0;
     linkCheckIntervalMs_ = 5000;
     joinIntervalMs_ = 30000;
+    ulHop_ = false;
+    ulChannel_ = 0;
     if (!sdOk_) {
         return false;
     }
@@ -316,5 +351,7 @@ void SettingsStore::emitBootEvents() {
     SerialLog::eventMsg("lw_band", bandName_);
     SerialLog::eventMsgInt("lw_linkcheck_interval_ms", "ms", (int32_t)linkCheckIntervalMs_);
     SerialLog::eventMsgInt("lw_join_interval_ms", "ms", (int32_t)joinIntervalMs_);
+    SerialLog::eventMsgInt("lw_ul_hop", "hop", ulHop_ ? 1 : 0);
+    SerialLog::eventMsgInt("lw_ul_channel", "ch", (int32_t)ulChannel_);
     SerialLog::eventDeviceInfo();
 }

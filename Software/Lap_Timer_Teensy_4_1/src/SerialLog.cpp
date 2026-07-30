@@ -326,6 +326,7 @@ void SerialLog::eventHelp() {
     cmds.add("lw down <devAddr> [port] [\"text\"] | lw band [AS923|EU868]");
     cmds.add("lw linkcheck | lw linkcheck <ms>");
     cmds.add("lw set appeui <16hex> | lw set appkey <32hex>");
+    cmds.add("lw set ul hop [0|1] | lw set ul channel [n]");
     cmds.add("lw provision otaa <deveui16hex>");
     cmds.add("time | time set Y M D h m s");
     cmds.add("radio init");
@@ -375,6 +376,8 @@ void SerialLog::eventDeviceInfoWithSession(bool joined, uint32_t devAddr) {
     if (joined) {
         doc["dev_addr"] = devAddr;
     }
+    doc["lw_ul_hop"] = SettingsStore::ulHop();
+    doc["lw_ul_channel"] = SettingsStore::ulChannel();
     emitDoc(doc);
 }
 
@@ -399,6 +402,8 @@ void SerialLog::eventSettingsDump() {
     doc["lw_fcnt_down"] = SettingsStore::fCntDown();
     doc["lw_linkcheck_interval_ms"] = SettingsStore::linkCheckIntervalMs();
     doc["lw_join_interval_ms"] = SettingsStore::joinIntervalMs();
+    doc["lw_ul_hop"] = SettingsStore::ulHop();
+    doc["lw_ul_channel"] = SettingsStore::ulChannel();
     emitDoc(doc);
 }
 

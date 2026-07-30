@@ -11,7 +11,13 @@ type SettingsPayload = Record<string, unknown>
 
 function strVal(obj: SettingsPayload, key: string): string {
   const v = obj[key]
-  return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '—'
+  if (typeof v === 'string') {
+    return v
+  }
+  if (typeof v === 'number' || typeof v === 'boolean') {
+    return String(v)
+  }
+  return '—'
 }
 
 async function querySettings(comPath: string, timeoutMs = 3000): Promise<SettingsPayload> {
@@ -111,9 +117,11 @@ export function DeviceSettingsSheet({ device, onClose }: Props) {
               <div>lw_fcnt_down {strVal(data, 'lw_fcnt_down')}</div>
             </div>
             <div>
-              <strong>Intervals</strong>
+              <strong>Intervals / uplink</strong>
               <div>lw_linkcheck_interval_ms {strVal(data, 'lw_linkcheck_interval_ms')}</div>
               <div>lw_join_interval_ms {strVal(data, 'lw_join_interval_ms')}</div>
+              <div>lw_ul_hop {strVal(data, 'lw_ul_hop')}</div>
+              <div>lw_ul_channel {strVal(data, 'lw_ul_channel')}</div>
             </div>
           </div>
         )}
