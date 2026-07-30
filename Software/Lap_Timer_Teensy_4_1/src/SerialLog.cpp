@@ -174,161 +174,49 @@ void SerialLog::eventRadioCmdDropped() {
     emitDoc(doc);
 }
 
-void SerialLog::eventPingConfig(uint16_t payloadBytes, uint8_t rounds, uint16_t rxTimeoutMs, bool stamp) {
+void SerialLog::eventLinkProbeUl(uint32_t seq, float gwRssi, float gwSnr, int8_t edRssi, int8_t edSnrX4, uint8_t ansOk,
+                                 uint32_t devAddr, uint8_t margin) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
-    doc["evt"] = "ping_master_start";
+    doc["evt"] = "link_probe_ul";
     appendTs(doc);
-    doc["payload_bytes"] = payloadBytes;
-    doc["rounds"] = rounds;
-    doc["rx_timeout_ms"] = rxTimeoutMs;
-    doc["stamp"] = stamp;
+    doc["seq"] = seq;
+    doc["rssi"] = gwRssi;
+    doc["snr"] = gwSnr;
+    if (edRssi != 0x7F) {
+        doc["ed_rssi"] = edRssi;
+    }
+    if (edSnrX4 != 0x7F) {
+        doc["ed_snr"] = (float)edSnrX4 / 4.0f;
+    }
+    doc["ans_ok"] = ansOk;
+    doc["dev_addr"] = devAddr;
+    doc["margin"] = margin;
     emitDoc(doc);
 }
 
-void SerialLog::eventPingEchoSlaveConfig(uint16_t payloadBytes) {
+void SerialLog::eventLinkProbeDl(uint32_t seq, float rssi, float snr, uint8_t margin, uint8_t ansOk) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
-    doc["evt"] = "ping_echo_slave";
-    appendTs(doc);
-    doc["payload_bytes"] = payloadBytes;
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingStampDisabled() {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_stamp_disabled";
-    appendTs(doc);
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingOk(uint8_t seq, float rssi, float snr) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_ok";
+    doc["evt"] = "link_probe_dl";
     appendTs(doc);
     doc["seq"] = seq;
     doc["rssi"] = rssi;
     doc["snr"] = snr;
+    doc["margin"] = margin;
+    doc["ans_ok"] = ansOk;
     emitDoc(doc);
 }
 
-void SerialLog::eventPingLost(uint8_t seq, int16_t code) {
+void SerialLog::eventLinkProbeCfg(uint32_t intervalMs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
-    doc["evt"] = "ping_lost";
+    doc["evt"] = "link_probe_cfg";
     appendTs(doc);
-    doc["seq"] = seq;
-    doc["code"] = code;
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingTxFail(int16_t code) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_tx_fail";
-    appendTs(doc);
-    doc["code"] = code;
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingRxSetupFail(int16_t code) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_rx_setup_fail";
-    appendTs(doc);
-    doc["code"] = code;
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingSummary(uint16_t rounds, uint16_t ok, uint16_t lost, float lossPct) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_summary";
-    appendTs(doc);
-    doc["rounds"] = rounds;
-    doc["ok"] = ok;
-    doc["lost"] = lost;
-    doc["loss_pct"] = lossPct;
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingRadioNotReady() {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_radio_not_ready";
-    appendTs(doc);
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingEchoRx(uint8_t seq, float rssi, float snr) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_echo_rx";
-    appendTs(doc);
-    doc["seq"] = seq;
-    doc["rssi"] = rssi;
-    doc["snr"] = snr;
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingEchoTx(uint8_t seq) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_echo_tx";
-    appendTs(doc);
-    doc["seq"] = seq;
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingEchoTxFail(int16_t code) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_echo_tx_fail";
-    appendTs(doc);
-    doc["code"] = code;
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingEchoRxError(int16_t code) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_echo_rx_err";
-    appendTs(doc);
-    doc["code"] = code;
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingEchoIgnored() {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_echo_ignored";
-    appendTs(doc);
-    emitDoc(doc);
-}
-
-void SerialLog::eventPingEchoRxStartFail(int16_t code) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "ping_echo_rx_start_fail";
-    appendTs(doc);
-    doc["code"] = code;
+    doc["interval_ms"] = intervalMs;
     emitDoc(doc);
 }
 
@@ -337,15 +225,6 @@ void SerialLog::eventSerialRadioNotReady() {
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
     doc["evt"] = "serial_radio_not_ready";
-    appendTs(doc);
-    emitDoc(doc);
-}
-
-void SerialLog::eventSerialPingBusy() {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "serial_ping_busy";
     appendTs(doc);
     emitDoc(doc);
 }
@@ -373,15 +252,6 @@ void SerialLog::eventSerialLineTooLong() {
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
     doc["evt"] = "serial_line_too_long";
-    appendTs(doc);
-    emitDoc(doc);
-}
-
-void SerialLog::eventSerialStartingPing() {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "serial_ping_starting";
     appendTs(doc);
     emitDoc(doc);
 }
@@ -432,7 +302,7 @@ void SerialLog::eventHelp() {
     JsonArray cmds = doc["cmds"].to<JsonArray>();
     cmds.add("lw join | lw abp | lw up [conf] [port] [hex|\"text\"]");
     cmds.add("lw down <devAddr> [port] [\"text\"] | lw band [AS923|EU868]");
-    cmds.add("ping | ping stamp | ping <len> <n>");
+    cmds.add("lw linkcheck | lw linkcheck <ms>");
     cmds.add("time | time set Y M D h m s");
     cmds.add("radio init");
     cmds.add("role | role master | role slave");

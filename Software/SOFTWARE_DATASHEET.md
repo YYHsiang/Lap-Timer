@@ -1,25 +1,28 @@
 # Lap Timer — Software Datasheet
 
 Living document for the Lap Timer software stack (Teensy 4.1 firmware + desktop app).  
-Add new features here as chapters; keep payload / message-type tables up to date when the RF protocol changes.
+Add new features here as chapters; keep protocol / serial tables up to date when RF behavior changes.
 
 | Item | Value |
 |------|-------|
 | Firmware | `Lap_Timer_Teensy_4_1` (Arduino / PlatformIO, RadioLib SX1262) |
 | Desktop | `Lap_Timer_Desktop` (Electron) |
-| Radio | Seeed Wio SX1262 (RadioLib) |
-| Serial | USB CDC, 115200 baud, line-oriented commands; JSON log events |
+| Radio | Seeed Wio SX1262 (RadioLib PHY) |
+| Air protocol | Custom LoRaWAN **1.0.3 Class A** stack under `src/lorawan/` (not RadioLib `LoRaWANNode`) |
+| Serial | USB CDC, 115200 baud, line-oriented commands; NDJSON log events |
 
 ---
 
 ## Table of contents
 
 1. [System overview](#1-system-overview)
-2. [RF payload format](#2-rf-payload-format)
-3. [Defined message types (`msgType`)](#3-defined-message-types-msgtype)
-4. [Ping function](#4-ping-function)
+2. [LoRaWAN stack layout](#2-lorawan-stack-layout)
+3. [Roles and activation](#3-roles-and-activation)
+4. [LinkCheck probe (replaces ping)](#4-linkcheck-probe-replaces-ping)
 5. [Defined inputs](#5-defined-inputs)
-6. [Future functions](#6-future-functions)
+6. [Serial log events](#6-serial-log-events)
+7. [Desktop app](#7-desktop-app)
+8. [Future functions](#8-future-functions)
 
 ---
 
@@ -27,258 +30,227 @@ Add new features here as chapters; keep payload / message-type tables up to date
 
 Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
-- **Master** — USB-connected base station; initiates ping (and future session control).
-- **Slave** — trackside / gate nodes; arms LoRa RX echo for ping when radio is ready.
+| Role | LoRaWAN mapping | Behavior |
+|------|-----------------|----------|
+| **Master** | Single-channel **gateway + Network Server** | Continuous listen; Join Accept; Class A downlinks (RX1/RX2) |
+| **Slave** | **Class A end-device** | OTAA/ABP; uplinks; opens RX1/RX2 after TX |
+
+**Limitation:** One SX1262 Master is half-duplex and single-channel (not a multi-SF concentrator). Suitable for private lab / track pairs.
 
 Threads (firmware):
 
 | Thread | Work |
 |--------|------|
-| Radio | Auto-retry radio init, slave echo arming, `RadioCommands` drain, `PingLoop` |
-| Serial | Flush JSON logs, parse console commands |
+| Radio | Auto-retry radio init, `RadioCommands` drain, `LwStack::poll()` (ED/NS + LinkCheck probe) |
+| Serial | Flush NDJSON logs, parse console commands |
 | SD log | Flush SD log queue |
 
-DIO1 ISR only sets a flag (`PingSetFlag`); work runs in the radio thread.
+DIO1 ISR calls `LwStack::onRadioIrq()` only; MAC/PHY work runs in the radio thread.
+
+Default regional plan: **AS923** (configurable `AS923` / `EU868`). Public LoRaWAN sync word `0x34`.
 
 ---
 
-## 2. RF payload format
+## 2. LoRaWAN stack layout
 
-All current LoRa application packets are built by `fillPingPayload()` in `LapTimer.cpp`.  
-Total on-air length = `dataLength` bytes (clamped to at least **2**).
-
-### 2.1 Common layout
+Application code (editable) lives under `src/lorawan/`:
 
 ```text
-Offset   Size    Field
-──────   ────    ─────
-0        1       msgType
-1        1       seq
-2 … N-1  …       body (optional timestamp + padding)
+src/lorawan/
+  phy/     LwPhy, LwRegion, LwPhyConfig     — SX1262 TX/RX, DR, channels, delays
+  mac/     LwCrypto, LwFrame, LwSession,    — MIC, FRMPayload encrypt, Join/Data
+           LwMacCommands, LwClassA,
+           LwEndDevice, LwNetworkServer,
+           LwLinkProbe
+  LwStack  Role facade (Master NS vs Slave ED)
 ```
 
-### 2.2 Body without timestamp stamp
+Public APIs cite **LoRaWAN TS001-1.0.3** / **RP002** rule references in comments.
 
-Used when stamp is off, or when `dataLength < 25` (stamp cannot fit).
+| Layer | Responsibility |
+|-------|----------------|
+| PHY | Frequency / SF / BW, sync word, timed RX windows, airtime helper |
+| MAC | MHDR/FHDR/MIC, AppKey join, NwkSKey/AppSKey session, Class A RX1/RX2 |
+| Link probe | Periodic LinkCheckReq + FPort 2 metrics payload |
 
-| Offset | Size | Content |
-|--------|------|---------|
-| 0 | 1 | `msgType` (`0x10` req / `0x11` rsp) |
-| 1 | 1 | `seq` |
-| 2 … `dataLength-1` | … | Padding byte `0x5A` |
-
-**Example** — 16-byte ping request, `seq = 3`:
-
-```text
-10 03 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A 5A
-│  │  └────────────── padding ────────────────┘
-│  └─ seq
-└─ msgType = ping_req
-```
-
-### 2.3 Body with timestamp stamp
-
-Used when stamp is enabled **and** `dataLength ≥ 2 + 23 = 25`.
-
-| Offset | Size | Content |
-|--------|------|---------|
-| 0 | 1 | `msgType` |
-| 1 | 1 | `seq` |
-| 2–24 | 23 | ASCII wall time `"YYYY-MM-DD HH:MM:SS.mmm"` (no NUL) |
-| 25 … `dataLength-1` | … | Padding `0x5A` |
-
-Timestamp field width is fixed (`LapTimerClock::kTimestampFieldBytes = 23`).
-
-### 2.4 What master vs slave put on the air
-
-| Side | TX packet | `msgType` | `seq` | Stamp / padding |
-|------|-----------|-----------|-------|-----------------|
-| **Master** | Ping **request** | `0x10` | Current round `0 … repeat-1` | Optional master wall-time stamp; rest `0x5A` |
-| **Slave** | Ping **response** | `0x11` | Copied from request byte `[1]` | If `dataLength ≥ 25`, slave writes **its own** timestamp (not a raw copy of request body); rest `0x5A` |
-
-Slave does not originate pings; it only echoes valid requests.
-
-### 2.5 Validation (what is actually checked)
-
-| Receiver | Accepts if |
-|----------|------------|
-| Slave | `len ≥ 2` and `buf[0] == 0x10` |
-| Master | `len ≥ 2` and `buf[0] == 0x11` and `buf[1] == expected seq` |
-
-Padding and timestamp bytes are **not** verified. Soft clocks on master and slave may differ.
-
-### 2.6 Limitations (current protocol)
-
-- No `srcId` / `dstId` / gate ID — any listening slave may answer a request.
-- No app-layer CRC beyond LoRa PHY CRC.
-- Payload body after type+seq is filler (and optional debug timestamp only).
+Vendored `lib/RadioLib-master/.../LoRaWAN/` is **not** used by the app path (AES/CMAC helpers from RadioLib cryptography are used).
 
 ---
 
-## 3. Defined message types (`msgType`)
+## 3. Roles and activation
 
-Byte 0 of every RF application packet.
+### 3.1 Credentials (`/settings.json`)
 
-| Value | Symbol | Direction | Meaning |
-|-------|--------|-----------|---------|
-| `0x10` | `kPingTypeReq` | Master → Slave | Ping request |
-| `0x11` | `kPingTypeRsp` | Slave → Master | Ping response (echo) |
+| Key | Meaning | Default |
+|-----|---------|---------|
+| `role` | `master` \| `slave` | `master` |
+| `lw_band` | `AS923` \| `EU868` | `AS923` |
+| `lw_join_eui` | JoinEUI hex (16 chars) | `0000000000000000` |
+| `lw_dev_eui` | DevEUI hex; empty → Teensy UID64 | empty |
+| `lw_app_key` | OTAA AppKey hex | lab default `2B7E…4F3C` |
+| `lw_nwk_skey` / `lw_app_skey` | ABP session keys | same lab default |
+| `lw_dev_addr` | ABP DevAddr (0 = ABP unused) | `0` |
+| `lw_fcnt_up` / `lw_fcnt_down` | Persisted counters | `0` |
+| `lw_linkcheck_interval_ms` | Slave probe period; `0` = off | `5000` |
 
-No other types are allocated yet. Reserve new ranges here when adding functions (e.g. lap events).
+Settings schema version: **4**.
+
+### 3.2 Activation
+
+| Mode | Slave | Master |
+|------|-------|--------|
+| **OTAA** | `lw join` → JoinRequest; waits JoinAccept (DELAY1/2) | Validates MIC with AppKey; may auto-provision DevEUI for matching JoinEUI+AppKey; TX JoinAccept |
+| **ABP** | `lw abp` if `lw_dev_addr` ≠ 0 | `provisionAbp` with same DevAddr/keys |
+
+After join/ABP, session keys: **NwkSKey** (MIC + FPort 0), **AppSKey** (FPort 1…223 FRMPayload). Ref: TS001 §4.3.3 / §4.4 / §6.2.5.
+
+### 3.3 Class A timing (defaults)
+
+| Parameter | Typical value | Spec |
+|-----------|---------------|------|
+| RECEIVE_DELAY1 | 1 s (or `RxDelay` from JoinAccept) | TS001 §3.3.1 |
+| RECEIVE_DELAY2 | DELAY1 + 1 s | TS001 §3.3.1 |
+| JOIN_ACCEPT_DELAY1 / 2 | 5 s / 6 s | TS001 §6.2.5 |
 
 ---
 
-## 4. Ping function
+## 4. LinkCheck probe (replaces ping)
 
-LoRa link robustness test (packet-loss / range), analogous to ICMP ping.
+Proprietary ping (`msgType` `0x10`/`0x11`) is **removed**. RF link test uses LoRaWAN **LinkCheck** (CID `0x02`) plus a small app payload.
 
-### 4.1 API
-
-```cpp
-void PingInit(void* Dio1Callback, uint8_t dataLength, uint8_t repeat,
-              bool stampTimestampHeader = false);
-void PingLoop(void);
-void PingSetFlag(void);   // call from DIO1 ISR
-bool pingMasterIdle(void) const;
-```
-
-| Parameter | Role |
-|-----------|------|
-| `Dio1Callback` | ISR hook; typically calls `PingSetFlag()` |
-| `dataLength` | TX/RX buffer length in bytes (min 2) |
-| `repeat` | Number of master rounds (min 1 if 0 passed) |
-| `stampTimestampHeader` | Master: put ASCII time in `[2..24]` when length ≥ 25 |
-
-### 4.2 Master behavior
-
-1. `PingInit` resets counters, optionally enables stamp, transmits first `0x10` with `seq = 0`.
-2. On TX complete → enter RX (~300 ms radio timeout + ~100 ms software watchdog).
-3. Valid `0x11` with matching `seq` → `okCount++`, next round (or summary if done).
-4. TX fail / RX fail / timeout / wrong packet → `lostCount++`, next round (or summary).
-5. Summary JSON event `ping_summary`; radio standby; `pingComplete = true`.
-
-Constants:
-
-| Name | Value | Meaning |
-|------|-------|---------|
-| `kPingRxTimeoutMs` | 300 | SX1262 RX timeout parameter (ms basis) |
-| `kPingRxWatchdogMarginMs` | 100 | Extra software wait after RX arm |
-
-### 4.3 Slave behavior
-
-- On role = slave and radio ready, firmware calls `PingInit` with default length/repeat and stays in continuous RX.
-- Valid `0x10` → extract `seq`, TX `0x11` with same `seq`, then return to RX.
-- Invalid / RX error → log and re-arm RX.
-- Slave does not use `repeat` as a stop counter; it echoes until role changes.
-
-### 4.4 Successful round-trip
+### 4.1 Flow
 
 ```text
-Master                              Slave
-  │                                   │
-  │──── 0x10, seq=k ─────────────────►│
-  │                                   │ accept req
-  │◄─── 0x11, seq=k ──────────────────│
-  │ accept rsp                        │
-  │ okCount++                         │
+Slave (ED)                         Master (GW+NS)                    Desktop
+    │                                    │                               │
+    │── DataUp FOpts=LinkCheckReq ──────►│                               │
+    │   FPort=2 seq + last DL metrics    │── link_probe_ul (Serial) ────►│
+    │                                    │   (GW RSSI/SNR, seq, …)       │
+    │◄─ DataDown FOpts=LinkCheckAns ─────│                               │
+    │   store packet RSSI/SNR, ansOk     │                               │
+    │── next probe piggybacks those ────►│                               │
 ```
 
-### 4.5 Defaults
+Loss counting is **desktop-side** from `seq` gaps (`lost += seq - lastSeq - 1`). ED does not uplink a loss counter.
 
-| Parameter | Default |
-|-----------|---------|
-| Payload length | 16 bytes (`LapTimerConsole::kDefaultPingPayloadBytes`) |
-| Rounds | 20 (`kDefaultPingRepeat`) |
-| Stamp | off |
+### 4.2 FPort 2 probe payload (8 bytes, little-endian)
 
-### 4.6 Serial trigger
+| Offset | Field | Notes |
+|--------|--------|--------|
+| 0…3 | `seq` u32 | Monotonic; reset to 1 after join/ABP |
+| 4 | `lastDlRssiDbm` i8 | Packet RSSI of last Ans; `0x7F` = none yet |
+| 5 | `lastDlSnrX4` i8 | Packet SNR × 4; `0x7F` = none |
+| 6 | `ansOk` u8 | 1 if previous probe got LinkCheckAns in RX1/RX2 |
+| 7 | `reserved` | 0 |
 
-Ping is started from USB serial on the **master** only (see [§5](#5-defined-inputs)). Commands are queued through `RadioCommands::pushPing` and drained on the radio thread before `PingLoop`.
+FPort **1** is reserved for future lap / app data.
 
-### 4.7 Related serial log events (selection)
+### 4.3 MAC commands used
 
-| `evt` | When |
-|-------|------|
-| `ping_master_start` | Master session config |
-| `ping_echo_slave` | Slave echo armed |
-| `ping_ok` / `ping_lost` | Per-round result |
-| `ping_summary` | Session end |
-| `ping_echo_rx` / `ping_echo_tx` | Slave saw req / finished rsp TX |
-| `serial_ping_busy` | Master already running a session |
-| `serial_ping_starting` | Serial accepted a new ping |
+| CID | Name | Direction | Use |
+|-----|------|-----------|-----|
+| `0x02` | LinkCheckReq | ED → NS | Empty CID in FOpts on each probe uplink |
+| `0x02` | LinkCheckAns | NS → ED | Margin + GwCnt (Margin ≈ UL SNR, GwCnt=1 on this single-channel GW) |
+
+Ref: LoRaWAN TS001-1.0.3 §5.1.
+
+### 4.4 Interval
+
+| Setting | Behavior |
+|---------|----------|
+| `lw_linkcheck_interval_ms` > 0 | Slave sends a probe every N ms when joined and ED state is `Ready` |
+| `0` | Probes off |
+
+Configure via serial `lw linkcheck <ms>` (saved to SD) or desktop **LinkCheck 5s** (writes `lw linkcheck 5000` to the **selected** device’s COM port — use on the **slave**).
+
+### 4.5 Implementation pointers
+
+| Piece | Location |
+|-------|----------|
+| Probe poll / encode | `src/lorawan/mac/LwLinkProbe.*` |
+| LinkCheckReq append / Ans parse | `LwMacCommands`, `LwEndDevice::sendProbeUplink` |
+| NS Ans + `link_probe_ul` | `LwNetworkServer::handleDataUp_` |
+| Settings | `SettingsStore::linkCheckIntervalMs()` |
 
 ---
 
 ## 5. Defined inputs
 
-Inputs that operators or higher layers can supply today.
-
 ### 5.1 USB serial console (`LapTimerConsole`)
 
 Line-oriented, CRLF or LF terminated. Baud **115200**.
 
-| Command | Arguments | Constraints / defaults | Effect |
-|---------|-----------|------------------------|--------|
-| `help` / `?` | — | — | List commands (JSON `help`) |
-| `ping` | — | len=16, n=20, stamp=off | Start ping (master only) |
-| `ping stamp` | optional `<len> <n>` after `stamp` | same ranges as below | Start ping with timestamp header if len ≥ 25 |
-| `ping <len> <n>` | `len`, `n` | `len` ∈ **[2, 255]**; `n` ∈ **[1, 255]**; omitted → defaults | Start ping with custom size/rounds |
-| `time` | — | — | Print current software clock |
-| `time set Y M D h m s` | year, month, day, hour, min, sec | Valid calendar fields via `LapTimerClock::setDateTime` | Set wall clock |
-| `radio` / `radio init` | — | — | Queue radio re-init |
-| `role` | — | — | Print current role |
-| `role master` | — | Blocked if master→slave while ping busy | Save role = master |
-| `role slave` | — | Blocked if ping busy when leaving master | Save role = slave |
-| `device` | — | — | Emit device info event |
-| `init master` `[force]` | optional `force` | Fails if already initialized unless `force` | First-time init + save as master |
-| `init slave` `[force]` | optional `force` | Same | First-time init + save as slave |
+| Command | Arguments | Effect |
+|---------|-----------|--------|
+| `help` / `?` | — | List commands (JSON `help`) |
+| `lw join` | — | Slave: start OTAA JoinRequest |
+| `lw abp` | — | Slave: ABP from settings |
+| `lw up [conf] [port] [hex\|"text"]` | optional confirmed, FPort, payload | Slave: application uplink |
+| `lw down <devAddr> [port] ["text"]` | Master only | Queue Class A downlink |
+| `lw band [AS923\|EU868]` | omit = print | Set band + radio re-init |
+| `lw linkcheck` | — | Print probe interval |
+| `lw linkcheck <ms>` | `0` = off | Set/save interval; reset probe session |
+| `time` / `time set Y M D h m s` | — | Soft wall clock |
+| `radio` / `radio init` | — | Queue radio re-init |
+| `role` / `role master\|slave` | — | Print / save role |
+| `device` | — | Device info event |
+| `init master\|slave [force]` | — | First-time device init |
 
-**Ping serial notes**
+Commands that touch the radio are queued via `RadioCommands` and drained on the radio thread.
 
-- Slave rejecting `ping` logs `serial_ping_slave` (“ping is master-only”).
-- Radio not ready → `serial_radio_not_ready`.
-- Session already active → `serial_ping_busy`.
-- Command queue full → `radio_cmd_dropped` (name may vary; push failed).
+### 5.2 Role / device settings
 
-### 5.2 `PingInit` / `RadioCommands::pushPing` parameters
+Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `initialized()`, `bandName()`, `linkCheckIntervalMs()`, LoRaWAN key getters.
 
-| Input | Type | Valid range / rule | Default when omitted |
-|-------|------|--------------------|----------------------|
-| `payloadLen` / `dataLength` | `uint8_t` | Force ≥ 2 inside `PingInit` | Serial: 16 |
-| `rounds` / `repeat` | `uint8_t` | Force ≥ 1 if 0 | Serial: 20 |
-| `stamp` / `stampTimestampHeader` | `bool` | Master: needs `dataLength ≥ 25` else auto-disabled | `false` |
-| `Dio1Callback` | function pointer | Non-null ISR that sets ping done flag | Wired in `main.cpp` |
-
-### 5.3 Role / device settings (`SettingsStore`)
-
-| Input | Values | Persistence |
-|-------|--------|-------------|
-| Role | `master` \| `slave` | `/settings.json` on SD |
-| Initialize | `init master\|slave [force]` | Sets initialized flag + role |
-
-Runtime getters: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `initialized()`.
-
-### 5.4 Clock inputs (`LapTimerClock`)
+### 5.3 Clock (`LapTimerClock`)
 
 | Input | Format | Used for |
 |-------|--------|----------|
-| Soft wall time | `time set Y M D h m s` | Serial logs; optional RF stamp bytes `[2..24]` |
-| Default anchor | 2026-01-01 00:00:00 until set | Boot if user never set time |
-
-### 5.5 Legacy (not the production ping path)
-
-`PingPongInit` / `PingPongLoop` still exist and exchange the string `"Hello World!"`. Prefer the Ping API (§4) for link tests.
+| Soft wall time | `time set Y M D h m s` | Serial log timestamps |
+| Default anchor | 2026-01-01 00:00:00 until set | Boot |
 
 ---
 
-## 6. Future functions
+## 6. Serial log events
 
-Use this section for new RF / serial features. Suggested template:
+NDJSON, one object per line (`evt` field). Selection:
+
+| `evt` | Side | Meaning |
+|-------|------|---------|
+| `lw_begin` | both | Stack started (`master_ns` / `slave_ed`) |
+| `lw_band` | both | Active regional plan name |
+| `lw_join` / `lw_abp` / `lw_uplink` | slave | Command status codes |
+| `link_probe_cfg` | either | Interval applied (`interval_ms`) |
+| `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `margin` |
+| `link_probe_dl` | **slave** | Ans window metrics (USB debug): `seq`, `rssi`, `snr`, `margin`, `ans_ok` |
+| `radio_init` / init attempt events | both | SX1262 bring-up |
+| `help` | both | Command list |
+
+Desktop attributes `link_probe_*` (and legacy `ping_*` if any) to the master COM path when `device_code` is absent.
+
+---
+
+## 7. Desktop app
+
+| UI | Behavior |
+|----|----------|
+| Device detail RSSI/SNR | From `link_probe_ul`: **GW** UL `rssi`/`snr`; **ED** piggybacked `ed_rssi`/`ed_snr` |
+| `probeLost` / `lastProbeSeq` | Seq-gap accounting on each `link_probe_ul` |
+| **LinkCheck 5s** button | Sends `lw linkcheck 5000` to the **selected** device’s serial (configure the **slave**) |
+| **Radio init** | `radio init` to selected device |
+
+Connect Master USB to see `link_probe_ul` while the Slave probes over LoRa.
+
+---
+
+## 8. Future functions
+
+Suggested template:
 
 ```markdown
 ### F.N <Feature name>
 
-**msgType allocation:** …
+**LoRaWAN:** FPort / MAC CID …
 
 **Payload:** …
 
@@ -289,18 +261,14 @@ Use this section for new RF / serial features. Suggested template:
 
 Reserved ideas (not implemented):
 
-| Idea | Suggested msgType range | Notes |
-|------|-------------------------|-------|
-| Lap / split event | `0x20`… | Needs `srcId`, `gateId`, binary time |
-| Event ACK | `0x21`… | Confirm delivery to master |
-| Addressable ping / unicast | extend header | Avoid multi-slave collisions |
+| Idea | Notes |
+|------|--------|
+| Lap / split event | FPort 1; needs `srcId`, `gateId`, binary time |
+| DeviceTime (`0x0D`) | Sync `LapTimerClock` from NS GPS/Unix time |
+| Confirmed uplink retransmission | TS001 §4.3.1.3 |
+| Class C | Continuous RX on ED for low-latency downlinks |
 
-When implementing, update:
-
-1. [§2 RF payload format](#2-rf-payload-format)
-2. [§3 message types](#3-defined-message-types-msgtype)
-3. [§5 defined inputs](#5-defined-inputs)
-4. This future-functions section (move into a full chapter when shipped)
+When implementing, update §§2–7 and move items out of this list.
 
 ---
 
@@ -308,4 +276,5 @@ When implementing, update:
 
 | Date | Change |
 |------|--------|
-| 2026-07-29 | Initial datasheet: payload layout, msgTypes, Ping, serial/API inputs |
+| 2026-07-29 | Initial datasheet: proprietary ping payload, serial/API inputs |
+| 2026-07-30 | LoRaWAN 1.0.3 Class A stack; LinkCheck probe replaces ping; settings v4; desktop `link_probe_ul` |

@@ -2,6 +2,7 @@
 
 #include "LwCrypto.h"
 #include "LwFrame.h"
+#include "LwLinkProbe.h"
 #include "LwMacCommands.h"
 
 #include <Arduino.h>
@@ -248,6 +249,7 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
         s->session.fCntUp = fCnt + 1;
     }
 
+    float rssi = phy_->getRssi();
     uint8_t macAns[LwMac::kFOptsMax];
     size_t macAnsLen = 0;
     if (df.fOptsLen > 0) {
@@ -265,6 +267,14 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
         }
     }
 
+    uint8_t linkMargin = 0;
+    for (size_t i = 0; i + 2 < macAnsLen; i++) {
+        if (macAns[i] == LwMac::kCidLinkCheck) {
+            linkMargin = macAns[i + 1];
+            break;
+        }
+    }
+
     if (df.hasFPort && df.fPort > 0) {
         lastUlLen_ = df.frmPayloadLen;
         if (lastUlLen_ > sizeof(lastUl_)) {
@@ -273,24 +283,32 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
         memcpy(lastUl_, df.frmPayload, lastUlLen_);
         lastUlPort_ = df.fPort;
         lastUlAddr_ = devAddr;
+        if (df.fPort == LwLinkProbe::kFPort) {
+            LwLinkProbe::onMasterUplink(*phy_, devAddr, df.frmPayload, df.frmPayloadLen, rssi, snr, linkMargin);
+        }
     }
 
-    // If we have MAC answers and no pending DL, piggyback as FOpts-only downlink.
-    if (macAnsLen > 0 && !s->hasPendingDl) {
-        s->hasPendingDl = true;
-        s->pendingPort = 0;
-        s->pendingLen = macAnsLen;
-        if (macAnsLen > sizeof(s->pendingPayload)) {
-            macAnsLen = sizeof(s->pendingPayload);
+    // Prefer FOpts for MAC answers (LinkCheckAns).
+    // Ref: LoRaWAN TS001-1.0.3 §5.1
+    if (macAnsLen > 0) {
+        if (!s->hasPendingDl) {
+            s->hasPendingDl = true;
+            s->pendingConfirmed = false;
+            if (macAnsLen <= LwMac::kFOptsMax) {
+                // Use FOpts-only downlink via pendingPort sentinel 0xFE
+                s->pendingPort = 0xFE;
+                s->pendingLen = macAnsLen;
+                memcpy(s->pendingPayload, macAns, macAnsLen);
+            } else {
+                s->pendingPort = 0;
+                s->pendingLen = macAnsLen;
+                if (macAnsLen > sizeof(s->pendingPayload)) {
+                    macAnsLen = sizeof(s->pendingPayload);
+                    s->pendingLen = macAnsLen;
+                }
+                memcpy(s->pendingPayload, macAns, macAnsLen);
+            }
         }
-        memcpy(s->pendingPayload, macAns, macAnsLen);
-        s->pendingConfirmed = false;
-        // store mac in pendingPayload as FRMPayload FPort 0
-        s->pendingPort = 0;
-    } else if (macAnsLen > 0 && s->hasPendingDl && s->pendingPort > 0) {
-        // Prefer FOpts for answers when app DL pending — fold into FOpts via pendingConfirmed path below.
-        // For simplicity, keep app DL and ignore extra ans if no room.
-        (void)macAns;
     }
 
     if (s->hasPendingDl || df.mtype == LwMac::MType::ConfirmedDataUp) {
@@ -301,14 +319,10 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
         dlArmed_ = true;
         dlWindow_ = 0;
         if (!s->hasPendingDl && df.mtype == LwMac::MType::ConfirmedDataUp) {
-            // Empty ACK downlink.
-            // Ref: LoRaWAN TS001-1.0.3 §4.3.1.2 ACK
             s->hasPendingDl = true;
             s->pendingLen = 0;
-            s->pendingPort = 0;
             s->pendingConfirmed = false;
-            // Use FCtrl.ACK with empty payload — handled in pollDownlinkTx_
-            s->pendingPort = 0xFF; // sentinel: ACK-only
+            s->pendingPort = 0xFF; // ACK-only
         }
     }
 }
@@ -398,11 +412,23 @@ void LwNetworkServer::pollDownlinkTx_() {
 
     LwFrame::DataFrame frame{};
     bool ackOnly = (s->pendingPort == 0xFF);
+    bool foptsOnly = (s->pendingPort == 0xFE);
     frame.mtype = s->pendingConfirmed ? LwMac::MType::ConfirmedDataDown : LwMac::MType::UnconfirmedDataDown;
     frame.devAddr = s->session.devAddr;
-    frame.fCtrl = LwMac::kFCtrlAck; // ACK last uplink if confirmed; harmless otherwise
+    frame.fCtrl = LwMac::kFCtrlAck;
     frame.fOptsLen = 0;
     if (ackOnly) {
+        frame.hasFPort = false;
+        frame.frmPayloadLen = 0;
+    } else if (foptsOnly) {
+        // LinkCheckAns (and other MAC answers) in FOpts only.
+        // Ref: LoRaWAN TS001-1.0.3 §4.3.1.6 / §5.1
+        size_t n = s->pendingLen;
+        if (n > LwMac::kFOptsMax) {
+            n = LwMac::kFOptsMax;
+        }
+        memcpy(frame.fOpts, s->pendingPayload, n);
+        frame.fOptsLen = static_cast<uint8_t>(n);
         frame.hasFPort = false;
         frame.frmPayloadLen = 0;
     } else if (s->pendingPort == 0) {

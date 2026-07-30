@@ -2,7 +2,9 @@
 
 #include "LapTimer.h"
 #include "SerialLog.h"
+#include "SettingsStore.h"
 #include "lorawan/LwStack.h"
+#include "lorawan/mac/LwLinkProbe.h"
 
 #include <string.h>
 
@@ -27,21 +29,6 @@ bool RadioCommands::pushInit() {
     }
     sQ_[sHead_] = Item{};
     sQ_[sHead_].type = Type::Init;
-    sHead_ = next;
-    return true;
-}
-
-bool RadioCommands::pushPing(uint8_t payloadLen, uint8_t rounds, bool stamp) {
-    Threads::Scope lock(sMutex_);
-    size_t next = (sHead_ + 1) % kCapacity;
-    if (next == sTail_) {
-        return false;
-    }
-    sQ_[sHead_] = Item{};
-    sQ_[sHead_].type = Type::Ping;
-    sQ_[sHead_].len = payloadLen;
-    sQ_[sHead_].rep = rounds;
-    sQ_[sHead_].stamp = stamp;
     sHead_ = next;
     return true;
 }
@@ -112,6 +99,19 @@ bool RadioCommands::pushDownlink(uint32_t devAddr, uint8_t fPort, const uint8_t*
     return true;
 }
 
+bool RadioCommands::pushLinkCheckInterval(uint32_t intervalMs) {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::LinkCheckInterval;
+    sQ_[sHead_].intervalMs = intervalMs;
+    sHead_ = next;
+    return true;
+}
+
 void RadioCommands::drainAll() {
     for (;;) {
         Item it;
@@ -129,8 +129,6 @@ void RadioCommands::drainAll() {
         if (it.type == Type::Init) {
             (void)sLt_->initRadioWithRetries();
             LwStack::instance().phy().setDio1Action(sDio1_);
-        } else if (it.type == Type::Ping) {
-            sLt_->PingInit(sDio1_, it.len, it.rep, it.stamp);
         } else if (it.type == Type::Join) {
             LwMac::Status st = LwStack::instance().join();
             SerialLog::eventMsgInt("lw_join", "status", static_cast<int32_t>(st));
@@ -143,6 +141,13 @@ void RadioCommands::drainAll() {
         } else if (it.type == Type::Downlink) {
             LwMac::Status st = LwStack::instance().queueDownlink(it.devAddr, it.payload, it.len, it.fPort);
             SerialLog::eventMsgInt("lw_downlink", "status", static_cast<int32_t>(st));
+        } else if (it.type == Type::LinkCheckInterval) {
+            (void)SettingsStore::setLinkCheckIntervalAndSave(it.intervalMs);
+            LwLinkProbe::resetSession();
+            if (LwStack::instance().endDevice().isJoined()) {
+                LwLinkProbe::onJoined();
+            }
+            SerialLog::eventLinkProbeCfg(it.intervalMs);
         }
     }
 }

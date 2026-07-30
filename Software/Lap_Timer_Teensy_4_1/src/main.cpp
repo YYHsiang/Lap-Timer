@@ -12,8 +12,6 @@ LapTimer LT;
 LapTimerConsole gLapTimerConsole;
 
 void onRadioDio1(void) {
-    // Legacy ping path flag + LoRaWAN stack IRQ.
-    LT.PingSetFlag();
     LwStack::instance().onRadioIrq();
 }
 
@@ -24,7 +22,6 @@ void threadRadio(void* /*arg*/) {
         SettingsStore::Role role = SettingsStore::role();
         if (role != lastRole) {
             lastRole = role;
-            // Role change: re-init stack listen / identity side.
             if (LT.isRadioReady()) {
                 (void)LwStack::instance().reinitRadio();
                 LwStack::instance().phy().setDio1Action(onRadioDio1);
@@ -34,11 +31,7 @@ void threadRadio(void* /*arg*/) {
         LT.pollRadioInitAutoRetry();
 
         RadioCommands::drainAll();
-        // LoRaWAN Class A ED / Master NS poll.
-        // Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A
         LwStack::instance().poll();
-        // Gated legacy ping: only runs when a ping session was explicitly started.
-        LT.PingLoop();
         threads.yield();
     }
 }

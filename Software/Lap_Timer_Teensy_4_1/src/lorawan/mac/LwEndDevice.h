@@ -55,6 +55,12 @@ class LwEndDevice {
     LwMac::Status sendUplink(const uint8_t* payload, size_t len, uint8_t fPort, bool confirmed);
 
     /**
+     * Probe uplink: FPort 2 payload + LinkCheckReq in FOpts.
+     * Ref: LoRaWAN TS001-1.0.3 §5.1 LinkCheckReq
+     */
+    LwMac::Status sendProbeUplink(const uint8_t* payload, size_t len);
+
+    /**
      * Radio DIO1 / IRQ notification (TX done or RX done).
      */
     void onRadioIrq();
@@ -75,6 +81,8 @@ class LwEndDevice {
     size_t lastDownlink(uint8_t* out, size_t cap, uint8_t& fPort) const;
 
   private:
+    LwMac::Status sendUplinkInternal_(const uint8_t* payload, size_t len, uint8_t fPort, bool confirmed,
+                                      bool appendLinkCheck);
     void handleTxDone_();
     void handleRxDone_();
     void openCurrentWindow_();

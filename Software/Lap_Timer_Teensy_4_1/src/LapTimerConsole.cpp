@@ -28,48 +28,18 @@ bool LapTimerConsole::lineStartsWith_(const char* line, const char* prefix) {
     return strncmp(line, prefix, strlen(prefix)) == 0;
 }
 
-void LapTimerConsole::tryStartPing_(char* args) {
-    if (!SettingsStore::isMaster()) {
-        SerialLog::eventMsg("serial_ping_slave", "ping is master-only");
-        return;
-    }
-
+void LapTimerConsole::tryLwLinkCheck_(char* args) {
     args = skipSpaces_(args);
-    bool stamp = false;
-    if (strncmp(args, "stamp", 5) == 0 && (args[5] == '\0' || args[5] == ' ' || args[5] == '\t')) {
-        stamp = true;
-        args += 5;
-        args = skipSpaces_(args);
-    }
-    uint8_t len = kDefaultPingPayloadBytes;
-    uint8_t rep = kDefaultPingRepeat;
-
-    if (*args != '\0') {
-        long a = strtol(args, &args, 10);
-        if (a >= 2 && a <= 255) {
-            len = (uint8_t)a;
-        }
-        args = skipSpaces_(args);
-        if (*args != '\0') {
-            long b = strtol(args, nullptr, 10);
-            if (b >= 1 && b <= 255) {
-                rep = (uint8_t)b;
-            }
-        }
-    }
-
-    if (!lt_->isRadioReady()) {
-        SerialLog::eventSerialRadioNotReady();
+    if (*args == '\0') {
+        SerialLog::eventLinkProbeCfg(SettingsStore::linkCheckIntervalMs());
         return;
     }
-
-    if (!lt_->pingMasterIdle()) {
-        SerialLog::eventSerialPingBusy();
+    long ms = strtol(args, &args, 10);
+    if (ms < 0) {
+        SerialLog::eventSerialUnknown();
         return;
     }
-
-    SerialLog::eventSerialStartingPing();
-    if (!RadioCommands::pushPing(len, rep, stamp)) {
+    if (!RadioCommands::pushLinkCheckInterval(static_cast<uint32_t>(ms))) {
         SerialLog::eventRadioCmdDropped();
     }
 }
@@ -282,11 +252,6 @@ void LapTimerConsole::handleLine_(char* line) {
             return;
         }
 
-        if (SettingsStore::isMaster() && next == SettingsStore::Role::Slave && !lt_->pingMasterIdle()) {
-            SerialLog::eventRoleBusy();
-            return;
-        }
-
         (void)SettingsStore::setRoleAndSave(next);
         SerialLog::eventRoleSet(SettingsStore::isMaster() ? "master" : "slave");
         return;
@@ -378,17 +343,11 @@ void LapTimerConsole::handleLine_(char* line) {
             tryLwBand_(rest + 4);
             return;
         }
-        SerialLog::eventSerialUnknown();
-        return;
-    }
-
-    if (lineStartsWith_(line, "ping")) {
-        char* rest = line + 4;
-        if (*rest != '\0' && *rest != ' ' && *rest != '\t') {
-            SerialLog::eventSerialUnknown();
+        if (lineStartsWith_(rest, "linkcheck")) {
+            tryLwLinkCheck_(rest + 9);
             return;
         }
-        tryStartPing_(rest);
+        SerialLog::eventSerialUnknown();
         return;
     }
 

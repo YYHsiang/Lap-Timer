@@ -25,10 +25,11 @@ char SettingsStore::appSKeyHex_[33] = "2B7E151628AED2A6ABF7158809CF4F3C";
 uint32_t SettingsStore::abpDevAddr_ = 0;
 uint32_t SettingsStore::fCntUp_ = 0;
 uint32_t SettingsStore::fCntDown_ = 0;
+uint32_t SettingsStore::linkCheckIntervalMs_ = 5000;
 
 namespace {
 constexpr const char* kSettingsPath = "/settings.json";
-constexpr int kSettingsVersion = 3;
+constexpr int kSettingsVersion = 4;
 
 void copyUid(char* out, size_t outCap, const char* value) {
     if (outCap == 0) {
@@ -83,6 +84,7 @@ bool SettingsStore::loadOrCreate_() {
     abpDevAddr_ = 0;
     fCntUp_ = 0;
     fCntDown_ = 0;
+    linkCheckIntervalMs_ = 5000;
 
     if (!SD.exists(kSettingsPath)) {
         usedDefault_ = true;
@@ -131,6 +133,7 @@ bool SettingsStore::loadOrCreate_() {
     abpDevAddr_ = doc["lw_dev_addr"] | 0;
     fCntUp_ = doc["lw_fcnt_up"] | 0;
     fCntDown_ = doc["lw_fcnt_down"] | 0;
+    linkCheckIntervalMs_ = doc["lw_linkcheck_interval_ms"] | 5000;
     return true;
 }
 
@@ -160,6 +163,7 @@ bool SettingsStore::save_() {
     doc["lw_dev_addr"] = abpDevAddr_;
     doc["lw_fcnt_up"] = fCntUp_;
     doc["lw_fcnt_down"] = fCntDown_;
+    doc["lw_linkcheck_interval_ms"] = linkCheckIntervalMs_;
     serializeJson(doc, f);
     f.close();
     return true;
@@ -211,6 +215,14 @@ bool SettingsStore::setBandAndSave(const char* band) {
     return save_();
 }
 
+bool SettingsStore::setLinkCheckIntervalAndSave(uint32_t intervalMs) {
+    linkCheckIntervalMs_ = intervalMs;
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
 bool SettingsStore::setSessionCounters(uint32_t fCntUp, uint32_t fCntDown) {
     // Avoid SD thrash: only persist when values change.
     if (fCntUp_ == fCntUp && fCntDown_ == fCntDown) {
@@ -237,5 +249,6 @@ void SettingsStore::emitBootEvents() {
     }
     SerialLog::eventMsg("role", isMaster() ? "master" : "slave");
     SerialLog::eventMsg("lw_band", bandName_);
+    SerialLog::eventMsgInt("lw_linkcheck_interval_ms", "ms", (int32_t)linkCheckIntervalMs_);
     SerialLog::eventDeviceInfo();
 }

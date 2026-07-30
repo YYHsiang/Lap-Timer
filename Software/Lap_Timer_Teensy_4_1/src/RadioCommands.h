@@ -13,25 +13,24 @@ class RadioCommands {
     static void begin(LapTimer* lt, void (*dio1Callback)(void));
 
     static bool pushInit();
-    static bool pushPing(uint8_t payloadLen, uint8_t rounds, bool stamp);
     static bool pushJoin();
     static bool pushAbp();
     static bool pushUplink(uint8_t fPort, const uint8_t* payload, uint8_t len, bool confirmed);
     static bool pushDownlink(uint32_t devAddr, uint8_t fPort, const uint8_t* payload, uint8_t len);
+    static bool pushLinkCheckInterval(uint32_t intervalMs);
 
     static void drainAll();
 
   private:
-    enum class Type : uint8_t { Init = 1, Ping = 2, Join = 3, Abp = 4, Uplink = 5, Downlink = 6 };
+    enum class Type : uint8_t { Init = 1, Join = 3, Abp = 4, Uplink = 5, Downlink = 6, LinkCheckInterval = 7 };
 
     struct Item {
         Type type;
         uint8_t len;
-        uint8_t rep;
-        bool stamp;
         bool confirmed;
         uint8_t fPort;
         uint32_t devAddr;
+        uint32_t intervalMs;
         uint8_t payload[64];
     };
 

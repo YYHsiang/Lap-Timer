@@ -11,25 +11,20 @@ export function DevicesView() {
   const selectedDeviceCode = useAppStore((s) => s.selectedDeviceCode)
   const showAddFlow = useAppStore((s) => s.showAddFlow)
   const events = useAppStore((s) => s.events)
-  const masterDeviceCode = useAppStore((s) => s.masterDeviceCode)
   const setSelectedDeviceCode = useAppStore((s) => s.setSelectedDeviceCode)
   const setShowAddFlow = useAppStore((s) => s.setShowAddFlow)
   const upsertDevice = useAppStore((s) => s.upsertDevice)
   const removeDevice = useAppStore((s) => s.removeDevice)
   const removeDevicesByComPath = useAppStore((s) => s.removeDevicesByComPath)
   const persistDevices = useAppStore((s) => s.persistDevices)
-  const masterDevice = devices.find((d) => d.deviceCode === masterDeviceCode)
-  const masterConnected = Boolean(
-    masterDevice?.comPath && connectedPaths.includes(masterDevice.comPath)
-  )
 
   const selected = devices.find((d) => d.deviceCode === selectedDeviceCode)
 
-  const sendCmd = async (cmd: string) => {
-    if (!masterDevice?.comPath) {
+  const sendCmdToSelected = async (cmd: string) => {
+    if (!selected?.comPath || !connectedPaths.includes(selected.comPath)) {
       return
     }
-    await window.lapTimer.serial.writeLine(masterDevice.comPath, cmd)
+    await window.lapTimer.serial.writeLine(selected.comPath, cmd)
   }
 
   const toggleSerial = async () => {
@@ -160,11 +155,14 @@ export function DevicesView() {
           connectedPaths={connectedPaths}
           events={events}
           onClose={() => setSelectedDeviceCode(null)}
-          onPing={() => void sendCmd('ping')}
-          onRadioInit={() => void sendCmd('radio init')}
+          onLinkCheck={() => void sendCmdToSelected('lw linkcheck 5000')}
+          onRadioInit={() => void sendCmdToSelected('radio init')}
           onToggleSerial={() => void toggleSerial()}
           onDelete={() => void deleteSelected()}
-          commandsEnabled={masterConnected && selected.status === 'ready'}
+          commandsEnabled={
+            Boolean(selected?.comPath && connectedPaths.includes(selected.comPath)) &&
+            selected.status === 'ready'
+          }
         />
       )}
 

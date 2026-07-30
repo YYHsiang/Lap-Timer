@@ -2,6 +2,7 @@
 
 #include "SettingsStore.h"
 #include "SerialLog.h"
+#include "mac/LwLinkProbe.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -134,7 +135,7 @@ void LwStack::poll() {
         ns_.poll();
     } else {
         ed_.poll();
-        // Persist FCnt occasionally when joined
+        LwLinkProbe::pollSlave(ed_);
         if (ed_.isJoined()) {
             SettingsStore::setSessionCounters(ed_.session().fCntUp, ed_.session().fCntDown);
         }

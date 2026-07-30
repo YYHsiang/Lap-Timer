@@ -29,11 +29,13 @@ class SettingsStore {
     static uint32_t abpDevAddr() { return abpDevAddr_; }
     static uint32_t fCntUp() { return fCntUp_; }
     static uint32_t fCntDown() { return fCntDown_; }
+    static uint32_t linkCheckIntervalMs() { return linkCheckIntervalMs_; }
 
     static bool setRoleAndSave(Role r);
     static bool initializeAndSave(Role r, bool force = false);
     static bool setBandAndSave(const char* band);
     static bool setSessionCounters(uint32_t fCntUp, uint32_t fCntDown);
+    static bool setLinkCheckIntervalAndSave(uint32_t intervalMs);
 
     static void emitBootEvents();
 
@@ -57,6 +59,7 @@ class SettingsStore {
     static uint32_t abpDevAddr_;
     static uint32_t fCntUp_;
     static uint32_t fCntDown_;
+    static uint32_t linkCheckIntervalMs_;
 };
 
 #endif

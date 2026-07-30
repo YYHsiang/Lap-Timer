@@ -19,16 +19,23 @@ static bool appendBytes(uint8_t* out, size_t cap, size_t& len, const uint8_t* da
  * Ref: LoRaWAN TS001-1.0.3 §5 MAC commands
  */
 void processDownlinkCommands(LwSession& session, const uint8_t* cmds, size_t len, uint8_t* ansOut, size_t ansCap,
-                             size_t& ansLen) {
+                             size_t& ansLen, LinkCheckAnsInfo* linkCheckOut) {
     ansLen = 0;
+    if (linkCheckOut != nullptr) {
+        linkCheckOut->present = false;
+    }
     size_t i = 0;
     while (i < len) {
         uint8_t cid = cmds[i++];
         switch (cid) {
             case LwMac::kCidLinkCheck:
-                // LinkCheckAns is downlink-only; ignore if malformed as DL.
-                // Ref: LoRaWAN TS001-1.0.3 §5.1
+                // Ref: LoRaWAN TS001-1.0.3 §5.1 LinkCheckAns
                 if (i + 2 <= len) {
+                    if (linkCheckOut != nullptr) {
+                        linkCheckOut->present = true;
+                        linkCheckOut->margin = cmds[i];
+                        linkCheckOut->gwCnt = cmds[i + 1];
+                    }
                     i += 2;
                 }
                 break;

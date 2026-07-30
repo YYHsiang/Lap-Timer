@@ -14,6 +14,10 @@ export type Device = {
   loraConnected: boolean
   lastRssi?: number
   lastSnr?: number
+  lastEdRssi?: number
+  lastEdSnr?: number
+  lastProbeSeq?: number
+  probeLost?: number
   lastEvt?: string
   lastTs?: string
   lastSeenSerialMs?: number
@@ -146,6 +150,10 @@ function normalizeDevice(raw: Partial<Device> & { deviceCode: string }): Device 
     loraConnected: Boolean(raw.loraConnected),
     lastRssi: raw.lastRssi,
     lastSnr: raw.lastSnr,
+    lastEdRssi: raw.lastEdRssi,
+    lastEdSnr: raw.lastEdSnr,
+    lastProbeSeq: raw.lastProbeSeq,
+    probeLost: raw.probeLost,
     lastEvt: raw.lastEvt,
     lastTs: raw.lastTs,
     lastSeenSerialMs: raw.lastSeenSerialMs,
@@ -215,6 +223,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         loraConnected: partial.loraConnected ?? false,
         lastRssi: partial.lastRssi,
         lastSnr: partial.lastSnr,
+        lastEdRssi: partial.lastEdRssi,
+        lastEdSnr: partial.lastEdSnr,
+        lastProbeSeq: partial.lastProbeSeq,
+        probeLost: partial.probeLost,
         lastEvt: partial.lastEvt,
         lastTs: partial.lastTs,
         lastSeenSerialMs: partial.lastSeenSerialMs,
@@ -275,7 +287,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (
       !deviceCode &&
       get().masterDeviceCode &&
-      (evtName?.startsWith('ping_') || evtName === 'radio_init')
+      (evtName?.startsWith('ping_') ||
+        evtName?.startsWith('link_probe_') ||
+        evtName === 'radio_init')
     ) {
       deviceCode = get().masterDeviceCode
     }
@@ -333,25 +347,53 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const rssi = numField(evt, 'rssi')
     const snr = numField(evt, 'snr')
-    if ((evtName === 'ping_ok' || evtName === 'ping_echo_rx' || evtName === 'ping_echo_tx') && rssi != null) {
+    if (
+      (evtName === 'ping_ok' ||
+        evtName === 'ping_echo_rx' ||
+        evtName === 'ping_echo_tx' ||
+        evtName === 'link_probe_ul') &&
+      rssi != null
+    ) {
       patch.lastRssi = rssi
       patch.lastSnr = snr
       patch.lastSeenLoraMs = now
       patch.loraConnected = true
+    }
 
-      if (evtName === 'ping_ok' && get().masterDeviceCode === deviceCode) {
-        const slaves = get().devices.filter((d) => d.role === 'slave' && d.status === 'ready')
-        if (slaves.length === 1) {
-          get().upsertDevice({
-            deviceCode: slaves[0].deviceCode,
-            lastRssi: rssi,
-            lastSnr: snr,
-            lastSeenLoraMs: now,
-            loraConnected: true,
-            lastEvt: evtName,
-            lastTs: ts
-          })
+    if (evtName === 'link_probe_ul') {
+      const edRssi = numField(evt, 'ed_rssi')
+      const edSnr = numField(evt, 'ed_snr')
+      const seq = numField(evt, 'seq')
+      if (edRssi != null) {
+        patch.lastEdRssi = edRssi
+      }
+      if (edSnr != null) {
+        patch.lastEdSnr = edSnr
+      }
+      if (seq != null) {
+        const existing = get().devices.find((d) => d.deviceCode === deviceCode)
+        const lastSeq = existing?.lastProbeSeq
+        let lost = existing?.probeLost ?? 0
+        if (lastSeq != null && seq > lastSeq + 1) {
+          lost += seq - lastSeq - 1
         }
+        patch.lastProbeSeq = seq
+        patch.probeLost = lost
+      }
+    }
+
+    if (evtName === 'ping_ok' && get().masterDeviceCode === deviceCode) {
+      const slaves = get().devices.filter((d) => d.role === 'slave' && d.status === 'ready')
+      if (slaves.length === 1) {
+        get().upsertDevice({
+          deviceCode: slaves[0].deviceCode,
+          lastRssi: rssi,
+          lastSnr: snr,
+          lastSeenLoraMs: now,
+          loraConnected: true,
+          lastEvt: evtName,
+          lastTs: ts
+        })
       }
     }
 

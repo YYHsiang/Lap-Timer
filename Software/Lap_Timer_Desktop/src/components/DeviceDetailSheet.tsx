@@ -11,7 +11,7 @@ type Props = {
   connectedPaths: string[]
   events: NdjsonEvent[]
   onClose: () => void
-  onPing: () => void
+  onLinkCheck: () => void
   onRadioInit: () => void
   onToggleSerial: () => void
   onDelete: () => void
@@ -23,7 +23,7 @@ export function DeviceDetailSheet({
   connectedPaths,
   events,
   onClose,
-  onPing,
+  onLinkCheck,
   onRadioInit,
   onToggleSerial,
   onDelete,
@@ -63,8 +63,16 @@ export function DeviceDetailSheet({
         </div>
         {device.status === 'ready' && (
           <p style={{ marginTop: 20, fontSize: '1.25rem' }}>
-            RSSI {device.lastRssi != null ? `${device.lastRssi} dBm` : '—'}
+            GW RSSI {device.lastRssi != null ? `${device.lastRssi} dBm` : '—'}
             {device.lastSnr != null ? ` · SNR ${device.lastSnr.toFixed(1)} dB` : ''}
+          </p>
+        )}
+        {device.status === 'ready' && (
+          <p style={{ marginTop: 8, color: 'var(--text-muted)' }}>
+            ED RSSI {device.lastEdRssi != null ? `${device.lastEdRssi} dBm` : '—'}
+            {device.lastEdSnr != null ? ` · SNR ${device.lastEdSnr.toFixed(1)} dB` : ''}
+            {device.probeLost != null ? ` · lost ${device.probeLost}` : ''}
+            {device.lastProbeSeq != null ? ` · seq ${device.lastProbeSeq}` : ''}
           </p>
         )}
         <div className="sheet-actions">
@@ -92,8 +100,8 @@ export function DeviceDetailSheet({
           )}
           {device.status === 'ready' && (
             <>
-              <button type="button" className="secondary" onClick={onPing} disabled={!commandsEnabled}>
-                Ping
+              <button type="button" className="secondary" onClick={onLinkCheck} disabled={!commandsEnabled}>
+                LinkCheck 5s
               </button>
               <button
                 type="button"

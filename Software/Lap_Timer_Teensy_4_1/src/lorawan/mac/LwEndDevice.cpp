@@ -2,6 +2,7 @@
 
 #include "LwCrypto.h"
 #include "LwFrame.h"
+#include "LwLinkProbe.h"
 #include "LwMacCommands.h"
 
 #include <Arduino.h>
@@ -34,6 +35,7 @@ LwMac::Status LwEndDevice::activateAbp(uint32_t devAddr, const uint8_t nwkSKey[1
                                        uint32_t fCntUp, uint32_t fCntDown) {
     session_.activateAbp(devAddr, nwkSKey, appSKey, fCntUp, fCntDown);
     state_ = State::Ready;
+    LwLinkProbe::onJoined();
     return LwMac::Status::Ok;
 }
 
@@ -92,6 +94,19 @@ LwMac::Status LwEndDevice::startJoin() {
  * Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A
  */
 LwMac::Status LwEndDevice::sendUplink(const uint8_t* payload, size_t len, uint8_t fPort, bool confirmed) {
+    return sendUplinkInternal_(payload, len, fPort, confirmed, false);
+}
+
+/**
+ * Probe uplink with LinkCheckReq.
+ * Ref: LoRaWAN TS001-1.0.3 §5.1 LinkCheckReq
+ */
+LwMac::Status LwEndDevice::sendProbeUplink(const uint8_t* payload, size_t len) {
+    return sendUplinkInternal_(payload, len, LwLinkProbe::kFPort, false, true);
+}
+
+LwMac::Status LwEndDevice::sendUplinkInternal_(const uint8_t* payload, size_t len, uint8_t fPort, bool confirmed,
+                                               bool appendLinkCheck) {
     if (!session_.active) {
         return LwMac::Status::NotJoined;
     }
@@ -118,6 +133,13 @@ LwMac::Status LwEndDevice::sendUplink(const uint8_t* payload, size_t len, uint8_
         memcpy(frame.fOpts, pendingMacAns_, n);
         frame.fOptsLen = static_cast<uint8_t>(n);
         pendingMacAnsLen_ = 0;
+    }
+    if (appendLinkCheck) {
+        size_t optsLen = frame.fOptsLen;
+        if (!LwMacCommands::appendLinkCheckReq(frame.fOpts, LwMac::kFOptsMax, optsLen)) {
+            return LwMac::Status::BufferFull;
+        }
+        frame.fOptsLen = static_cast<uint8_t>(optsLen);
     }
     frame.hasFPort = true;
     frame.fPort = fPort;
@@ -148,7 +170,6 @@ LwMac::Status LwEndDevice::sendUplink(const uint8_t* payload, size_t len, uint8_
     // FCntUp increments on each uplink transmission.
     // Ref: LoRaWAN TS001-1.0.3 §4.3.1.5 Frame counter (FCnt)
     session_.fCntUp++;
-    // Rotate channels simply
     if (plan_.uplinkCount > 0) {
         session_.channelIndex = static_cast<uint8_t>((session_.channelIndex + 1) % plan_.uplinkCount);
     }
@@ -199,6 +220,7 @@ void LwEndDevice::processDownlinkPhy_(uint8_t* phy, size_t len) {
         classA_.reset();
         state_ = State::Ready;
         awaitingRx_ = false;
+        LwLinkProbe::onJoined();
         return;
     }
 
@@ -216,14 +238,19 @@ void LwEndDevice::processDownlinkPhy_(uint8_t* phy, size_t len) {
     }
     session_.fCntDown = fCnt + 1;
 
+    LwMacCommands::LinkCheckAnsInfo lc{};
     if (df.fOptsLen > 0) {
         LwMacCommands::processDownlinkCommands(session_, df.fOpts, df.fOptsLen, pendingMacAns_, sizeof(pendingMacAns_),
-                                               pendingMacAnsLen_);
+                                               pendingMacAnsLen_, &lc);
     }
     if (df.hasFPort && df.fPort == 0 && df.frmPayloadLen > 0) {
         size_t add = 0;
         uint8_t tmp[LwMac::kFOptsMax];
-        LwMacCommands::processDownlinkCommands(session_, df.frmPayload, df.frmPayloadLen, tmp, sizeof(tmp), add);
+        LwMacCommands::LinkCheckAnsInfo lc2{};
+        LwMacCommands::processDownlinkCommands(session_, df.frmPayload, df.frmPayloadLen, tmp, sizeof(tmp), add, &lc2);
+        if (lc2.present) {
+            lc = lc2;
+        }
         if (add > 0 && pendingMacAnsLen_ + add <= sizeof(pendingMacAns_)) {
             memcpy(pendingMacAns_ + pendingMacAnsLen_, tmp, add);
             pendingMacAnsLen_ += add;
@@ -237,6 +264,10 @@ void LwEndDevice::processDownlinkPhy_(uint8_t* phy, size_t len) {
         memcpy(lastDl_, df.frmPayload, lastDlLen_);
         lastDlPort_ = df.fPort;
     }
+
+    float rssi = phy_->getRssi();
+    float snr = phy_->getSnr();
+    LwLinkProbe::onDownlinkMetrics(rssi, snr, lc.present, lc.margin);
 
     classA_.onWindowClosed(true);
     classA_.reset();

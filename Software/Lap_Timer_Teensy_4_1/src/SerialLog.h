@@ -30,29 +30,15 @@ class SerialLog {
     static void eventRadioAutoRetry();
     static void eventRadioCmdDropped();
 
-    static void eventPingConfig(uint16_t payloadBytes, uint8_t rounds, uint16_t rxTimeoutMs, bool stamp);
-    static void eventPingEchoSlaveConfig(uint16_t payloadBytes);
-    static void eventPingStampDisabled();
-    static void eventPingOk(uint8_t seq, float rssi, float snr);
-    static void eventPingLost(uint8_t seq, int16_t code);
-    static void eventPingTxFail(int16_t code);
-    static void eventPingRxSetupFail(int16_t code);
-    static void eventPingSummary(uint16_t rounds, uint16_t ok, uint16_t lost, float lossPct);
-    static void eventPingRadioNotReady();
-
-    static void eventPingEchoRx(uint8_t seq, float rssi, float snr);
-    static void eventPingEchoTx(uint8_t seq);
-    static void eventPingEchoTxFail(int16_t code);
-    static void eventPingEchoRxError(int16_t code);
-    static void eventPingEchoIgnored();
-    static void eventPingEchoRxStartFail(int16_t code);
+    static void eventLinkProbeUl(uint32_t seq, float gwRssi, float gwSnr, int8_t edRssi, int8_t edSnrX4, uint8_t ansOk,
+                                 uint32_t devAddr, uint8_t margin);
+    static void eventLinkProbeDl(uint32_t seq, float rssi, float snr, uint8_t margin, uint8_t ansOk);
+    static void eventLinkProbeCfg(uint32_t intervalMs);
 
     static void eventSerialRadioNotReady();
-    static void eventSerialPingBusy();
     static void eventSerialUnknown();
     static void eventSerialRadioSubUnknown();
     static void eventSerialLineTooLong();
-    static void eventSerialStartingPing();
 
     static void eventClockSetOk();
     static void eventClockSetFail();
@@ -61,7 +47,7 @@ class SerialLog {
 
     static void eventHelp();
 
-    // Generic one-line events (e.g. PingPong / legacy paths).
+    // Generic one-line events (e.g. legacy paths).
     static void eventMsg(const char* evt, const char* detail = "");
     static void eventMsgInt(const char* evt, const char* key, int32_t v);
 };

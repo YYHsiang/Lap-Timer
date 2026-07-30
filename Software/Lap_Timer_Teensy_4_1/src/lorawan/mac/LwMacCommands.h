@@ -13,13 +13,19 @@
  */
 namespace LwMacCommands {
 
+struct LinkCheckAnsInfo {
+    bool present = false;
+    uint8_t margin = 0;
+    uint8_t gwCnt = 0;
+};
+
 /**
  * Process downlink MAC commands (FOpts or FPort=0 payload) on the end-device.
  * Answers are appended to ansOut (for next uplink FOpts).
  * Ref: LoRaWAN TS001-1.0.3 §5 MAC commands
  */
 void processDownlinkCommands(LwSession& session, const uint8_t* cmds, size_t len, uint8_t* ansOut, size_t ansCap,
-                             size_t& ansLen);
+                             size_t& ansLen, LinkCheckAnsInfo* linkCheckOut = nullptr);
 
 /**
  * Process uplink MAC commands on the network server; append answers to ansOut.
