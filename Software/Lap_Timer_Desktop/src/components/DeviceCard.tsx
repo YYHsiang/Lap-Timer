@@ -1,9 +1,13 @@
+import { useEffect, useRef } from 'react'
 import type { Device } from '@/store/appStore'
 import {
   deriveLoraConnected,
   deriveSerialConnected,
   displayDeviceTitle
 } from '@/store/appStore'
+
+const FLASH_FRESH_MS = 900
+const FLASH_CLASSES = ['flash-serial', 'flash-lora', 'flash-error'] as const
 
 type Props = {
   device: Device
@@ -13,6 +17,7 @@ type Props = {
 }
 
 export function DeviceCard({ device, connectedPaths, selected, onClick }: Props) {
+  const cardRef = useRef<HTMLDivElement>(null)
   const serialOn = deriveSerialConnected(device, connectedPaths)
   const loraOn = deriveLoraConnected(device)
   const statusClass =
@@ -22,8 +27,35 @@ export function DeviceCard({ device, connectedPaths, selected, onClick }: Props)
         ? ' needs-init'
         : ''
 
+  useEffect(() => {
+    const el = cardRef.current
+    if (!el || device.lastActivityAtMs == null || !device.lastActivityKind) {
+      return
+    }
+    if (Date.now() - device.lastActivityAtMs > FLASH_FRESH_MS) {
+      return
+    }
+
+    const cls = `flash-${device.lastActivityKind}`
+    for (const c of FLASH_CLASSES) {
+      el.classList.remove(c)
+    }
+    // Restart CSS animation when the same kind fires again
+    void el.offsetWidth
+    el.classList.add(cls)
+
+    const clear = window.setTimeout(() => {
+      el.classList.remove(cls)
+    }, 750)
+
+    return () => {
+      window.clearTimeout(clear)
+    }
+  }, [device.lastActivityAtMs, device.lastActivityKind])
+
   return (
     <div
+      ref={cardRef}
       className={`device-card${selected ? ' selected' : ''}${statusClass}`}
       onClick={onClick}
       role="button"

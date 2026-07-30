@@ -2,6 +2,8 @@ import { create } from 'zustand'
 
 export type DeviceStatus = 'ready' | 'needs_init' | 'error' | 'probing'
 
+export type DeviceActivityKind = 'serial' | 'lora' | 'error'
+
 export type AppSettings = {
   appEui: string
   appKey: string
@@ -28,6 +30,9 @@ export type Device = {
   lastTs?: string
   lastSeenSerialMs?: number
   lastSeenLoraMs?: number
+  /** Ephemeral UI: last traffic flash timestamp (not restored from disk). */
+  lastActivityAtMs?: number
+  lastActivityKind?: DeviceActivityKind
   addedAtMs: number
   uid64?: string
   appEui?: string
@@ -134,6 +139,32 @@ function boolField(obj: NdjsonEvent, key: string): boolean | undefined {
   return typeof v === 'boolean' ? v : undefined
 }
 
+function activityFields(
+  kind: DeviceActivityKind,
+  now = Date.now()
+): Pick<Device, 'lastActivityAtMs' | 'lastActivityKind'> {
+  return { lastActivityAtMs: now, lastActivityKind: kind }
+}
+
+function activityKindForEvent(
+  evtName: string | undefined,
+  status?: DeviceStatus
+): DeviceActivityKind {
+  if (status === 'error' || evtName === 'probe_error' || evtName === 'error') {
+    return 'error'
+  }
+  if (
+    evtName === 'lw_join_ok' ||
+    evtName?.startsWith('link_probe_') ||
+    evtName === 'ping_ok' ||
+    evtName === 'ping_echo_rx' ||
+    evtName === 'ping_echo_tx'
+  ) {
+    return 'lora'
+  }
+  return 'serial'
+}
+
 function deriveMasterDeviceCode(devices: Device[]): string | null {
   return (
     devices.find(
@@ -217,6 +248,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       ? Array.from(new Set([...get().connectedPaths, path]))
       : get().connectedPaths.filter((p) => p !== path)
 
+    const now = Date.now()
     const devices = get().devices.map((device) => {
       if (device.comPath !== path) {
         return device
@@ -225,7 +257,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...device,
         serialNumber: serialNumber ?? device.serialNumber,
         serialConnected: connected,
-        lastSeenSerialMs: connected ? Date.now() : device.lastSeenSerialMs
+        lastSeenSerialMs: connected ? now : device.lastSeenSerialMs,
+        ...(connected ? activityFields('serial', now) : {})
       }
     })
 
@@ -268,6 +301,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         lastTs: partial.lastTs,
         lastSeenSerialMs: partial.lastSeenSerialMs,
         lastSeenLoraMs: partial.lastSeenLoraMs,
+        lastActivityAtMs: partial.lastActivityAtMs,
+        lastActivityKind: partial.lastActivityKind,
         addedAtMs: partial.addedAtMs ?? now,
         uid64: partial.uid64,
         appEui: partial.appEui,
@@ -329,14 +364,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!deviceCode && comPath) {
       deviceCode = get().devices.find((d) => d.comPath === comPath)?.deviceCode
     }
+    const masterCode = get().masterDeviceCode
     if (
       !deviceCode &&
-      get().masterDeviceCode &&
+      masterCode &&
       (evtName?.startsWith('ping_') ||
         evtName?.startsWith('link_probe_') ||
         evtName === 'radio_init')
     ) {
-      deviceCode = get().masterDeviceCode
+      deviceCode = masterCode
     }
     if (!deviceCode) {
       return
@@ -349,7 +385,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         comPath,
         serialNumber,
         lastEvt: evtName,
-        lastTs: ts
+        lastTs: ts,
+        ...activityFields(activityKindForEvent(evtName), now)
       }
       const initialized = boolField(evt, 'initialized')
       if (initialized != null) {
@@ -472,7 +509,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           lastSeenLoraMs: now,
           loraConnected: true,
           lastEvt: evtName,
-          lastTs: ts
+          lastTs: ts,
+          ...activityFields('lora', now)
         })
       }
       const readySlaves = get().devices.filter(
@@ -497,7 +535,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           lastSeenLoraMs: now,
           loraConnected: true,
           lastEvt: evtName,
-          lastTs: ts
+          lastTs: ts,
+          ...activityFields('lora', now)
         }
         if (probeDevAddr != null) {
           slavePatch.devAddr = probeDevAddr
@@ -552,12 +591,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
 
+    // link_probe_ul already flashed master/slave above; skip duplicate flash on the fall-through patch
+    // when that patch targets the same devices.
+    if (evtName !== 'link_probe_ul') {
+      Object.assign(patch, activityFields(activityKindForEvent(evtName, patch.status), now))
+    } else if (deviceCode !== get().masterDeviceCode) {
+      // Event attributed to a non-master device that wasn't the matched slave path above
+      Object.assign(patch, activityFields('lora', now))
+    }
+
     get().upsertDevice(patch)
     void get().persistDevices()
   },
 
   persistDevices: async () => {
-    await window.lapTimer.devices.save(get().devices)
+    const devices = get().devices.map(
+      ({ lastActivityAtMs: _a, lastActivityKind: _k, ...rest }) => rest
+    )
+    await window.lapTimer.devices.save(devices)
   },
 
   loadDevices: async () => {
