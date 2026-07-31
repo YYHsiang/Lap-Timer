@@ -37,7 +37,7 @@ class SerialLog {
     static void eventLinkProbeCfg(uint32_t intervalMs);
 
     static void eventLwJoinOk(uint32_t devAddr);
-    static void eventLwJoinIntervalCfg(uint32_t intervalMs);
+    static void eventLwAutoJoinCfg(uint8_t enabled);
     static void eventResetOk();
     static void eventSettingsDump();
 

@@ -7,7 +7,8 @@ export type DeviceActivityKind = 'serial' | 'lora' | 'error'
 export type AppSettings = {
   appEui: string
   appKey: string
-  joinIntervalMs: number
+  /** 0 = off, 1 = on (Ch.7 auto Join retry). */
+  autoJoin: 0 | 1
   /** RP002-1.0.3 §2.1 common name; only AS923 implemented. */
   region: string
   /** AS923 uplink index: 0 = 923.2 MHz, 1 = 923.4 MHz. */
@@ -44,6 +45,8 @@ export type Device = {
   devEui?: string
   devAddr?: number
   joinIntervalMs?: number
+  /** 0 = off, 1 = on. Migrated from joinIntervalMs. */
+  autoJoin?: 0 | 1
   joined?: boolean
   otaaConfigured?: boolean
 }
@@ -51,6 +54,15 @@ export type Device = {
 export type NdjsonEvent = Record<string, unknown>
 
 const STALE_MS = 30_000
+
+/** Coerce legacy interval or flag to 0|1. */
+export function normalizeAutoJoin(v: unknown): 0 | 1 {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n) || n <= 0) {
+    return 0
+  }
+  return 1
+}
 
 export function deriveLoraConnected(d: Device, now = Date.now()): boolean {
   if (d.lastSeenLoraMs == null) {
@@ -223,7 +235,9 @@ function normalizeDevice(raw: Partial<Device> & { deviceCode: string }): Device 
     appKey: raw.appKey,
     devEui: raw.devEui,
     devAddr: raw.devAddr,
-    joinIntervalMs: raw.joinIntervalMs,
+    autoJoin: normalizeAutoJoin(
+      raw.autoJoin ?? (raw as { joinIntervalMs?: number }).joinIntervalMs ?? 1
+    ),
     joined: raw.joined,
     otaaConfigured: raw.otaaConfigured
   }
@@ -236,7 +250,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   appSettings: {
     appEui: '0000000000000000',
     appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
-    joinIntervalMs: 30000,
+    autoJoin: 1,
     region: 'AS923',
     ulChannel: 0
   },
@@ -315,7 +329,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         appKey: partial.appKey,
         devEui: partial.devEui,
         devAddr: partial.devAddr,
-        joinIntervalMs: partial.joinIntervalMs,
+        autoJoin: partial.autoJoin,
         joined: partial.joined,
         otaaConfigured: partial.otaaConfigured
       })
@@ -449,7 +463,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       const uid64 = strField(evt, 'uid64')
       const joinEui = strField(evt, 'join_eui')
       const devEui = strField(evt, 'dev_eui')
-      const joinInterval = numField(evt, 'lw_join_interval_ms')
+      const autoJoinRaw =
+        numField(evt, 'lw_auto_join') ??
+        numField(evt, 'auto_join') ??
+        numField(evt, 'lw_join_interval_ms')
       const joined = boolField(evt, 'joined')
       const devAddr = numField(evt, 'dev_addr')
       if (uid64) {
@@ -459,8 +476,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (joinEui) {
         patch.appEui = joinEui
       }
-      if (joinInterval != null) {
-        patch.joinIntervalMs = joinInterval
+      if (autoJoinRaw != null) {
+        patch.autoJoin = normalizeAutoJoin(autoJoinRaw)
       }
       if (joined != null) {
         patch.joined = joined
@@ -490,10 +507,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       patch.loraConnected = true
     }
 
-    if (evtName === 'lw_join_interval_cfg') {
-      const interval = numField(evt, 'interval_ms')
-      if (interval != null) {
-        patch.joinIntervalMs = interval
+    if (evtName === 'lw_auto_join_cfg' || evtName === 'lw_join_interval_cfg') {
+      const flag =
+        numField(evt, 'lw_auto_join') ??
+        numField(evt, 'auto_join') ??
+        numField(evt, 'interval_ms')
+      if (flag != null) {
+        patch.autoJoin = normalizeAutoJoin(flag)
       }
     }
 
@@ -627,8 +647,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadAppSettings: async () => {
-    const appSettings = await window.lapTimer.settings.load()
-    set({ appSettings })
+    const raw = await window.lapTimer.settings.load()
+    set({
+      appSettings: {
+        ...raw,
+        autoJoin: normalizeAutoJoin(
+          (raw as AppSettings & { joinIntervalMs?: number }).autoJoin ??
+            (raw as { joinIntervalMs?: number }).joinIntervalMs ??
+            1
+        )
+      }
+    })
   },
 
   saveAppSettings: async (settings) => {

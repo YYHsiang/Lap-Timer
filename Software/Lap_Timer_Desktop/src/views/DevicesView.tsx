@@ -113,7 +113,7 @@ export function DevicesView() {
         uid64: board.uid64,
         devEui: board.devEui,
         appEui: board.appEui,
-        joinIntervalMs: board.joinIntervalMs,
+        autoJoin: board.autoJoin,
         joined: board.joined,
         devAddr: board.devAddr
       })

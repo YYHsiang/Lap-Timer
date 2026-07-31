@@ -25,13 +25,17 @@ uint32_t SettingsStore::abpDevAddr_ = 0;
 uint32_t SettingsStore::fCntUp_ = 0;
 uint32_t SettingsStore::fCntDown_ = 0;
 uint32_t SettingsStore::linkCheckIntervalMs_ = 5000;
-uint32_t SettingsStore::joinIntervalMs_ = 30000;
+uint8_t SettingsStore::autoJoin_ = 1;
 bool SettingsStore::ulHop_ = false;
 uint8_t SettingsStore::ulChannel_ = 0;
 
 namespace {
 constexpr const char* kSettingsPath = "/settings.json";
-constexpr int kSettingsVersion = 6;
+constexpr int kSettingsVersion = 7;
+
+uint8_t coerceAutoJoin(uint32_t v) {
+    return (v != 0) ? 1u : 0u;
+}
 
 void copyUid(char* out, size_t outCap, const char* value) {
     if (outCap == 0) {
@@ -88,7 +92,7 @@ bool SettingsStore::loadOrCreate_() {
     fCntUp_ = 0;
     fCntDown_ = 0;
     linkCheckIntervalMs_ = 5000;
-    joinIntervalMs_ = 30000;
+    autoJoin_ = 1;
     ulHop_ = false;
     ulChannel_ = 0;
 
@@ -140,7 +144,11 @@ bool SettingsStore::loadOrCreate_() {
     fCntUp_ = doc["lw_fcnt_up"] | 0;
     fCntDown_ = doc["lw_fcnt_down"] | 0;
     linkCheckIntervalMs_ = doc["lw_linkcheck_interval_ms"] | 5000;
-    joinIntervalMs_ = doc["lw_join_interval_ms"] | 30000;
+    if (!doc["lw_auto_join"].isNull()) {
+        autoJoin_ = coerceAutoJoin(static_cast<uint32_t>(doc["lw_auto_join"] | 1));
+    } else {
+        autoJoin_ = coerceAutoJoin(static_cast<uint32_t>(doc["lw_join_interval_ms"] | 1));
+    }
     ulHop_ = doc["lw_ul_hop"] | false;
     {
         int ch = doc["lw_ul_channel"] | 0;
@@ -187,7 +195,7 @@ bool SettingsStore::save_() {
     doc["lw_fcnt_up"] = fCntUp_;
     doc["lw_fcnt_down"] = fCntDown_;
     doc["lw_linkcheck_interval_ms"] = linkCheckIntervalMs_;
-    doc["lw_join_interval_ms"] = joinIntervalMs_;
+    doc["lw_auto_join"] = autoJoin_;
     doc["lw_ul_hop"] = ulHop_;
     doc["lw_ul_channel"] = ulChannel_;
     serializeJson(doc, f);
@@ -249,8 +257,8 @@ bool SettingsStore::setLinkCheckIntervalAndSave(uint32_t intervalMs) {
     return save_();
 }
 
-bool SettingsStore::setJoinIntervalAndSave(uint32_t intervalMs) {
-    joinIntervalMs_ = intervalMs;
+bool SettingsStore::setAutoJoinAndSave(uint8_t enabled) {
+    autoJoin_ = coerceAutoJoin(enabled);
     if (!sdOk_) {
         return false;
     }
@@ -328,7 +336,7 @@ bool SettingsStore::factoryResetAndSave() {
     fCntUp_ = 0;
     fCntDown_ = 0;
     linkCheckIntervalMs_ = 5000;
-    joinIntervalMs_ = 30000;
+    autoJoin_ = 1;
     ulHop_ = false;
     ulChannel_ = 0;
     if (!sdOk_) {
@@ -350,7 +358,7 @@ void SettingsStore::emitBootEvents() {
     SerialLog::eventMsg("role", isMaster() ? "master" : "slave");
     SerialLog::eventMsg("lw_band", bandName_);
     SerialLog::eventMsgInt("lw_linkcheck_interval_ms", "ms", (int32_t)linkCheckIntervalMs_);
-    SerialLog::eventMsgInt("lw_join_interval_ms", "ms", (int32_t)joinIntervalMs_);
+    SerialLog::eventMsgInt("lw_auto_join", "on", (int32_t)autoJoin_);
     SerialLog::eventMsgInt("lw_ul_hop", "hop", ulHop_ ? 1 : 0);
     SerialLog::eventMsgInt("lw_ul_channel", "ch", (int32_t)ulChannel_);
     SerialLog::eventDeviceInfo();

@@ -244,13 +244,15 @@ void SerialLog::eventLwJoinOk(uint32_t devAddr) {
     emitDoc(doc);
 }
 
-void SerialLog::eventLwJoinIntervalCfg(uint32_t intervalMs) {
+void SerialLog::eventLwAutoJoinCfg(uint8_t enabled) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
-    doc["evt"] = "lw_join_interval_cfg";
+    doc["evt"] = "lw_auto_join_cfg";
     appendTs(doc);
-    doc["interval_ms"] = intervalMs;
+    doc["lw_auto_join"] = enabled ? 1 : 0;
+    doc["auto_join"] = enabled ? 1 : 0;
+    doc["note"] = "ch7_enable_flag";
     emitDoc(doc);
 }
 
@@ -337,7 +339,7 @@ void SerialLog::eventHelp() {
     doc["evt"] = "help";
     appendTs(doc);
     JsonArray cmds = doc["cmds"].to<JsonArray>();
-    cmds.add("lw join | lw join interval <ms> | lw abp | lw up [conf] [port] [hex|\"text\"]");
+    cmds.add("lw join | lw auto join <0|1> | lw abp | lw up [conf] [port] [hex|\"text\"]");
     cmds.add("lw down <devAddr> [port] [\"text\"] | lw band [AS923|EU868]");
     cmds.add("lw linkcheck | lw linkcheck <ms>");
     cmds.add("lw set appeui <16hex> | lw set appkey <32hex>");
@@ -385,7 +387,7 @@ void SerialLog::eventDeviceInfoWithSession(bool joined, uint32_t devAddr) {
     doc["uid64"] = SettingsStore::uid64();
     doc["join_eui"] = SettingsStore::joinEuiHex();
     doc["dev_eui"] = SettingsStore::uid64();
-    doc["lw_join_interval_ms"] = SettingsStore::joinIntervalMs();
+    doc["lw_auto_join"] = SettingsStore::autoJoin();
     doc["lw_linkcheck_interval_ms"] = SettingsStore::linkCheckIntervalMs();
     doc["joined"] = joined;
     if (joined) {
@@ -416,7 +418,7 @@ void SerialLog::eventSettingsDump() {
     doc["lw_fcnt_up"] = SettingsStore::fCntUp();
     doc["lw_fcnt_down"] = SettingsStore::fCntDown();
     doc["lw_linkcheck_interval_ms"] = SettingsStore::linkCheckIntervalMs();
-    doc["lw_join_interval_ms"] = SettingsStore::joinIntervalMs();
+    doc["lw_auto_join"] = SettingsStore::autoJoin();
     doc["lw_ul_hop"] = SettingsStore::ulHop();
     doc["lw_ul_channel"] = SettingsStore::ulChannel();
     emitDoc(doc);

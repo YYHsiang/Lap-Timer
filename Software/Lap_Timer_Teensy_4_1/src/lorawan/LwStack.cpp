@@ -98,7 +98,7 @@ bool LwStack::begin() {
     SerialLog::eventMsg("lw_begin", SettingsStore::isMaster() ? "master_ns" : "slave_ed");
     SerialLog::eventMsg("lw_band", plan_.name);
     if (SettingsStore::isSlave()) {
-        LwJoinRetry::resetTimer();
+        LwJoinRetry::resetTimer(ed_);
     }
     return true;
 }

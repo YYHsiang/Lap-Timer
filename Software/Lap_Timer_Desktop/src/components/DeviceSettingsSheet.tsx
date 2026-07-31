@@ -119,7 +119,7 @@ export function DeviceSettingsSheet({ device, onClose }: Props) {
             <div>
               <strong>Intervals / uplink</strong>
               <div>lw_linkcheck_interval_ms {strVal(data, 'lw_linkcheck_interval_ms')}</div>
-              <div>lw_join_interval_ms {strVal(data, 'lw_join_interval_ms')}</div>
+              <div>lw_auto_join {strVal(data, 'lw_auto_join')}</div>
               <div>lw_ul_hop {strVal(data, 'lw_ul_hop')}</div>
               <div>lw_ul_channel {strVal(data, 'lw_ul_channel')}</div>
             </div>

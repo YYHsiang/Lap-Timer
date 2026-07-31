@@ -2,6 +2,7 @@
 
 #include "LwCrypto.h"
 #include "LwFrame.h"
+#include "LwJoinRetry.h"
 #include "LwLinkProbe.h"
 #include "LwMacCommands.h"
 #include "SerialLog.h"
@@ -136,6 +137,7 @@ LwMac::Status LwEndDevice::startJoin() {
     if (r != RADIOLIB_ERR_NONE) {
         return LwMac::Status::Busy;
     }
+    LwJoinRetry::onJoinTxStarted(phy_->estimateAirtimeMs(len, lastUplinkDr_));
     txPending_ = true;
     windowKind_ = LwClassA::WindowKind::JoinAccept;
     state_ = State::JoiningTx;
@@ -347,7 +349,8 @@ void LwEndDevice::handleRxDone_() {
     if (classA_.phase() == LwClassA::Phase::Done) {
         classA_.reset();
         if (state_ == State::JoiningWindows) {
-            state_ = State::Idle; // join failed this attempt
+            state_ = State::Idle;
+            LwJoinRetry::onJoinAttemptFailed(*this);
         } else {
             state_ = State::Ready;
         }
@@ -369,8 +372,12 @@ void LwEndDevice::poll() {
             if (classA_.phase() == LwClassA::Phase::WaitRx1 || classA_.phase() == LwClassA::Phase::WaitRx2) {
                 openCurrentWindow_();
             } else if (classA_.phase() == LwClassA::Phase::Done) {
+                const bool joinFailed = (state_ == State::JoiningWindows);
                 classA_.reset();
-                state_ = (state_ == State::JoiningWindows) ? State::Idle : State::Ready;
+                state_ = joinFailed ? State::Idle : State::Ready;
+                if (joinFailed) {
+                    LwJoinRetry::onJoinAttemptFailed(*this);
+                }
             }
         } else {
             // Watchdog if IRQ missed: rely on Class A timeout slightly past window.

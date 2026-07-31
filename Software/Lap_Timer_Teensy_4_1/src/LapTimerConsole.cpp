@@ -82,10 +82,27 @@ void LapTimerConsole::tryLwJoin_() {
     }
 }
 
+void LapTimerConsole::tryLwAutoJoin_(char* args) {
+    args = skipSpaces_(args);
+    if (*args == '\0') {
+        SerialLog::eventLwAutoJoinCfg(SettingsStore::autoJoin());
+        return;
+    }
+    long v = strtol(args, &args, 10);
+    if (v < 0) {
+        SerialLog::eventSerialUnknown();
+        return;
+    }
+    if (!RadioCommands::pushAutoJoin(static_cast<uint8_t>(v != 0 ? 1 : 0))) {
+        SerialLog::eventRadioCmdDropped();
+    }
+}
+
+/** Legacy alias: lw join interval <n> → autoJoin (non-zero → 1). */
 void LapTimerConsole::tryLwJoinInterval_(char* args) {
     args = skipSpaces_(args);
     if (*args == '\0') {
-        SerialLog::eventLwJoinIntervalCfg(SettingsStore::joinIntervalMs());
+        SerialLog::eventLwAutoJoinCfg(SettingsStore::autoJoin());
         return;
     }
     long ms = strtol(args, &args, 10);
@@ -93,7 +110,7 @@ void LapTimerConsole::tryLwJoinInterval_(char* args) {
         SerialLog::eventSerialUnknown();
         return;
     }
-    if (!RadioCommands::pushJoinInterval(static_cast<uint32_t>(ms))) {
+    if (!RadioCommands::pushAutoJoin(static_cast<uint8_t>(ms != 0 ? 1 : 0))) {
         SerialLog::eventRadioCmdDropped();
     }
 }
@@ -475,6 +492,15 @@ void LapTimerConsole::handleLine_(char* line) {
     if (lineStartsWith_(line, "lw")) {
         char* rest = line + 2;
         rest = skipSpaces_(rest);
+        if (lineStartsWith_(rest, "auto")) {
+            char* aa = skipSpaces_(rest + 4);
+            if (lineStartsWith_(aa, "join")) {
+                tryLwAutoJoin_(aa + 4);
+                return;
+            }
+            SerialLog::eventSerialUnknown(line);
+            return;
+        }
         if (lineStartsWith_(rest, "join")) {
             char* ja = rest + 4;
             ja = skipSpaces_(ja);

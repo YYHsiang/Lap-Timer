@@ -113,15 +113,15 @@ bool RadioCommands::pushLinkCheckInterval(uint32_t intervalMs) {
     return true;
 }
 
-bool RadioCommands::pushJoinInterval(uint32_t intervalMs) {
+bool RadioCommands::pushAutoJoin(uint8_t enabled) {
     Threads::Scope lock(sMutex_);
     size_t next = (sHead_ + 1) % kCapacity;
     if (next == sTail_) {
         return false;
     }
     sQ_[sHead_] = Item{};
-    sQ_[sHead_].type = Type::JoinInterval;
-    sQ_[sHead_].intervalMs = intervalMs;
+    sQ_[sHead_].type = Type::AutoJoin;
+    sQ_[sHead_].autoJoin = (enabled != 0) ? 1u : 0u;
     sHead_ = next;
     return true;
 }
@@ -199,10 +199,10 @@ void RadioCommands::drainAll() {
                 LwLinkProbe::onJoined();
             }
             SerialLog::eventLinkProbeCfg(it.intervalMs);
-        } else if (it.type == Type::JoinInterval) {
-            (void)SettingsStore::setJoinIntervalAndSave(it.intervalMs);
-            LwJoinRetry::resetTimer();
-            SerialLog::eventLwJoinIntervalCfg(it.intervalMs);
+        } else if (it.type == Type::AutoJoin) {
+            (void)SettingsStore::setAutoJoinAndSave(it.autoJoin);
+            LwJoinRetry::resetTimer(LwStack::instance().endDevice());
+            SerialLog::eventLwAutoJoinCfg(it.autoJoin);
         } else if (it.type == Type::ApplyCredentials) {
             LwStack::instance().applyCredentials();
             SerialLog::eventMsg("lw_credentials", "applied");
@@ -212,8 +212,8 @@ void RadioCommands::drainAll() {
         } else if (it.type == Type::Reset) {
             (void)SettingsStore::factoryResetAndSave();
             LwLinkProbe::resetSession();
-            LwJoinRetry::resetTimer();
             LwStack::instance().applyCredentials();
+            LwJoinRetry::resetTimer(LwStack::instance().endDevice());
             (void)sLt_->initRadioWithRetries();
             LwStack::instance().phy().setDio1Action(sDio1_);
             SerialLog::eventDeviceInfo();

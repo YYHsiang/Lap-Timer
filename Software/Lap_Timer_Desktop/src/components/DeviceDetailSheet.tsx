@@ -103,7 +103,9 @@ export function DeviceDetailSheet({
             <div>DevEUI {device.devEui ?? device.uid64 ?? '—'}</div>
             <div>DevAddr {device.devAddr != null ? device.devAddr.toString(16).toUpperCase() : '—'}</div>
             <div>Joined {device.joined ? 'yes' : 'no'}</div>
-            {device.joinIntervalMs != null && <div>Join interval {device.joinIntervalMs} ms</div>}
+            {device.autoJoin != null && (
+              <div>Auto-join {device.autoJoin ? 'on' : 'off'}</div>
+            )}
           </div>
         )}
         <div className="sheet-actions">

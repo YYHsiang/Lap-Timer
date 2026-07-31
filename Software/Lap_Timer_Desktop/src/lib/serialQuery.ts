@@ -7,7 +7,7 @@ export type BoardInfo = {
   uid64?: string
   devEui?: string
   appEui?: string
-  joinIntervalMs?: number
+  autoJoin?: 0 | 1
   joined?: boolean
   devAddr?: number
 }
@@ -27,6 +27,13 @@ function numField(obj: Record<string, unknown>, key: string): number | undefined
   return typeof v === 'number' ? v : undefined
 }
 
+function normalizeAutoJoin(v: number | undefined): 0 | 1 | undefined {
+  if (v == null) {
+    return undefined
+  }
+  return v > 0 ? 1 : 0
+}
+
 export async function queryBoard(
   comPath: string,
   timeoutMs = 2500
@@ -38,7 +45,7 @@ export async function queryBoard(
     let uid64: string | undefined
     let devEui: string | undefined
     let appEui: string | undefined
-    let joinIntervalMs: number | undefined
+    let autoJoin: 0 | 1 | undefined
     let joined: boolean | undefined
     let devAddr: number | undefined
     let sawDeviceEvent = false
@@ -53,7 +60,7 @@ export async function queryBoard(
           uid64,
           devEui,
           appEui,
-          joinIntervalMs,
+          autoJoin,
           joined,
           devAddr
         })
@@ -80,7 +87,9 @@ export async function queryBoard(
         uid64 = strField(evt, 'uid64')
         devEui = strField(evt, 'dev_eui')
         appEui = strField(evt, 'join_eui')
-        joinIntervalMs = numField(evt, 'lw_join_interval_ms')
+        autoJoin = normalizeAutoJoin(
+          numField(evt, 'lw_auto_join') ?? numField(evt, 'lw_join_interval_ms')
+        )
         joined = boolField(evt, 'joined')
         devAddr = numField(evt, 'dev_addr')
       }

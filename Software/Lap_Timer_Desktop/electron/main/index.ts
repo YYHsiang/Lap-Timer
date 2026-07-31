@@ -54,7 +54,7 @@ function appSettingsPath(): string {
 type AppSettings = {
   appEui: string
   appKey: string
-  joinIntervalMs: number
+  autoJoin: 0 | 1
   region: string
   ulChannel: number
 }
@@ -62,9 +62,17 @@ type AppSettings = {
 const DEFAULT_APP_SETTINGS: AppSettings = {
   appEui: '0000000000000000',
   appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
-  joinIntervalMs: 30000,
+  autoJoin: 1,
   region: 'AS923',
   ulChannel: 0
+}
+
+function normalizeAutoJoin(v: unknown): 0 | 1 {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n) || n <= 0) {
+    return 0
+  }
+  return 1
 }
 
 function loadAppSettingsFile(): AppSettings {
@@ -73,7 +81,9 @@ function loadAppSettingsFile(): AppSettings {
     return { ...DEFAULT_APP_SETTINGS }
   }
   try {
-    const raw = JSON.parse(readFileSync(p, 'utf8')) as Partial<AppSettings>
+    const raw = JSON.parse(readFileSync(p, 'utf8')) as Partial<AppSettings> & {
+      joinIntervalMs?: number
+    }
     const ulChannel =
       typeof raw.ulChannel === 'number' && (raw.ulChannel === 0 || raw.ulChannel === 1)
         ? raw.ulChannel
@@ -81,7 +91,9 @@ function loadAppSettingsFile(): AppSettings {
     return {
       appEui: raw.appEui ?? DEFAULT_APP_SETTINGS.appEui,
       appKey: raw.appKey ?? DEFAULT_APP_SETTINGS.appKey,
-      joinIntervalMs: raw.joinIntervalMs ?? DEFAULT_APP_SETTINGS.joinIntervalMs,
+      autoJoin: normalizeAutoJoin(
+        raw.autoJoin ?? raw.joinIntervalMs ?? DEFAULT_APP_SETTINGS.autoJoin
+      ),
       region: raw.region === 'AS923' ? 'AS923' : DEFAULT_APP_SETTINGS.region,
       ulChannel
     }

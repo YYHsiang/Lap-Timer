@@ -30,7 +30,13 @@ class SettingsStore {
     static uint32_t fCntUp() { return fCntUp_; }
     static uint32_t fCntDown() { return fCntDown_; }
     static uint32_t linkCheckIntervalMs() { return linkCheckIntervalMs_; }
-    static uint32_t joinIntervalMs() { return joinIntervalMs_; }
+    /**
+     * Auto OTAA join enable (0=off, 1=on). Not a time period.
+     * When on, LwJoinRetry uses LoRaWAN Ch.7 back-off (DevEUI-seeded random 1–3 s
+     * + aggregate airtime caps). When off, join only on demand (`lw join`).
+     * Ref: LoRaWAN TS001-1.0.3 Chapter 7 Retransmissions back-off
+     */
+    static uint8_t autoJoin() { return autoJoin_; }
     /** Slave uplink: hop across regional channels after each TX (default false). */
     static bool ulHop() { return ulHop_; }
     /** Slave uplink: fixed channel index when hop is off (default 0 = plan.uplink[0]). */
@@ -41,7 +47,8 @@ class SettingsStore {
     static bool setBandAndSave(const char* band);
     static bool setSessionCounters(uint32_t fCntUp, uint32_t fCntDown);
     static bool setLinkCheckIntervalAndSave(uint32_t intervalMs);
-    static bool setJoinIntervalAndSave(uint32_t intervalMs);
+    /** Coerces any non-zero to 1. Also used by legacy `lw join interval` alias. */
+    static bool setAutoJoinAndSave(uint8_t enabled);
     static bool setUlHopAndSave(bool hop);
     static bool setUlChannelAndSave(uint8_t channel);
     static bool setJoinEuiAndSave(const char* hex16);
@@ -71,7 +78,7 @@ class SettingsStore {
     static uint32_t fCntUp_;
     static uint32_t fCntDown_;
     static uint32_t linkCheckIntervalMs_;
-    static uint32_t joinIntervalMs_;
+    static uint8_t autoJoin_;
     static bool ulHop_;
     static uint8_t ulChannel_;
 };

@@ -30,14 +30,14 @@ declare global {
         load: () => Promise<{
           appEui: string
           appKey: string
-          joinIntervalMs: number
+          autoJoin: 0 | 1
           region: string
           ulChannel: number
         }>
         save: (settings: {
           appEui: string
           appKey: string
-          joinIntervalMs: number
+          autoJoin: 0 | 1
           region: string
           ulChannel: number
         }) => Promise<{ ok: boolean }>

@@ -1,11 +1,14 @@
 import type { AppSettings, Device } from '@/store/appStore'
-import { useAppStore } from '@/store/appStore'
+import { normalizeAutoJoin, useAppStore } from '@/store/appStore'
 import { useEffect, useState } from 'react'
 
 type Props = {
   device: Device
   onClose: () => void
 }
+
+const AUTO_JOIN_HELP =
+  'When on, the board retries Join automatically using LoRaWAN Ch.7 back-off (random 1–3 s per device + airtime limits). When off, join only on demand (lw join).'
 
 async function waitForJoinOk(comPath: string, timeoutMs = 15000): Promise<boolean> {
   return new Promise((resolve) => {
@@ -37,8 +40,8 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
 
   const [appEui, setAppEui] = useState(device.appEui ?? appSettings.appEui)
   const [appKey, setAppKey] = useState(device.appKey ?? appSettings.appKey)
-  const [joinIntervalMs, setJoinIntervalMs] = useState(
-    String(device.joinIntervalMs ?? appSettings.joinIntervalMs)
+  const [autoJoin, setAutoJoin] = useState<0 | 1>(
+    normalizeAutoJoin(device.autoJoin ?? appSettings.autoJoin)
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -48,7 +51,7 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
   useEffect(() => {
     setAppEui(device.appEui ?? appSettings.appEui)
     setAppKey(device.appKey ?? appSettings.appKey)
-    setJoinIntervalMs(String(device.joinIntervalMs ?? appSettings.joinIntervalMs))
+    setAutoJoin(normalizeAutoJoin(device.autoJoin ?? appSettings.autoJoin))
   }, [device, appSettings])
 
   const runSetup = async () => {
@@ -56,13 +59,8 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
       setError('Serial not connected')
       return
     }
-    const interval = Number(joinIntervalMs)
     if (appEui.length !== 16 || appKey.length !== 32 || devEui.length !== 16) {
       setError('AppEUI 16 hex, AppKey 32 hex, DevEUI required from board')
-      return
-    }
-    if (Number.isNaN(interval) || interval < 0) {
-      setError('Join interval must be >= 0')
       return
     }
 
@@ -72,7 +70,7 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
     const settings: AppSettings = {
       appEui: appEui.toUpperCase(),
       appKey: appKey.toUpperCase(),
-      joinIntervalMs: interval,
+      autoJoin,
       region: appSettings.region || 'AS923',
       ulChannel: appSettings.ulChannel ?? 0
     }
@@ -82,7 +80,7 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
 
       await window.lapTimer.serial.writeLine(path, `lw set appeui ${settings.appEui}`)
       await window.lapTimer.serial.writeLine(path, `lw set appkey ${settings.appKey}`)
-      await window.lapTimer.serial.writeLine(path, `lw join interval ${settings.joinIntervalMs}`)
+      await window.lapTimer.serial.writeLine(path, `lw auto join ${settings.autoJoin}`)
 
       const master = devices.find((d) => d.deviceCode === masterDeviceCode)
       if (master?.comPath && connectedPaths.includes(master.comPath)) {
@@ -104,14 +102,18 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
         appKey: settings.appKey,
         devEui: devEui.toUpperCase(),
         uid64: devEui.toUpperCase(),
-        joinIntervalMs: settings.joinIntervalMs,
+        autoJoin: settings.autoJoin,
         otaaConfigured: true,
         joined: joined
       })
       await persistDevices()
 
       if (!joined) {
-        setError('Join started; auto-retry continues if interval > 0. Check Master is connected.')
+        setError(
+          settings.autoJoin
+            ? 'Join started; auto-join (Ch.7) continues. Check Master is connected.'
+            : 'Join started; auto-join is off — retry with lw join if needed.'
+        )
       } else {
         onClose()
       }
@@ -155,15 +157,18 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
             spellCheck={false}
           />
         </label>
-        <label className="sheet-field-label">
-          Join interval (ms, 0 = off)
+        <label
+          className="sheet-field-label"
+          style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}
+        >
           <input
-            className="sheet-select"
-            style={{ marginTop: 8 }}
-            value={joinIntervalMs}
-            onChange={(e) => setJoinIntervalMs(e.target.value)}
+            type="checkbox"
+            checked={autoJoin === 1}
+            onChange={(e) => setAutoJoin(e.target.checked ? 1 : 0)}
           />
+          Auto-join
         </label>
+        <p style={{ color: 'var(--text-muted)', margin: '4px 0 0', fontSize: 13 }}>{AUTO_JOIN_HELP}</p>
         {error && <p style={{ color: 'var(--danger)' }}>{error}</p>}
         <div className="sheet-actions">
           <button type="button" className="primary" onClick={() => void runSetup()} disabled={busy}>

@@ -1,5 +1,5 @@
 import type { AppSettings } from '@/store/appStore'
-import { useAppStore } from '@/store/appStore'
+import { normalizeAutoJoin, useAppStore } from '@/store/appStore'
 import { useEffect, useState } from 'react'
 
 /** RP002-1.0.3 §2.1 Regional Parameter Common Names */
@@ -21,6 +21,9 @@ const AS923_CHANNELS: { index: number; label: string }[] = [
   { index: 1, label: '923.4 MHz' }
 ]
 
+const AUTO_JOIN_HELP =
+  'When on, the board retries Join automatically using LoRaWAN Ch.7 back-off (random 1–3 s per device + airtime limits). When off, join only on demand (lw join).'
+
 export function SettingsView() {
   const appSettings = useAppStore((s) => s.appSettings)
   const loadAppSettings = useAppStore((s) => s.loadAppSettings)
@@ -31,7 +34,7 @@ export function SettingsView() {
 
   const [appEui, setAppEui] = useState(appSettings.appEui)
   const [appKey, setAppKey] = useState(appSettings.appKey)
-  const [joinIntervalMs, setJoinIntervalMs] = useState(String(appSettings.joinIntervalMs))
+  const [autoJoin, setAutoJoin] = useState<0 | 1>(normalizeAutoJoin(appSettings.autoJoin))
   const [region, setRegion] = useState(appSettings.region || 'AS923')
   const [ulChannel, setUlChannel] = useState(appSettings.ulChannel ?? 0)
   const [saving, setSaving] = useState(false)
@@ -43,7 +46,7 @@ export function SettingsView() {
   useEffect(() => {
     setAppEui(appSettings.appEui)
     setAppKey(appSettings.appKey)
-    setJoinIntervalMs(String(appSettings.joinIntervalMs))
+    setAutoJoin(normalizeAutoJoin(appSettings.autoJoin))
     setRegion(appSettings.region || 'AS923')
     setUlChannel(appSettings.ulChannel ?? 0)
   }, [appSettings])
@@ -64,9 +67,8 @@ export function SettingsView() {
   }
 
   const onSave = async () => {
-    const interval = Number(joinIntervalMs)
-    if (appEui.length !== 16 || appKey.length !== 32 || Number.isNaN(interval) || interval < 0) {
-      alert('AppEUI must be 16 hex chars, AppKey 32 hex chars, join interval >= 0')
+    if (appEui.length !== 16 || appKey.length !== 32) {
+      alert('AppEUI must be 16 hex chars, AppKey 32 hex chars')
       return
     }
     if (region !== 'AS923') {
@@ -89,13 +91,12 @@ export function SettingsView() {
           : 'Network credentials changed. Push settings to the connected Master now?'
       )
       if (!ok) {
-        // Still save desktop copy; warn that devices may be out of sync.
         setSaving(true)
         try {
           const settings: AppSettings = {
             appEui: appEui.toUpperCase(),
             appKey: appKey.toUpperCase(),
-            joinIntervalMs: interval,
+            autoJoin,
             region,
             ulChannel
           }
@@ -113,7 +114,7 @@ export function SettingsView() {
       const settings: AppSettings = {
         appEui: appEui.toUpperCase(),
         appKey: appKey.toUpperCase(),
-        joinIntervalMs: interval,
+        autoJoin,
         region,
         ulChannel
       }
@@ -191,15 +192,18 @@ export function SettingsView() {
           spellCheck={false}
         />
       </label>
-      <label className="sheet-field-label">
-        Default join interval (ms)
+      <label
+        className="sheet-field-label"
+        style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}
+      >
         <input
-          className="sheet-select"
-          style={{ marginTop: 8 }}
-          value={joinIntervalMs}
-          onChange={(e) => setJoinIntervalMs(e.target.value)}
+          type="checkbox"
+          checked={autoJoin === 1}
+          onChange={(e) => setAutoJoin(e.target.checked ? 1 : 0)}
         />
+        Default auto-join
       </label>
+      <p style={{ color: 'var(--text-muted)', margin: '4px 0 16px', fontSize: 13 }}>{AUTO_JOIN_HELP}</p>
       <button type="button" className="primary" onClick={() => void onSave()} disabled={saving}>
         {saving ? 'Saving…' : 'Save settings'}
       </button>
