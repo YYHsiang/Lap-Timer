@@ -8,6 +8,10 @@ export type AppSettings = {
   appEui: string
   appKey: string
   joinIntervalMs: number
+  /** RP002-1.0.3 §2.1 common name; only AS923 implemented. */
+  region: string
+  /** AS923 uplink index: 0 = 923.2 MHz, 1 = 923.4 MHz. */
+  ulChannel: number
 }
 
 export type Device = {
@@ -232,7 +236,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   appSettings: {
     appEui: '0000000000000000',
     appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
-    joinIntervalMs: 30000
+    joinIntervalMs: 30000,
+    region: 'AS923',
+    ulChannel: 0
   },
   selectedDeviceCode: null,
   showAddFlow: false,

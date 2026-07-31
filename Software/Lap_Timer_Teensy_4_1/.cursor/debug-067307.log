@@ -1,0 +1,6 @@
+{"sessionId":"067307","hypothesisId":"A","location":"electron/main/index.ts:writeLine","message":"serial writeLine","data":{"path":"COM3","cmd":"device","lineLen":7},"timestamp":1785480537730}
+{"sessionId":"067307","hypothesisId":"A","location":"electron/main/index.ts:writeLine","message":"serial writeLine","data":{"path":"COM3","cmd":"role","lineLen":5},"timestamp":1785480537784}
+{"sessionId":"067307","hypothesisId":"A","location":"electron/main/index.ts:writeLine","message":"serial writeLine","data":{"path":"COM4","cmd":"device","lineLen":7},"timestamp":1785480548365}
+{"sessionId":"067307","hypothesisId":"A","location":"electron/main/index.ts:writeLine","message":"serial writeLine","data":{"path":"COM4","cmd":"role","lineLen":5},"timestamp":1785480548366}
+{"sessionId":"067307","hypothesisId":"A","location":"electron/main/index.ts:writeLine","message":"serial writeLine","data":{"path":"COM3","cmd":"device","lineLen":7},"timestamp":1785480609144}
+{"sessionId":"067307","hypothesisId":"A","location":"electron/main/index.ts:writeLine","message":"serial writeLine","data":{"path":"COM3","cmd":"role","lineLen":5},"timestamp":1785480609148}

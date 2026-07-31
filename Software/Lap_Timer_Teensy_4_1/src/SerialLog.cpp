@@ -263,11 +263,14 @@ void SerialLog::eventSerialRadioNotReady() {
     emitDoc(doc);
 }
 
-void SerialLog::eventSerialUnknown() {
+void SerialLog::eventSerialUnknown(const char* cmd) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
     doc["evt"] = "serial_unknown_cmd";
+    if (cmd != nullptr && cmd[0] != '\0') {
+        doc["cmd"] = cmd;
+    }
     appendTs(doc);
     emitDoc(doc);
 }

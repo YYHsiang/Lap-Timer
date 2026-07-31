@@ -10,6 +10,7 @@ void LwSession::clear() {
     txDr = 5;
     txPowerDbm = 14;
     channelIndex = 0;
+    chMask = 0x0003; // AS923 defaults until plan applied
     band = LwRegion::Band::AS923;
 }
 
@@ -25,6 +26,19 @@ void LwSession::setDefaultRxParams(const LwRegion::Plan& plan) {
     rx1DrOffset = 0;
     receiveDelay1Sec = 1;
     txDr = plan.defaultDr;
+    initDefaultChMask(plan);
+}
+
+void LwSession::initDefaultChMask(const LwRegion::Plan& plan) {
+    size_t n = plan.uplinkCount;
+    if (n > 16) {
+        n = 16;
+    }
+    if (n == 0) {
+        chMask = 0;
+        return;
+    }
+    chMask = static_cast<uint16_t>((1u << n) - 1u);
 }
 
 /**
@@ -46,6 +60,10 @@ void LwSession::activateFromJoinAccept(uint16_t usedDevNonce, uint32_t jn, uint3
     LwCrypto::deriveSessionKey(0x02, appKey, joinNonce, netId, usedDevNonce, appSKey);
     fCntUp = 0;
     fCntDown = 0;
+    // Keep / restore regional default channel mask until LinkADR.
+    LwRegion::Plan p;
+    LwRegion::getPlan(band, p);
+    initDefaultChMask(p);
     active = true;
 }
 
@@ -60,5 +78,8 @@ void LwSession::activateAbp(uint32_t destAddr, const uint8_t nwk[16], const uint
     memcpy(appSKey, app, 16);
     fCntUp = fCntUpStart;
     fCntDown = fCntDownStart;
+    LwRegion::Plan p;
+    LwRegion::getPlan(band, p);
+    initDefaultChMask(p);
     active = true;
 }

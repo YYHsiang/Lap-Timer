@@ -55,12 +55,16 @@ type AppSettings = {
   appEui: string
   appKey: string
   joinIntervalMs: number
+  region: string
+  ulChannel: number
 }
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
   appEui: '0000000000000000',
   appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
-  joinIntervalMs: 30000
+  joinIntervalMs: 30000,
+  region: 'AS923',
+  ulChannel: 0
 }
 
 function loadAppSettingsFile(): AppSettings {
@@ -70,10 +74,16 @@ function loadAppSettingsFile(): AppSettings {
   }
   try {
     const raw = JSON.parse(readFileSync(p, 'utf8')) as Partial<AppSettings>
+    const ulChannel =
+      typeof raw.ulChannel === 'number' && (raw.ulChannel === 0 || raw.ulChannel === 1)
+        ? raw.ulChannel
+        : DEFAULT_APP_SETTINGS.ulChannel
     return {
       appEui: raw.appEui ?? DEFAULT_APP_SETTINGS.appEui,
       appKey: raw.appKey ?? DEFAULT_APP_SETTINGS.appKey,
-      joinIntervalMs: raw.joinIntervalMs ?? DEFAULT_APP_SETTINGS.joinIntervalMs
+      joinIntervalMs: raw.joinIntervalMs ?? DEFAULT_APP_SETTINGS.joinIntervalMs,
+      region: raw.region === 'AS923' ? 'AS923' : DEFAULT_APP_SETTINGS.region,
+      ulChannel
     }
   } catch {
     return { ...DEFAULT_APP_SETTINGS }

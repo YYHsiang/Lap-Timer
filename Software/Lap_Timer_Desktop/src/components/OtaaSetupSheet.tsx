@@ -72,7 +72,9 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
     const settings: AppSettings = {
       appEui: appEui.toUpperCase(),
       appKey: appKey.toUpperCase(),
-      joinIntervalMs: interval
+      joinIntervalMs: interval,
+      region: appSettings.region || 'AS923',
+      ulChannel: appSettings.ulChannel ?? 0
     }
 
     try {

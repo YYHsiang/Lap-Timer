@@ -100,14 +100,15 @@ void LapTimerConsole::tryLwJoinInterval_(char* args) {
 
 void LapTimerConsole::tryLwSet_(char* args) {
     args = skipSpaces_(args);
+    const char* rejected = args;
     if (lineStartsWith_(args, "appeui")) {
         args = skipSpaces_(args + 6);
         if (strlen(args) != 16) {
-            SerialLog::eventSerialUnknown();
+            SerialLog::eventSerialUnknown(rejected);
             return;
         }
         if (!SettingsStore::setJoinEuiAndSave(args)) {
-            SerialLog::eventSerialUnknown();
+            SerialLog::eventSerialUnknown(rejected);
             return;
         }
         if (!RadioCommands::pushApplyCredentials()) {
@@ -119,11 +120,11 @@ void LapTimerConsole::tryLwSet_(char* args) {
     if (lineStartsWith_(args, "appkey")) {
         args = skipSpaces_(args + 6);
         if (strlen(args) != 32) {
-            SerialLog::eventSerialUnknown();
+            SerialLog::eventSerialUnknown(rejected);
             return;
         }
         if (!SettingsStore::setAppKeyAndSave(args)) {
-            SerialLog::eventSerialUnknown();
+            SerialLog::eventSerialUnknown(rejected);
             return;
         }
         if (!RadioCommands::pushApplyCredentials()) {
@@ -142,11 +143,11 @@ void LapTimerConsole::tryLwSet_(char* args) {
             }
             long v = strtol(args, &args, 10);
             if (v != 0 && v != 1) {
-                SerialLog::eventSerialUnknown();
+                SerialLog::eventSerialUnknown(rejected);
                 return;
             }
             if (!SettingsStore::setUlHopAndSave(v == 1)) {
-                SerialLog::eventSerialUnknown();
+                SerialLog::eventSerialUnknown(rejected);
                 return;
             }
             SerialLog::eventMsgInt("lw_ul_hop", "hop", SettingsStore::ulHop() ? 1 : 0);
@@ -160,20 +161,24 @@ void LapTimerConsole::tryLwSet_(char* args) {
             }
             long v = strtol(args, &args, 10);
             if (v < 0 || v > 255) {
-                SerialLog::eventSerialUnknown();
+                SerialLog::eventSerialUnknown(rejected);
                 return;
             }
             if (!SettingsStore::setUlChannelAndSave(static_cast<uint8_t>(v))) {
-                SerialLog::eventSerialUnknown();
+                SerialLog::eventSerialUnknown(rejected);
                 return;
+            }
+            // Master listen / RX2 follow operating channel — reinit radio stack.
+            if (!RadioCommands::pushInit()) {
+                SerialLog::eventRadioCmdDropped();
             }
             SerialLog::eventMsgInt("lw_ul_channel", "ch", (int32_t)SettingsStore::ulChannel());
             return;
         }
-        SerialLog::eventSerialUnknown();
+        SerialLog::eventSerialUnknown(rejected);
         return;
     }
-    SerialLog::eventSerialUnknown();
+    SerialLog::eventSerialUnknown(rejected);
 }
 
 void LapTimerConsole::tryLwProvisionOtaa_(char* args) {
@@ -183,14 +188,14 @@ void LapTimerConsole::tryLwProvisionOtaa_(char* args) {
     }
     args = skipSpaces_(args);
     if (strlen(args) != 16) {
-        SerialLog::eventSerialUnknown();
+        SerialLog::eventSerialUnknown(args);
         return;
     }
     uint8_t devEui[8]{};
     const char* p = args;
     for (int i = 0; i < 8; i++) {
         if (!parseHexByte_(p, devEui[i])) {
-            SerialLog::eventSerialUnknown();
+            SerialLog::eventSerialUnknown(args);
             return;
         }
     }
@@ -478,7 +483,7 @@ void LapTimerConsole::handleLine_(char* line) {
                 return;
             }
             if (*ja != '\0') {
-                SerialLog::eventSerialUnknown();
+                SerialLog::eventSerialUnknown(line);
                 return;
             }
             tryLwJoin_();
@@ -515,14 +520,14 @@ void LapTimerConsole::handleLine_(char* line) {
                 tryLwProvisionOtaa_(pa + 4);
                 return;
             }
-            SerialLog::eventSerialUnknown();
+            SerialLog::eventSerialUnknown(line);
             return;
         }
-        SerialLog::eventSerialUnknown();
+        SerialLog::eventSerialUnknown(line);
         return;
     }
 
-    SerialLog::eventSerialUnknown();
+    SerialLog::eventSerialUnknown(line);
 }
 
 void LapTimerConsole::flushLine_() {

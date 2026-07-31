@@ -33,6 +33,10 @@ class LwNetworkServer {
         uint8_t pendingPayload[64]{};
         size_t pendingLen = 0;
         bool pendingConfirmed = false;
+        uint8_t pendingFOpts[LwMac::kFOptsMax]{};
+        uint8_t pendingFOptsLen = 0;
+
+        bool needLinkAdr = false;
 
         bool joinPending = false;
         uint32_t joinRxDoneMs = 0;
@@ -84,6 +88,10 @@ class LwNetworkServer {
     void pollJoinAcceptTx_();
     void pollDownlinkTx_();
     uint32_t nextDevAddr_();
+    uint8_t operatingChannelIndex_() const;
+    uint32_t operatingFreqHz_() const;
+    void queueLinkAdrReq_(DeviceSlot& s);
+    void appendPendingFOpts_(DeviceSlot& s, const uint8_t* data, size_t len);
 
     LwPhy* phy_ = nullptr;
     LwRegion::Plan plan_{};

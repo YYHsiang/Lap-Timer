@@ -31,11 +31,15 @@ declare global {
           appEui: string
           appKey: string
           joinIntervalMs: number
+          region: string
+          ulChannel: number
         }>
         save: (settings: {
           appEui: string
           appKey: string
           joinIntervalMs: number
+          region: string
+          ulChannel: number
         }) => Promise<{ ok: boolean }>
       }
     }

@@ -42,7 +42,8 @@ class SerialLog {
     static void eventSettingsDump();
 
     static void eventSerialRadioNotReady();
-    static void eventSerialUnknown();
+    /** Optional rejected command line included as JSON field "cmd". */
+    static void eventSerialUnknown(const char* cmd = nullptr);
     static void eventSerialRadioSubUnknown();
     static void eventSerialLineTooLong();
 

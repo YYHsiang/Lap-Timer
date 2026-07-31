@@ -40,7 +40,7 @@ void processDownlinkCommands(LwSession& session, const uint8_t* cmds, size_t len
                 }
                 break;
             case LwMac::kCidLinkAdr: {
-                // Ref: LoRaWAN TS001-1.0.3 ยง5.2 LinkADRReq, LinkADRAns
+                // Ref: LoRaWAN TS001-1.0.3 ?5.2 LinkADRReq, LinkADRAns
                 if (i + 4 > len) {
                     return;
                 }
@@ -48,17 +48,75 @@ void processDownlinkCommands(LwSession& session, const uint8_t* cmds, size_t len
                 uint16_t chMask = static_cast<uint16_t>(cmds[i] | (cmds[i + 1] << 8));
                 i += 2;
                 uint8_t redundancy = cmds[i++];
-                (void)chMask;
-                (void)redundancy;
+                uint8_t chMaskCntl = (redundancy >> 4) & 0x07;
                 uint8_t dr = (dataRateTxPower >> 4) & 0x0F;
                 uint8_t txPow = dataRateTxPower & 0x0F;
+
+                uint8_t status = 0;
+                bool powerAck = true;
+                bool dataRateAck = true;
+                bool channelMaskAck = true;
+
+                LwRegion::Plan plan;
+                LwRegion::getPlan(session.band, plan);
+                size_t uplinkCount = plan.uplinkCount;
+                if (uplinkCount > 16) {
+                    uplinkCount = 16;
+                }
+                uint16_t planMask = (uplinkCount == 0) ? 0 : static_cast<uint16_t>((1u << uplinkCount) - 1u);
+
+                // Only ChMaskCntl=0 (channels 0..15) supported in this stack.
+                if (chMaskCntl != 0) {
+                    channelMaskAck = false;
+                } else {
+                    uint16_t applied = static_cast<uint16_t>(chMask & planMask);
+                    if (applied == 0) {
+                        channelMaskAck = false;
+                    } else {
+                        session.chMask = applied;
+                        // Private single-radio: one enabled channel ? RX2 on that freq.
+                        uint8_t bits = 0;
+                        uint8_t singleIdx = 0;
+                        for (uint8_t b = 0; b < uplinkCount; b++) {
+                            if (applied & (1u << b)) {
+                                bits++;
+                                singleIdx = b;
+                            }
+                        }
+                        if (bits == 1) {
+                            session.rx2FreqHz = plan.uplink[singleIdx].freqHz;
+                            session.channelIndex = singleIdx;
+                        } else {
+                            session.rx2FreqHz = plan.rx2FreqHz;
+                        }
+                    }
+                }
+
                 if (dr != 0x0F) {
-                    session.txDr = dr;
+                    if (dr > 5) {
+                        dataRateAck = false;
+                    } else {
+                        session.txDr = dr;
+                    }
                 }
                 if (txPow != 0x0F) {
-                    session.txPowerDbm = static_cast<int8_t>(14 - 2 * txPow);
+                    if (txPow > 7) {
+                        powerAck = false;
+                    } else {
+                        session.txPowerDbm = static_cast<int8_t>(14 - 2 * txPow);
+                    }
                 }
-                uint8_t ans[2] = {LwMac::kCidLinkAdr, 0x07}; // PowerACK|DataRateACK|ChannelMaskACK
+
+                if (powerAck) {
+                    status |= 0x01;
+                }
+                if (dataRateAck) {
+                    status |= 0x02;
+                }
+                if (channelMaskAck) {
+                    status |= 0x04;
+                }
+                uint8_t ans[2] = {LwMac::kCidLinkAdr, status};
                 (void)appendBytes(ansOut, ansCap, ansLen, ans, 2);
                 break;
             }
@@ -144,7 +202,7 @@ void processUplinkCommands(LwSession& /*session*/, const uint8_t* cmds, size_t l
         uint8_t cid = cmds[i++];
         switch (cid) {
             case LwMac::kCidLinkCheck: {
-                // Ref: LoRaWAN TS001-1.0.3 ยง5.1 LinkCheckReq โ’ LinkCheckAns
+                // Ref: LoRaWAN TS001-1.0.3 ยง5.1 LinkCheckReq โÿÿ LinkCheckAns
                 int8_t margin = snr;
                 if (margin < 0) {
                     margin = 0;

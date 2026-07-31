@@ -65,11 +65,15 @@ contextBridge.exposeInMainWorld('lapTimer', {
       appEui: string
       appKey: string
       joinIntervalMs: number
+      region: string
+      ulChannel: number
     }> => ipcRenderer.invoke('settings:load'),
     save: (settings: {
       appEui: string
       appKey: string
       joinIntervalMs: number
+      region: string
+      ulChannel: number
     }): Promise<{ ok: boolean }> => ipcRenderer.invoke('settings:save', settings)
   }
 })

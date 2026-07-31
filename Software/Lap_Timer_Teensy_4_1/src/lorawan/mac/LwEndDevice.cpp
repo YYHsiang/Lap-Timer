@@ -36,7 +36,10 @@ void LwEndDevice::setOtaaIdentity(const uint8_t joinEui[8], const uint8_t devEui
  */
 LwMac::Status LwEndDevice::activateAbp(uint32_t devAddr, const uint8_t nwkSKey[16], const uint8_t appSKey[16],
                                        uint32_t fCntUp, uint32_t fCntDown) {
+    session_.band = plan_.band;
     session_.activateAbp(devAddr, nwkSKey, appSKey, fCntUp, fCntDown);
+    session_.initDefaultChMask(plan_);
+    session_.rx2FreqHz = plan_.rx2FreqHz;
     syncUlChannelIndex_();
     state_ = State::Ready;
     LwLinkProbe::onJoined();
@@ -47,7 +50,17 @@ uint8_t LwEndDevice::resolvedUlChannel_() const {
     if (plan_.uplinkCount == 0) {
         return 0;
     }
-    return static_cast<uint8_t>(SettingsStore::ulChannel() % plan_.uplinkCount);
+    // Lab seed: prefer SettingsStore::ulChannel if that bit is enabled in chMask.
+    uint8_t seed = static_cast<uint8_t>(SettingsStore::ulChannel() % plan_.uplinkCount);
+    if (session_.chMask & (1u << seed)) {
+        return seed;
+    }
+    for (uint8_t i = 0; i < plan_.uplinkCount && i < 16; i++) {
+        if (session_.chMask & (1u << i)) {
+            return i;
+        }
+    }
+    return 0;
 }
 
 void LwEndDevice::syncUlChannelIndex_() {
@@ -58,20 +71,30 @@ void LwEndDevice::advanceUlChannelAfterTx_() {
     if (plan_.uplinkCount == 0) {
         return;
     }
-    // Private single-channel GW: hop off keeps fixed uplink[lw_ul_channel].
-    // Enable hop when multi-channel listen (e.g. dual SX1262) is available.
-    if (SettingsStore::ulHop()) {
-        session_.channelIndex = static_cast<uint8_t>((session_.channelIndex + 1) % plan_.uplinkCount);
-    } else {
-        session_.channelIndex = resolvedUlChannel_();
+    // Count enabled channels in chMask.
+    uint8_t enabled = 0;
+    uint8_t onlyIdx = 0;
+    for (uint8_t i = 0; i < plan_.uplinkCount && i < 16; i++) {
+        if (session_.chMask & (1u << i)) {
+            enabled++;
+            onlyIdx = i;
+        }
     }
+    if (enabled == 1) {
+        session_.channelIndex = onlyIdx;
+        return;
+    }
+    // Multiple defaults before LinkADR: stay on lab seed (ul_channel) for single-radio Join.
+    // When NS listens on multiple freqs later, rotate among enabled bits here.
+    syncUlChannelIndex_();
 }
 
 uint32_t LwEndDevice::uplinkFreq_() {
     if (plan_.uplinkCount == 0) {
         return 0;
     }
-    if (!SettingsStore::ulHop()) {
+    // Ensure current index is still enabled (e.g. after LinkADR).
+    if ((session_.chMask & (1u << (session_.channelIndex % plan_.uplinkCount))) == 0) {
         syncUlChannelIndex_();
     }
     size_t idx = session_.channelIndex % plan_.uplinkCount;
@@ -241,10 +264,10 @@ void LwEndDevice::processDownlinkPhy_(uint8_t* phy, size_t len) {
             return;
         }
         session_.activateFromJoinAccept(session_.devNonce, ja.joinNonce, ja.netId, ja.devAddr, ja.dlSettings, ja.rxDelay);
-        LwRegion::Plan p;
-        LwRegion::getPlan(session_.band, p);
+        session_.band = plan_.band;
+        session_.initDefaultChMask(plan_);
         if (session_.rx2FreqHz == 0) {
-            session_.rx2FreqHz = p.rx2FreqHz;
+            session_.rx2FreqHz = plan_.rx2FreqHz;
         }
         syncUlChannelIndex_();
         classA_.onWindowClosed(true);

@@ -4,6 +4,7 @@
 #include "LwFrame.h"
 #include "LwLinkProbe.h"
 #include "LwMacCommands.h"
+#include "SettingsStore.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -15,6 +16,56 @@ void LwNetworkServer::begin(LwPhy* phy, const LwRegion::Plan& plan) {
         devices_[i] = DeviceSlot{};
     }
     listening_ = false;
+}
+
+uint8_t LwNetworkServer::operatingChannelIndex_() const {
+    if (plan_.uplinkCount == 0) {
+        return 0;
+    }
+    return static_cast<uint8_t>(SettingsStore::ulChannel() % plan_.uplinkCount);
+}
+
+uint32_t LwNetworkServer::operatingFreqHz_() const {
+    if (plan_.uplinkCount == 0) {
+        return 923200000UL;
+    }
+    return plan_.uplink[operatingChannelIndex_()].freqHz;
+}
+
+void LwNetworkServer::appendPendingFOpts_(DeviceSlot& s, const uint8_t* data, size_t len) {
+    if (data == nullptr || len == 0) {
+        return;
+    }
+    size_t room = LwMac::kFOptsMax - s.pendingFOptsLen;
+    if (len > room) {
+        len = room;
+    }
+    if (len == 0) {
+        return;
+    }
+    memcpy(s.pendingFOpts + s.pendingFOptsLen, data, len);
+    s.pendingFOptsLen = static_cast<uint8_t>(s.pendingFOptsLen + len);
+}
+
+void LwNetworkServer::queueLinkAdrReq_(DeviceSlot& s) {
+    // Ref: LoRaWAN TS001-1.0.3 §5.2 LinkADRReq
+    // Private single-radio: ChMask = 1 << operatingChannel
+    uint8_t ch = operatingChannelIndex_();
+    uint16_t mask = static_cast<uint16_t>(1u << ch);
+    uint8_t cmd[5] = {
+        LwMac::kCidLinkAdr,
+        0xFF, // keep DataRate and TXPower
+        static_cast<uint8_t>(mask & 0xFF),
+        static_cast<uint8_t>((mask >> 8) & 0xFF),
+        0x01, // ChMaskCntl=0, NbTrans=1
+    };
+    appendPendingFOpts_(s, cmd, sizeof(cmd));
+    s.hasPendingDl = true;
+    s.pendingConfirmed = false;
+    // FOpts-only if no app/ACK payload queued yet.
+    if (s.pendingLen == 0 && s.pendingPort != 0xFF && s.pendingPort != 0) {
+        s.pendingPort = 0xFE;
+    }
 }
 
 LwNetworkServer::DeviceSlot* LwNetworkServer::allocSlot_() {
@@ -117,6 +168,7 @@ LwMac::Status LwNetworkServer::queueDownlink(uint32_t devAddr, const uint8_t* pa
     if (len > 0 && payload != nullptr) {
         memcpy(s->pendingPayload, payload, len);
     }
+    // Keep any already-queued MAC FOpts (e.g. pending LinkADR).
     return LwMac::Status::Ok;
 }
 
@@ -129,7 +181,7 @@ void LwNetworkServer::startListen_() {
         listening_ = false;
         return;
     }
-    uint32_t freq = plan_.uplinkCount ? plan_.uplink[0].freqHz : 923200000UL;
+    uint32_t freq = operatingFreqHz_();
     uint8_t dr = plan_.defaultDr;
     (void)phy_->standby();
     (void)phy_->configureChannel(freq, dr);
@@ -221,8 +273,12 @@ void LwNetworkServer::handleJoinRequest_(const uint8_t* phy, size_t len, uint32_
     // Ref: LoRaWAN TS001-1.0.3 §6.2.5 Session key derivation
     memcpy(s->session.appKey, s->appKey, 16);
     s->session.activateFromJoinAccept(jr.devNonce, ja.joinNonce, ja.netId, ja.devAddr, ja.dlSettings, ja.rxDelay);
-    s->session.rx2FreqHz = plan_.rx2FreqHz;
     s->session.band = plan_.band;
+    s->session.initDefaultChMask(plan_);
+    // Private single-radio: RX2 uses operating listen freq.
+    s->session.rx2FreqHz = operatingFreqHz_();
+    s->session.rx2Dr = plan_.rx2Dr;
+    s->needLinkAdr = true;
 }
 
 /**
@@ -292,38 +348,39 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
     // Prefer FOpts for MAC answers (LinkCheckAns).
     // Ref: LoRaWAN TS001-1.0.3 §5.1
     if (macAnsLen > 0) {
+        appendPendingFOpts_(*s, macAns, macAnsLen);
         if (!s->hasPendingDl) {
             s->hasPendingDl = true;
             s->pendingConfirmed = false;
-            if (macAnsLen <= LwMac::kFOptsMax) {
-                // Use FOpts-only downlink via pendingPort sentinel 0xFE
-                s->pendingPort = 0xFE;
-                s->pendingLen = macAnsLen;
-                memcpy(s->pendingPayload, macAns, macAnsLen);
-            } else {
-                s->pendingPort = 0;
-                s->pendingLen = macAnsLen;
-                if (macAnsLen > sizeof(s->pendingPayload)) {
-                    macAnsLen = sizeof(s->pendingPayload);
-                    s->pendingLen = macAnsLen;
-                }
-                memcpy(s->pendingPayload, macAns, macAnsLen);
-            }
+            s->pendingPort = 0xFE;
+            s->pendingLen = 0;
         }
     }
 
-    if (s->hasPendingDl || df.mtype == LwMac::MType::ConfirmedDataUp) {
+    // Private single-radio: pin ED to operating channel after join.
+    // Ref: LoRaWAN TS001-1.0.3 §5.2 LinkADRReq
+    if (s->needLinkAdr) {
+        queueLinkAdrReq_(*s);
+        s->needLinkAdr = false;
+    }
+
+    if (s->hasPendingDl || s->pendingFOptsLen > 0 || df.mtype == LwMac::MType::ConfirmedDataUp) {
         dlDevice_ = s;
         dlUplinkDoneMs_ = millis();
         dlUplinkFreq_ = phy_->currentFreqHz();
         dlUplinkDr_ = phy_->currentDr();
         dlArmed_ = true;
         dlWindow_ = 0;
-        if (!s->hasPendingDl && df.mtype == LwMac::MType::ConfirmedDataUp) {
+        if (!s->hasPendingDl && s->pendingFOptsLen == 0 && df.mtype == LwMac::MType::ConfirmedDataUp) {
             s->hasPendingDl = true;
             s->pendingLen = 0;
             s->pendingConfirmed = false;
             s->pendingPort = 0xFF; // ACK-only
+        } else if (!s->hasPendingDl && s->pendingFOptsLen > 0) {
+            s->hasPendingDl = true;
+            if (s->pendingPort != 0 && s->pendingPort != 0xFF && s->pendingLen == 0) {
+                s->pendingPort = 0xFE;
+            }
         }
     }
 }
@@ -366,7 +423,7 @@ void LwNetworkServer::pollJoinAcceptTx_() {
         if (static_cast<int32_t>(now - target) < 0) {
             continue;
         }
-        uint32_t freq = (s.jaAttempt == 0) ? s.joinUplinkFreq : plan_.rx2FreqHz;
+        uint32_t freq = (s.jaAttempt == 0) ? s.joinUplinkFreq : operatingFreqHz_();
         uint8_t dr = (s.jaAttempt == 0) ? s.joinUplinkDr : plan_.rx2Dr;
         (void)phy_->standby();
         (void)phy_->configureChannel(freq, dr);
@@ -407,7 +464,7 @@ void LwNetworkServer::pollDownlinkTx_() {
         return;
     }
 
-    uint32_t freq = (dlWindow_ == 0) ? dlUplinkFreq_ : (s->session.rx2FreqHz ? s->session.rx2FreqHz : plan_.rx2FreqHz);
+    uint32_t freq = (dlWindow_ == 0) ? dlUplinkFreq_ : (s->session.rx2FreqHz ? s->session.rx2FreqHz : operatingFreqHz_());
     uint8_t dr = (dlWindow_ == 0) ? LwRegion::rx1DataRate(s->session.band, dlUplinkDr_, s->session.rx1DrOffset)
                                   : s->session.rx2Dr;
 
@@ -418,18 +475,30 @@ void LwNetworkServer::pollDownlinkTx_() {
     frame.devAddr = s->session.devAddr;
     frame.fCtrl = LwMac::kFCtrlAck;
     frame.fOptsLen = 0;
+
+    // Merge pending MAC FOpts (LinkADRReq, LinkCheckAns, …).
+    if (s->pendingFOptsLen > 0) {
+        size_t n = s->pendingFOptsLen;
+        if (n > LwMac::kFOptsMax) {
+            n = LwMac::kFOptsMax;
+        }
+        memcpy(frame.fOpts, s->pendingFOpts, n);
+        frame.fOptsLen = static_cast<uint8_t>(n);
+    }
+
     if (ackOnly) {
         frame.hasFPort = false;
         frame.frmPayloadLen = 0;
     } else if (foptsOnly) {
-        // LinkCheckAns (and other MAC answers) in FOpts only.
-        // Ref: LoRaWAN TS001-1.0.3 §4.3.1.6 / §5.1
-        size_t n = s->pendingLen;
-        if (n > LwMac::kFOptsMax) {
-            n = LwMac::kFOptsMax;
+        // Legacy path: MAC also stored in pendingPayload — merge if FOpts empty.
+        if (frame.fOptsLen == 0 && s->pendingLen > 0) {
+            size_t n = s->pendingLen;
+            if (n > LwMac::kFOptsMax) {
+                n = LwMac::kFOptsMax;
+            }
+            memcpy(frame.fOpts, s->pendingPayload, n);
+            frame.fOptsLen = static_cast<uint8_t>(n);
         }
-        memcpy(frame.fOpts, s->pendingPayload, n);
-        frame.fOptsLen = static_cast<uint8_t>(n);
         frame.hasFPort = false;
         frame.frmPayloadLen = 0;
     } else if (s->pendingPort == 0) {
@@ -451,6 +520,7 @@ void LwNetworkServer::pollDownlinkTx_() {
         LwMac::Status::Ok) {
         dlArmed_ = false;
         s->hasPendingDl = false;
+        s->pendingFOptsLen = 0;
         return;
     }
 
@@ -463,6 +533,8 @@ void LwNetworkServer::pollDownlinkTx_() {
         s->session.fCntDown = fCnt + 1;
         s->hasPendingDl = false;
         s->pendingPort = 1;
+        s->pendingLen = 0;
+        s->pendingFOptsLen = 0;
         dlArmed_ = false;
         dlDevice_ = nullptr;
     } else if (dlWindow_ == 0) {
