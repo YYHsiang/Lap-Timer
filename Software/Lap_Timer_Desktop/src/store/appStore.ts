@@ -13,6 +13,14 @@ export type AppSettings = {
   region: string
   /** AS923 uplink index: 0 = 923.2 MHz, 1 = 923.4 MHz. */
   ulChannel: number
+  /** RP002-1.0.3 §2.10.3 AS923 data-rate index (DR0–DR5). */
+  dataRate: number
+  /** RP002-1.0.3 §2.10.3 TXPower encoding index (0–7). */
+  txPower: number
+  /** LinkADR NbTrans (1–15). */
+  nbTrans: number
+  /** Slave LinkCheck probe interval ms; 0 = off. */
+  linkCheckIntervalMs: number
 }
 
 export type Device = {
@@ -252,7 +260,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
     autoJoin: 1,
     region: 'AS923',
-    ulChannel: 0
+    ulChannel: 0,
+    dataRate: 5,
+    txPower: 0,
+    nbTrans: 1,
+    linkCheckIntervalMs: 5000
   },
   selectedDeviceCode: null,
   showAddFlow: false,
@@ -648,14 +660,19 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadAppSettings: async () => {
     const raw = await window.lapTimer.settings.load()
+    const r = raw as AppSettings & { joinIntervalMs?: number }
     set({
       appSettings: {
-        ...raw,
-        autoJoin: normalizeAutoJoin(
-          (raw as AppSettings & { joinIntervalMs?: number }).autoJoin ??
-            (raw as { joinIntervalMs?: number }).joinIntervalMs ??
-            1
-        )
+        appEui: r.appEui,
+        appKey: r.appKey,
+        autoJoin: normalizeAutoJoin(r.autoJoin ?? r.joinIntervalMs ?? 1),
+        region: r.region || 'AS923',
+        ulChannel: r.ulChannel ?? 0,
+        dataRate: typeof r.dataRate === 'number' ? r.dataRate : 5,
+        txPower: typeof r.txPower === 'number' ? r.txPower : 0,
+        nbTrans: typeof r.nbTrans === 'number' ? r.nbTrans : 1,
+        linkCheckIntervalMs:
+          typeof r.linkCheckIntervalMs === 'number' ? r.linkCheckIntervalMs : 5000
       }
     })
   },

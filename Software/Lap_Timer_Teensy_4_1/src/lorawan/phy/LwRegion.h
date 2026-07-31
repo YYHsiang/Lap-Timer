@@ -60,9 +60,15 @@ void getPlan(Band band, Plan& out);
 
 /**
  * Map LoRaWAN data-rate index to SF/BW for dynamic bands (AS923/EU868 style).
- * Ref: LoRaWAN RP002-1.0.3 §2.7.3 / §2.2.3 Data rates
+ * Ref: LoRaWAN RP002-1.0.3 §2.10.3 AS923 / §2.2.3 EU868 Data rates
  */
 bool dataRateParams(Band band, uint8_t dr, DataRate& out);
+
+/**
+ * AS923/EU868 End-point Output Power encoding → EIRP dBm.
+ * Ref: LoRaWAN RP002-1.0.3 §2.10.3 (EIRP = MaxEIRP − 2×TXPower)
+ */
+int8_t eirpDbmFromTxPower(int8_t maxEirpDbm, uint8_t txPower);
 
 /**
  * RX1 data-rate given uplink DR and RX1DROffset.

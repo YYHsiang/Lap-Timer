@@ -57,6 +57,10 @@ type AppSettings = {
   autoJoin: 0 | 1
   region: string
   ulChannel: number
+  dataRate: number
+  txPower: number
+  nbTrans: number
+  linkCheckIntervalMs: number
 }
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -64,7 +68,23 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
   autoJoin: 1,
   region: 'AS923',
-  ulChannel: 0
+  ulChannel: 0,
+  dataRate: 5,
+  txPower: 0,
+  nbTrans: 1,
+  linkCheckIntervalMs: 5000
+}
+
+function clampInt(v: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof v === 'number' ? v : Number(v)
+  if (!Number.isFinite(n)) {
+    return fallback
+  }
+  const i = Math.floor(n)
+  if (i < min || i > max) {
+    return fallback
+  }
+  return i
 }
 
 function normalizeAutoJoin(v: unknown): 0 | 1 {
@@ -95,7 +115,16 @@ function loadAppSettingsFile(): AppSettings {
         raw.autoJoin ?? raw.joinIntervalMs ?? DEFAULT_APP_SETTINGS.autoJoin
       ),
       region: raw.region === 'AS923' ? 'AS923' : DEFAULT_APP_SETTINGS.region,
-      ulChannel
+      ulChannel,
+      dataRate: clampInt(raw.dataRate, 0, 5, DEFAULT_APP_SETTINGS.dataRate),
+      txPower: clampInt(raw.txPower, 0, 7, DEFAULT_APP_SETTINGS.txPower),
+      nbTrans: clampInt(raw.nbTrans, 1, 15, DEFAULT_APP_SETTINGS.nbTrans),
+      linkCheckIntervalMs: clampInt(
+        raw.linkCheckIntervalMs,
+        0,
+        86400000,
+        DEFAULT_APP_SETTINGS.linkCheckIntervalMs
+      )
     }
   } catch {
     return { ...DEFAULT_APP_SETTINGS }

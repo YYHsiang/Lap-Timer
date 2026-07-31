@@ -8,7 +8,8 @@ void LwSession::clear() {
     memset(this, 0, sizeof(*this));
     receiveDelay1Sec = 1;
     txDr = 5;
-    txPowerDbm = 14;
+    txPowerDbm = 16;
+    nbTrans = 1;
     channelIndex = 0;
     chMask = 0x0003; // AS923 defaults until plan applied
     band = LwRegion::Band::AS923;
@@ -26,6 +27,8 @@ void LwSession::setDefaultRxParams(const LwRegion::Plan& plan) {
     rx1DrOffset = 0;
     receiveDelay1Sec = 1;
     txDr = plan.defaultDr;
+    txPowerDbm = plan.maxEirpDbm;
+    nbTrans = 1;
     initDefaultChMask(plan);
 }
 

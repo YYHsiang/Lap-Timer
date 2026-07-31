@@ -15,7 +15,7 @@ Band bandFromName(const char* name) {
 
 bool dataRateParams(Band /*band*/, uint8_t dr, DataRate& out) {
     // AS923 and EU868 share LoRa DR0..DR5 mapping for this stack.
-    // Ref: LoRaWAN RP002-1.0.3 §2.7.3 AS923 / §2.2.3 EU868
+    // Ref: LoRaWAN RP002-1.0.3 §2.10.3 AS923 / §2.2.3 EU868
     switch (dr) {
         case 0:
             out = {12, 125.0f};
@@ -41,6 +41,13 @@ bool dataRateParams(Band /*band*/, uint8_t dr, DataRate& out) {
         default:
             return false;
     }
+}
+
+int8_t eirpDbmFromTxPower(int8_t maxEirpDbm, uint8_t txPower) {
+    if (txPower > 7) {
+        txPower = 7;
+    }
+    return static_cast<int8_t>(maxEirpDbm - static_cast<int8_t>(2 * txPower));
 }
 
 uint8_t rx1DataRate(Band /*band*/, uint8_t uplinkDr, uint8_t rx1DrOffset) {
@@ -78,7 +85,7 @@ void getPlan(Band band, Plan& out) {
     }
 
     // Default AS923 (Taiwan / APAC).
-    // Ref: LoRaWAN RP002-1.0.3 §2.7 AS923
+    // Ref: LoRaWAN RP002-1.0.3 §2.10 AS923
     out.band = Band::AS923;
     out.name = "AS923";
     out.uplinkCount = 2;

@@ -35,9 +35,9 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 | **Master** | Single-channel **gateway + Network Server** | Continuous listen on **operating channel**; Join Accept; Class A downlinks (RX1/RX2); post-join **LinkADRReq** pins ED ChMask |
 | **Slave** | **Class A end-device** | OTAA/ABP; uplinks among enabled `chMask` channels; opens RX1/RX2 after TX |
 
-**Private single-radio mode (current):** One SX1262 Master is half-duplex and listens on **one** AS923 frequency selected by Network settings / `lw_ul_channel` (**923.2** or **923.4** MHz). RX2 is overridden to that same frequency (not strict AS923 RX2=923.2-only). After join, Master sends **LinkADRReq** with a single-bit ChMask so the ED TX stays on that channel. This intentionally may disable one AS923 default channel — lab/track use, not public-network compliance.
+**Private single-radio mode (current):** One SX1262 Master is half-duplex and listens on **one** AS923 frequency selected by Settings / `lw_ul_channel` (**923.2** or **923.4** MHz). RX2 is overridden to that same frequency (not strict AS923 RX2=923.2-only). After join, Master sends **LinkADRReq** with a single-bit ChMask plus configured DataRate / TXPower / NbTrans so the ED TX stays on that channel. This intentionally may disable one AS923 default channel — lab/track use, not public-network compliance.
 
-**Desktop → Master only** for region/frequency. ED channel after join is set over LoRa via LinkADR, not by pushing `lw set ul channel` to every slave.
+**Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
 Threads (firmware):
 
@@ -49,7 +49,7 @@ Threads (firmware):
 
 DIO1 ISR calls `LwStack::onRadioIrq()` only; MAC/PHY work runs in the radio thread.
 
-Default regional plan: **AS923** (firmware also has `EU868`). Desktop Network settings list all RP002-1.0.3 §2.1 common names; only **AS923** is selectable. Public LoRaWAN sync word `0x34`.
+Default regional plan: **AS923** (firmware also has `EU868`). Desktop Settings list all RP002-1.0.3 §2.1 common names; only **AS923** is selectable. Public LoRaWAN sync word `0x34`.
 
 ---
 
@@ -97,16 +97,20 @@ Vendored `lib/RadioLib-master/.../LoRaWAN/` is **not** used by the app path (AES
 | `lw_join_interval_ms` | Slave auto-join when not joined; `0` = off | `30000` |
 | `lw_ul_hop` | Legacy SD key; **not** used for ED TX selection anymore | `false` |
 | `lw_ul_channel` | **Master:** operating listen / LinkADR channel index. **Slave:** Join/pre-ADR seed if that bit is in default `chMask` | `0` |
+| `lw_tx_dr` | Default / LinkADR data-rate index (AS923 DR0–DR5) | `5` |
+| `lw_tx_power` | AS923 TXPower encoding 0–7 (`EIRP = MaxEIRP − 2×n`, MaxEIRP=16) | `0` |
+| `lw_nb_trans` | LinkADR NbTrans (1–15) | `1` |
 
-Settings schema version: **6**.
+Settings schema version: **8**.
 
 ### 3.2 Channel / LinkADR policy (private single-radio)
 
 ```text
-Desktop Network settings
+Desktop Settings (Region / Radio / OTAA)
     │  serial: lw band AS923, lw set ul hop 0, lw set ul channel N
+    │          lw set dr DR, lw set txpower P, lw set nbtrans NBT
     ▼
-Master NS  ── listen + private RX2 on plan.uplink[N]
+Master NS  ── listen + private RX2 on plan.uplink[N] at DR
     │
 Slave ED ── Join on seed channel (prefer lw_ul_channel if enabled in default mask)
     │
@@ -114,9 +118,9 @@ Slave ED ── Join on seed channel (prefer lw_ul_channel if enabled in default
     │
     ├── First DataUp
     │
-    ◄── LinkADRReq  ChMask = 1<<N, DataRate/TXPower=0xFF, NbTrans=1
+    ◄── LinkADRReq  ChMask = 1<<N, DataRate/TXPower=(DR<<4)|P, NbTrans=NBT
     │
-    ├── apply chMask; if one bit → session.rx2FreqHz = that channel
+    ├── apply chMask, txDr, txPowerDbm, nbTrans; if one bit → session.rx2FreqHz = that channel
     │
     └── LinkADRAns on next uplink FOpts
 ```
@@ -124,13 +128,13 @@ Slave ED ── Join on seed channel (prefer lw_ul_channel if enabled in default
 | Piece | Behavior |
 |-------|----------|
 | Session `chMask` | Bit *i* → `plan.uplink[i]` enabled. AS923 defaults after join: `0x0003` (ch0+ch1) until LinkADR |
-| Master listen | `plan.uplink[lw_ul_channel % uplinkCount]` (not hard-coded to index 0) |
+| Master listen | `plan.uplink[lw_ul_channel % uplinkCount]` at `lw_tx_dr` |
 | Private RX2 | Same as operating listen freq (Master TX and ED RX2) |
-| LinkADRReq | Queued once after join on first Class A downlink (`pendingFOpts`); ChMask single bit for operating channel |
-| ED TX | Among enabled `chMask` bits. One bit → fixed. Multiple bits pre-ADR → stay on seed (`lw_ul_channel`) for Join reliability with single-radio Master |
+| LinkADRReq | Queued after join (and again when Master DR/TX/NbTrans/channel settings change); ChMask + DR + TXPower + NbTrans from SettingsStore |
+| ED TX | Among enabled `chMask` bits. One bit → fixed. Multiple bits pre-ADR → stay on seed (`lw_ul_channel`) for Join reliability with single-radio Master. Power via `setOutputPower(session.txPowerDbm)` |
 | Join-accept | No CFList (17-byte form) |
 
-Ref: TS001 §5.2 LinkADRReq / LinkADRAns; §6.2.5 Join-accept (CFList optional, unused here).
+Ref: TS001 §5.2 LinkADRReq / LinkADRAns; RP002-1.0.3 §2.10.3 AS923 Data Rate / End-point Output Power; §6.2.5 Join-accept (CFList optional, unused here).
 
 **Identity:** UID64 and DevEUI are **16 contiguous lowercase hex chars** from the Teensy UID byte API (`DeviceIdentity`), not the dashed `teensyUID64()` string. `device_code` = last 4 UID bytes as **8 hex chars** (bytes `[4…7]`). On SD load, `uid64` is always refreshed from the chip; invalid `device_code` is repaired from UID bytes. AppEUI (`lw_join_eui`) is shared across Master and all Slaves (desktop global setting).
 
@@ -190,7 +194,7 @@ FPort **1** is reserved for future lap / app data.
 |-----|------|-----------|-----|
 | `0x02` | LinkCheckReq | ED → NS | Empty CID in FOpts on each probe uplink |
 | `0x02` | LinkCheckAns | NS → ED | Margin + GwCnt (Margin ≈ UL SNR, GwCnt=1 on this single-channel GW) |
-| `0x03` | LinkADRReq | NS → ED | After join: ChMask pin to operating channel (private single-radio) |
+| `0x03` | LinkADRReq | NS → ED | After join / settings change: ChMask + DR + TXPower + NbTrans |
 | `0x03` | LinkADRAns | ED → NS | PowerACK \| DataRateACK \| ChannelMaskACK bits |
 
 Ref: LoRaWAN TS001-1.0.3 §5.1 / §5.2.
@@ -237,6 +241,12 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `lw set ul hop <0\|1>` | — | Save hop flag (Desktop forces `0`; ED TX ignores hop) |
 | `lw set ul channel` | — | Print `lw_ul_channel` |
 | `lw set ul channel <n>` | `0…255` (used as `% uplinkCount`) | Save operating/seed channel; **Master:** radio re-init (listen retune) |
+| `lw set dr` | — | Print `lw_tx_dr` |
+| `lw set dr <0-5>` | AS923 DR0–DR5 | Save data rate; **Master:** re-queue LinkADR + radio re-init |
+| `lw set txpower` | — | Print `lw_tx_power` |
+| `lw set txpower <0-7>` | RP002 §2.10.3 TXPower | Save TXPower index; **Master:** re-queue LinkADR + radio re-init |
+| `lw set nbtrans` | — | Print `lw_nb_trans` |
+| `lw set nbtrans <1-15>` | LinkADR NbTrans | Save NbTrans; **Master:** re-queue LinkADR |
 | `lw provision otaa <deveui16hex>` | Master only | `provisionOtaa` for DevEUI using stored AppEUI+AppKey |
 | `lw up [conf] [port] [hex\|"text"]` | optional confirmed, FPort, payload | Slave: application uplink |
 | `lw down <devAddr> [port] ["text"]` | Master only | Queue Class A downlink |
@@ -307,24 +317,43 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **LinkCheck 5s** (slave only) | `lw linkcheck 5000` on selected slave serial |
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / join interval; provisions Master + `lw join` |
-| **Settings** view (app) | Global network config in `appSettings.json` (see below) |
+| **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
 
 ### 7.1 Network settings (`appSettings.json`)
 
+Desktop Settings UI categories:
+
+| Category | Fields |
+|----------|--------|
+| **General** | Default auto-join; default LinkCheck interval (ms, `0` = off) |
+| **Region** | Regional Parameter (§2.1); operating frequency (923.2 / 923.4) |
+| **Radio** | Data Rate + TXPower (RP002-1.0.3 §2.10.3); NbTrans (1–15) |
+| **OTAA** | AppEUI, AppKey |
+
 | Field | Meaning |
 |-------|---------|
-| `appEui` / `appKey` / `joinIntervalMs` | Shared OTAA defaults |
+| `appEui` / `appKey` / `autoJoin` | Shared OTAA defaults |
 | `region` | RP002-1.0.3 §2.1 common name; only **`AS923`** implemented (others listed as not implemented in UI) |
 | `ulChannel` | `0` = 923.2 MHz, `1` = 923.4 MHz (AS923 single-select) |
+| `dataRate` | AS923 DR0–DR5 (default `5`) |
+| `txPower` | AS923 TXPower 0–7 (default `0` = Max EIRP 16 dBm) |
+| `nbTrans` | LinkADR NbTrans 1–15 (default `1`) |
+| `linkCheckIntervalMs` | Default slave LinkCheck period; `0` = off (default `5000`) |
 
-**Save → Master serial only:**
+**Save → Master serial:**
 
 1. `lw set appeui …` / `lw set appkey …`
 2. `lw band AS923`
 3. `lw set ul hop 0`
 4. `lw set ul channel <ulChannel>`
+5. `lw set dr <dataRate>`
+6. `lw set txpower <txPower>`
+7. `lw set nbtrans <nbTrans>`
+8. `lw linkcheck <linkCheckIntervalMs>`
 
-If region/frequency (or credentials) change, the app confirms before pushing and warns that devices may need to **rejoin** after Master retunes. Do **not** push operating channel to every slave over USB for the production path — slaves get ChMask via LinkADR after join.
+**Save → each connected slave:** `lw linkcheck <linkCheckIntervalMs>` (OTAA activate also applies the app default LinkCheck to that slave).
+
+If region / frequency / DR / TX / NbTrans (or credentials) change, the app confirms before pushing and warns that devices may need to **rejoin** or wait for LinkADR after Master updates. Do **not** push operating channel / DR / TX over USB to every slave for the production path — slaves get those via LinkADR after join.
 
 Connect Master USB to receive `link_probe_ul` while slaves probe over LoRa (slave USB optional for metrics).
 
@@ -372,3 +401,4 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-07-30 | Device page UX: `settings` dump, dev_addr RSSI routing, master-left layout, uppercase codes |
 | 2026-07-30 | Slave `lw_ul_hop` / `lw_ul_channel` (defaults off / 0); settings v6; single-channel GW listen note; dual-SX1262 future |
 | 2026-07-31 | Private single-radio + LinkADR ChMask; Master listen/RX2 on `lw_ul_channel`; Desktop region/freq (AS923 only) Master-only push; ED TX via `chMask` |
+| 2026-07-31 | Desktop Cursor-style Settings (General/Region/Radio/OTAA); AS923 §2.10.3 DR/TXPower + NbTrans + LinkCheck default; LinkADR encodes DR/TX/NbTrans; settings v8 |

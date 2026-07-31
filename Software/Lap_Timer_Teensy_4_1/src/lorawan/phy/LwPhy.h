@@ -27,7 +27,7 @@ class LwPhy {
      * Initialize SX1262 in LoRa mode with public LoRaWAN sync word.
      * Ref: LoRaWAN TS001-1.0.3 §6.1.1 Preamble length / Sync word (0x34)
      */
-    int16_t begin(LwRegion::Band band, uint8_t dataRate, int8_t txPowerDbm = 14);
+    int16_t begin(LwRegion::Band band, uint8_t dataRate, int8_t txPowerDbm = 16);
 
     bool isReady() const { return ready_; }
     SX1262& radio() { return radio_; }
@@ -37,6 +37,9 @@ class LwPhy {
      * Ref: LoRaWAN RP002-1.0.3 data rates / channel frequencies
      */
     int16_t configureChannel(uint32_t freqHz, uint8_t dataRate);
+
+    /** Apply conducted TX power for the next uplink (dBm). */
+    int16_t setTxPower(int8_t txPowerDbm);
 
     /**
      * Start asynchronous transmit of a PHYPayload.

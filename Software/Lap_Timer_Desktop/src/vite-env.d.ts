@@ -33,6 +33,10 @@ declare global {
           autoJoin: 0 | 1
           region: string
           ulChannel: number
+          dataRate: number
+          txPower: number
+          nbTrans: number
+          linkCheckIntervalMs: number
         }>
         save: (settings: {
           appEui: string
@@ -40,6 +44,10 @@ declare global {
           autoJoin: 0 | 1
           region: string
           ulChannel: number
+          dataRate: number
+          txPower: number
+          nbTrans: number
+          linkCheckIntervalMs: number
         }) => Promise<{ ok: boolean }>
       }
     }

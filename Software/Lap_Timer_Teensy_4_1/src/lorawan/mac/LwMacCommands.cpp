@@ -49,6 +49,7 @@ void processDownlinkCommands(LwSession& session, const uint8_t* cmds, size_t len
                 i += 2;
                 uint8_t redundancy = cmds[i++];
                 uint8_t chMaskCntl = (redundancy >> 4) & 0x07;
+                uint8_t nbTrans = redundancy & 0x0F;
                 uint8_t dr = (dataRateTxPower >> 4) & 0x0F;
                 uint8_t txPow = dataRateTxPower & 0x0F;
 
@@ -103,8 +104,13 @@ void processDownlinkCommands(LwSession& session, const uint8_t* cmds, size_t len
                     if (txPow > 7) {
                         powerAck = false;
                     } else {
-                        session.txPowerDbm = static_cast<int8_t>(14 - 2 * txPow);
+                        // Ref: LoRaWAN RP002-1.0.3 ?2.10.3 EIRP = MaxEIRP ? 2?TXPower
+                        session.txPowerDbm = LwRegion::eirpDbmFromTxPower(plan.maxEirpDbm, txPow);
                     }
+                }
+                // NbTrans 0 means keep previous (TS001); treat 0 as keep.
+                if (nbTrans != 0) {
+                    session.nbTrans = nbTrans;
                 }
 
                 if (powerAck) {

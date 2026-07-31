@@ -344,6 +344,7 @@ void SerialLog::eventHelp() {
     cmds.add("lw linkcheck | lw linkcheck <ms>");
     cmds.add("lw set appeui <16hex> | lw set appkey <32hex>");
     cmds.add("lw set ul hop [0|1] | lw set ul channel [n]");
+    cmds.add("lw set dr [0-5] | lw set txpower [0-7] | lw set nbtrans [1-15]");
     cmds.add("lw provision otaa <deveui16hex>");
     cmds.add("time | time set Y M D h m s");
     cmds.add("radio init");
@@ -421,6 +422,9 @@ void SerialLog::eventSettingsDump() {
     doc["lw_auto_join"] = SettingsStore::autoJoin();
     doc["lw_ul_hop"] = SettingsStore::ulHop();
     doc["lw_ul_channel"] = SettingsStore::ulChannel();
+    doc["lw_tx_dr"] = SettingsStore::txDr();
+    doc["lw_tx_power"] = SettingsStore::txPower();
+    doc["lw_nb_trans"] = SettingsStore::nbTrans();
     emitDoc(doc);
 }
 

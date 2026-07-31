@@ -72,7 +72,11 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
       appKey: appKey.toUpperCase(),
       autoJoin,
       region: appSettings.region || 'AS923',
-      ulChannel: appSettings.ulChannel ?? 0
+      ulChannel: appSettings.ulChannel ?? 0,
+      dataRate: appSettings.dataRate ?? 5,
+      txPower: appSettings.txPower ?? 0,
+      nbTrans: appSettings.nbTrans ?? 1,
+      linkCheckIntervalMs: appSettings.linkCheckIntervalMs ?? 5000
     }
 
     try {
@@ -81,6 +85,10 @@ export function OtaaSetupSheet({ device, onClose }: Props) {
       await window.lapTimer.serial.writeLine(path, `lw set appeui ${settings.appEui}`)
       await window.lapTimer.serial.writeLine(path, `lw set appkey ${settings.appKey}`)
       await window.lapTimer.serial.writeLine(path, `lw auto join ${settings.autoJoin}`)
+      await window.lapTimer.serial.writeLine(
+        path,
+        `lw linkcheck ${settings.linkCheckIntervalMs}`
+      )
 
       const master = devices.find((d) => d.deviceCode === masterDeviceCode)
       if (master?.comPath && connectedPaths.includes(master.comPath)) {

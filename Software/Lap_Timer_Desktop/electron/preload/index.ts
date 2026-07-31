@@ -67,6 +67,10 @@ contextBridge.exposeInMainWorld('lapTimer', {
       autoJoin: 0 | 1
       region: string
       ulChannel: number
+      dataRate: number
+      txPower: number
+      nbTrans: number
+      linkCheckIntervalMs: number
     }> => ipcRenderer.invoke('settings:load'),
     save: (settings: {
       appEui: string
@@ -74,6 +78,10 @@ contextBridge.exposeInMainWorld('lapTimer', {
       autoJoin: 0 | 1
       region: string
       ulChannel: number
+      dataRate: number
+      txPower: number
+      nbTrans: number
+      linkCheckIntervalMs: number
     }): Promise<{ ok: boolean }> => ipcRenderer.invoke('settings:save', settings)
   }
 })

@@ -8,7 +8,7 @@ LwPhy::LwPhy()
       band_(LwRegion::Band::AS923),
       currentDr_(5),
       currentFreqHz_(923200000UL),
-      txPowerDbm_(14) {}
+      txPowerDbm_(16) {}
 
 void LwPhy::configureExternalRfSwitch_() {
     static const uint32_t rfswitch_pins[Module::RFSWITCH_MAX_PINS] = {
@@ -90,6 +90,17 @@ int16_t LwPhy::configureChannel(uint32_t freqHz, uint8_t dataRate) {
     currentFreqHz_ = freqHz;
     currentDr_ = dataRate;
     return RADIOLIB_ERR_NONE;
+}
+
+int16_t LwPhy::setTxPower(int8_t txPowerDbm) {
+    if (!ready_) {
+        return RADIOLIB_ERR_WRONG_MODEM;
+    }
+    int16_t state = radio_.setOutputPower(txPowerDbm);
+    if (state == RADIOLIB_ERR_NONE) {
+        txPowerDbm_ = txPowerDbm;
+    }
+    return state;
 }
 
 int16_t LwPhy::startTransmit(const uint8_t* data, size_t len) {

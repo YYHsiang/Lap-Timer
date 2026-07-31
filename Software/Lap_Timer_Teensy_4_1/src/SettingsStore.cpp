@@ -28,10 +28,13 @@ uint32_t SettingsStore::linkCheckIntervalMs_ = 5000;
 uint8_t SettingsStore::autoJoin_ = 1;
 bool SettingsStore::ulHop_ = false;
 uint8_t SettingsStore::ulChannel_ = 0;
+uint8_t SettingsStore::txDr_ = 5;
+uint8_t SettingsStore::txPower_ = 0;
+uint8_t SettingsStore::nbTrans_ = 1;
 
 namespace {
 constexpr const char* kSettingsPath = "/settings.json";
-constexpr int kSettingsVersion = 7;
+constexpr int kSettingsVersion = 8;
 
 uint8_t coerceAutoJoin(uint32_t v) {
     return (v != 0) ? 1u : 0u;
@@ -95,6 +98,9 @@ bool SettingsStore::loadOrCreate_() {
     autoJoin_ = 1;
     ulHop_ = false;
     ulChannel_ = 0;
+    txDr_ = 5;
+    txPower_ = 0;
+    nbTrans_ = 1;
 
     if (!SD.exists(kSettingsPath)) {
         usedDefault_ = true;
@@ -160,6 +166,36 @@ bool SettingsStore::loadOrCreate_() {
         }
         ulChannel_ = static_cast<uint8_t>(ch);
     }
+    {
+        int dr = doc["lw_tx_dr"] | 5;
+        if (dr < 0) {
+            dr = 0;
+        }
+        if (dr > 5) {
+            dr = 5;
+        }
+        txDr_ = static_cast<uint8_t>(dr);
+    }
+    {
+        int pwr = doc["lw_tx_power"] | 0;
+        if (pwr < 0) {
+            pwr = 0;
+        }
+        if (pwr > 7) {
+            pwr = 7;
+        }
+        txPower_ = static_cast<uint8_t>(pwr);
+    }
+    {
+        int n = doc["lw_nb_trans"] | 1;
+        if (n < 1) {
+            n = 1;
+        }
+        if (n > 15) {
+            n = 15;
+        }
+        nbTrans_ = static_cast<uint8_t>(n);
+    }
 
     copyStr(uid64_, sizeof(uid64_), DeviceIdentity::uid64());
     if (initialized_ && !isHexLen(deviceCode_, 8)) {
@@ -198,6 +234,9 @@ bool SettingsStore::save_() {
     doc["lw_auto_join"] = autoJoin_;
     doc["lw_ul_hop"] = ulHop_;
     doc["lw_ul_channel"] = ulChannel_;
+    doc["lw_tx_dr"] = txDr_;
+    doc["lw_tx_power"] = txPower_;
+    doc["lw_nb_trans"] = nbTrans_;
     serializeJson(doc, f);
     f.close();
     return true;
@@ -281,6 +320,39 @@ bool SettingsStore::setUlChannelAndSave(uint8_t channel) {
     return save_();
 }
 
+bool SettingsStore::setTxDrAndSave(uint8_t dr) {
+    if (dr > 5) {
+        return false;
+    }
+    txDr_ = dr;
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
+bool SettingsStore::setTxPowerAndSave(uint8_t txPower) {
+    if (txPower > 7) {
+        return false;
+    }
+    txPower_ = txPower;
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
+bool SettingsStore::setNbTransAndSave(uint8_t nbTrans) {
+    if (nbTrans < 1 || nbTrans > 15) {
+        return false;
+    }
+    nbTrans_ = nbTrans;
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
 bool SettingsStore::setJoinEuiAndSave(const char* hex16) {
     if (!isHexLen(hex16, 16)) {
         return false;
@@ -339,6 +411,9 @@ bool SettingsStore::factoryResetAndSave() {
     autoJoin_ = 1;
     ulHop_ = false;
     ulChannel_ = 0;
+    txDr_ = 5;
+    txPower_ = 0;
+    nbTrans_ = 1;
     if (!sdOk_) {
         return false;
     }
@@ -361,5 +436,8 @@ void SettingsStore::emitBootEvents() {
     SerialLog::eventMsgInt("lw_auto_join", "on", (int32_t)autoJoin_);
     SerialLog::eventMsgInt("lw_ul_hop", "hop", ulHop_ ? 1 : 0);
     SerialLog::eventMsgInt("lw_ul_channel", "ch", (int32_t)ulChannel_);
+    SerialLog::eventMsgInt("lw_tx_dr", "dr", (int32_t)txDr_);
+    SerialLog::eventMsgInt("lw_tx_power", "pwr", (int32_t)txPower_);
+    SerialLog::eventMsgInt("lw_nb_trans", "n", (int32_t)nbTrans_);
     SerialLog::eventDeviceInfo();
 }

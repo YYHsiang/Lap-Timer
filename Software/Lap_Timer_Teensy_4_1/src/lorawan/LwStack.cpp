@@ -83,7 +83,12 @@ bool LwStack::begin() {
     phy_.attach();
     LwRegion::Band band = LwRegion::bandFromName(SettingsStore::bandName());
     LwRegion::getPlan(band, plan_);
-    int16_t st = phy_.begin(band, plan_.defaultDr, 14);
+    uint8_t dr = SettingsStore::txDr();
+    if (dr > 5) {
+        dr = plan_.defaultDr;
+    }
+    int8_t eirp = LwRegion::eirpDbmFromTxPower(plan_.maxEirpDbm, SettingsStore::txPower());
+    int16_t st = phy_.begin(band, dr, eirp);
     if (st != RADIOLIB_ERR_NONE) {
         begun_ = false;
         return false;

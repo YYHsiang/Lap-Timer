@@ -50,14 +50,30 @@ void LwNetworkServer::appendPendingFOpts_(DeviceSlot& s, const uint8_t* data, si
 void LwNetworkServer::queueLinkAdrReq_(DeviceSlot& s) {
     // Ref: LoRaWAN TS001-1.0.3 §5.2 LinkADRReq
     // Private single-radio: ChMask = 1 << operatingChannel
+    // DataRate/TXPower/NbTrans from SettingsStore (RP002-1.0.3 §2.10.3 AS923)
     uint8_t ch = operatingChannelIndex_();
     uint16_t mask = static_cast<uint16_t>(1u << ch);
+    uint8_t dr = SettingsStore::txDr();
+    if (dr > 5) {
+        dr = 5;
+    }
+    uint8_t txPow = SettingsStore::txPower();
+    if (txPow > 7) {
+        txPow = 7;
+    }
+    uint8_t nb = SettingsStore::nbTrans();
+    if (nb < 1) {
+        nb = 1;
+    }
+    if (nb > 15) {
+        nb = 15;
+    }
     uint8_t cmd[5] = {
         LwMac::kCidLinkAdr,
-        0xFF, // keep DataRate and TXPower
+        static_cast<uint8_t>((dr << 4) | (txPow & 0x0F)),
         static_cast<uint8_t>(mask & 0xFF),
         static_cast<uint8_t>((mask >> 8) & 0xFF),
-        0x01, // ChMaskCntl=0, NbTrans=1
+        static_cast<uint8_t>(nb & 0x0F), // ChMaskCntl=0, NbTrans
     };
     appendPendingFOpts_(s, cmd, sizeof(cmd));
     s.hasPendingDl = true;
@@ -65,6 +81,14 @@ void LwNetworkServer::queueLinkAdrReq_(DeviceSlot& s) {
     // FOpts-only if no app/ACK payload queued yet.
     if (s.pendingLen == 0 && s.pendingPort != 0xFF && s.pendingPort != 0) {
         s.pendingPort = 0xFE;
+    }
+}
+
+void LwNetworkServer::requestLinkAdrAll() {
+    for (size_t i = 0; i < kMaxDevices; i++) {
+        if (devices_[i].used && devices_[i].session.active) {
+            devices_[i].needLinkAdr = true;
+        }
     }
 }
 
@@ -182,7 +206,10 @@ void LwNetworkServer::startListen_() {
         return;
     }
     uint32_t freq = operatingFreqHz_();
-    uint8_t dr = plan_.defaultDr;
+    uint8_t dr = SettingsStore::txDr();
+    if (dr > 5) {
+        dr = plan_.defaultDr;
+    }
     (void)phy_->standby();
     (void)phy_->configureChannel(freq, dr);
     (void)phy_->startReceive(0);

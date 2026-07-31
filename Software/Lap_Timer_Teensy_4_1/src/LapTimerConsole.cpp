@@ -195,6 +195,75 @@ void LapTimerConsole::tryLwSet_(char* args) {
         SerialLog::eventSerialUnknown(rejected);
         return;
     }
+    if (lineStartsWith_(args, "dr")) {
+        args = skipSpaces_(args + 2);
+        if (*args == '\0') {
+            SerialLog::eventMsgInt("lw_tx_dr", "dr", (int32_t)SettingsStore::txDr());
+            return;
+        }
+        long v = strtol(args, &args, 10);
+        if (v < 0 || v > 5) {
+            SerialLog::eventSerialUnknown(rejected);
+            return;
+        }
+        if (!SettingsStore::setTxDrAndSave(static_cast<uint8_t>(v))) {
+            SerialLog::eventSerialUnknown(rejected);
+            return;
+        }
+        if (SettingsStore::isMaster()) {
+            LwStack::instance().networkServer().requestLinkAdrAll();
+            if (!RadioCommands::pushInit()) {
+                SerialLog::eventRadioCmdDropped();
+            }
+        }
+        SerialLog::eventMsgInt("lw_tx_dr", "dr", (int32_t)SettingsStore::txDr());
+        return;
+    }
+    if (lineStartsWith_(args, "txpower")) {
+        args = skipSpaces_(args + 7);
+        if (*args == '\0') {
+            SerialLog::eventMsgInt("lw_tx_power", "pwr", (int32_t)SettingsStore::txPower());
+            return;
+        }
+        long v = strtol(args, &args, 10);
+        if (v < 0 || v > 7) {
+            SerialLog::eventSerialUnknown(rejected);
+            return;
+        }
+        if (!SettingsStore::setTxPowerAndSave(static_cast<uint8_t>(v))) {
+            SerialLog::eventSerialUnknown(rejected);
+            return;
+        }
+        if (SettingsStore::isMaster()) {
+            LwStack::instance().networkServer().requestLinkAdrAll();
+            if (!RadioCommands::pushInit()) {
+                SerialLog::eventRadioCmdDropped();
+            }
+        }
+        SerialLog::eventMsgInt("lw_tx_power", "pwr", (int32_t)SettingsStore::txPower());
+        return;
+    }
+    if (lineStartsWith_(args, "nbtrans")) {
+        args = skipSpaces_(args + 7);
+        if (*args == '\0') {
+            SerialLog::eventMsgInt("lw_nb_trans", "n", (int32_t)SettingsStore::nbTrans());
+            return;
+        }
+        long v = strtol(args, &args, 10);
+        if (v < 1 || v > 15) {
+            SerialLog::eventSerialUnknown(rejected);
+            return;
+        }
+        if (!SettingsStore::setNbTransAndSave(static_cast<uint8_t>(v))) {
+            SerialLog::eventSerialUnknown(rejected);
+            return;
+        }
+        if (SettingsStore::isMaster()) {
+            LwStack::instance().networkServer().requestLinkAdrAll();
+        }
+        SerialLog::eventMsgInt("lw_nb_trans", "n", (int32_t)SettingsStore::nbTrans());
+        return;
+    }
     SerialLog::eventSerialUnknown(rejected);
 }
 

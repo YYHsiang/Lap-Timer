@@ -35,6 +35,7 @@ struct LwSession {
     uint8_t receiveDelay1Sec; // RxTiming — seconds for RECEIVE_DELAY1
     uint8_t txDr;
     int8_t txPowerDbm;
+    uint8_t nbTrans; // LinkADR NbTrans; 1 = single TX
     uint8_t channelIndex;
     uint16_t chMask; // bit i → plan.uplink[i] enabled (LinkADR / defaults)
 

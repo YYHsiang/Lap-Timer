@@ -16,6 +16,15 @@ void LwEndDevice::begin(LwPhy* phy, const LwRegion::Plan& plan) {
     plan_ = plan;
     session_.clear();
     session_.setDefaultRxParams(plan_);
+    session_.txDr = SettingsStore::txDr();
+    if (session_.txDr > 5) {
+        session_.txDr = plan_.defaultDr;
+    }
+    session_.txPowerDbm = LwRegion::eirpDbmFromTxPower(plan_.maxEirpDbm, SettingsStore::txPower());
+    session_.nbTrans = SettingsStore::nbTrans();
+    if (session_.nbTrans < 1) {
+        session_.nbTrans = 1;
+    }
     syncUlChannelIndex_();
     state_ = State::Idle;
     classA_.reset();
@@ -133,6 +142,7 @@ LwMac::Status LwEndDevice::startJoin() {
     lastUplinkDr_ = session_.txDr;
     (void)phy_->standby();
     (void)phy_->configureChannel(lastUplinkFreq_, lastUplinkDr_);
+    (void)phy_->setTxPower(session_.txPowerDbm);
     int16_t r = phy_->startTransmit(phy, len);
     if (r != RADIOLIB_ERR_NONE) {
         return LwMac::Status::Busy;
@@ -217,6 +227,7 @@ LwMac::Status LwEndDevice::sendUplinkInternal_(const uint8_t* payload, size_t le
     lastUplinkDr_ = session_.txDr;
     (void)phy_->standby();
     (void)phy_->configureChannel(lastUplinkFreq_, lastUplinkDr_);
+    (void)phy_->setTxPower(session_.txPowerDbm);
     int16_t r = phy_->startTransmit(phyBuf, phyLen);
     if (r != RADIOLIB_ERR_NONE) {
         return LwMac::Status::Busy;

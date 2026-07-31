@@ -76,6 +76,9 @@ class LwNetworkServer {
     /** Start continuous single-channel listen (Master only). */
     void startListening();
 
+    /** Mark all joined devices to receive LinkADR on next Class A downlink. */
+    void requestLinkAdrAll();
+
   private:
     DeviceSlot* findByDevEui_(const uint8_t devEui[8]);
     DeviceSlot* findByDevAddr_(uint32_t addr);

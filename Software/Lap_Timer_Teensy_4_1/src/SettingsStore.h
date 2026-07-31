@@ -41,6 +41,12 @@ class SettingsStore {
     static bool ulHop() { return ulHop_; }
     /** Slave uplink: fixed channel index when hop is off (default 0 = plan.uplink[0]). */
     static uint8_t ulChannel() { return ulChannel_; }
+    /** Default / LinkADR data-rate index (AS923 DR0–DR5). */
+    static uint8_t txDr() { return txDr_; }
+    /** AS923 TXPower encoding index 0–7 (EIRP = MaxEIRP − 2×n). */
+    static uint8_t txPower() { return txPower_; }
+    /** LinkADR NbTrans (1–15). */
+    static uint8_t nbTrans() { return nbTrans_; }
 
     static bool setRoleAndSave(Role r);
     static bool initializeAndSave(Role r, bool force = false);
@@ -51,6 +57,9 @@ class SettingsStore {
     static bool setAutoJoinAndSave(uint8_t enabled);
     static bool setUlHopAndSave(bool hop);
     static bool setUlChannelAndSave(uint8_t channel);
+    static bool setTxDrAndSave(uint8_t dr);
+    static bool setTxPowerAndSave(uint8_t txPower);
+    static bool setNbTransAndSave(uint8_t nbTrans);
     static bool setJoinEuiAndSave(const char* hex16);
     static bool setAppKeyAndSave(const char* hex32);
     static bool factoryResetAndSave();
@@ -81,6 +90,9 @@ class SettingsStore {
     static uint8_t autoJoin_;
     static bool ulHop_;
     static uint8_t ulChannel_;
+    static uint8_t txDr_;
+    static uint8_t txPower_;
+    static uint8_t nbTrans_;
 };
 
 #endif
