@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react'
 import type { Device, NdjsonEvent } from '@/store/appStore'
 import {
   deriveLoraConnected,
@@ -6,6 +7,7 @@ import {
   formatDeviceCodeForDisplay,
   isSyntheticDeviceCode
 } from '@/store/appStore'
+import { queryStatus, type BoardStatus } from '@/lib/serialQuery'
 
 type Props = {
   device: Device
@@ -20,6 +22,178 @@ type Props = {
   onDelete: () => void
   commandsEnabled: boolean
   linkCheckEnabled?: boolean
+}
+
+type IconState = 'ok' | 'pending' | 'fail' | 'idle'
+
+type PipelineIcon = {
+  id: 'init' | 'radio' | 'session' | 'link'
+  label: string
+  state: IconState
+  title: string
+}
+
+function hintLabel(hint: string | undefined): string {
+  switch (hint) {
+    case 'sd_unavailable':
+      return 'SD card unavailable'
+    case 'run_init_master_or_slave':
+      return 'Run init master|slave'
+    case 'radio_init_failed_retrying':
+      return 'Radio init failed — retrying'
+    case 'waiting_otaa_or_enable_auto_join':
+      return 'Waiting for OTAA join'
+    case 'auto_join_off':
+      return 'Auto-join off — join manually'
+    case 'joined_no_linkcheck_yet':
+      return 'Joined — waiting for LinkCheck'
+    case 'gw_not_listening':
+      return 'Gateway not listening'
+    case 'ready':
+      return 'Ready'
+    default:
+      return hint ?? ''
+  }
+}
+
+function buildPipeline(status: BoardStatus | null, serialOn: boolean, role?: string): PipelineIcon[] {
+  const isMaster = (status?.role ?? role) === 'master'
+  const isSlave = (status?.role ?? role) === 'slave'
+
+  const initOk = Boolean(status?.initialized && status.sdOk)
+  const initFail = status != null && (!status.sdOk || !status.initialized)
+  const radioOk = Boolean(status?.radioOk)
+  const sessionOk = isMaster ? Boolean(status?.listening) : Boolean(status?.joined)
+  const linkOk = Boolean(status?.linkOk)
+  const autoJoinOn = (status?.autoJoin ?? 1) !== 0
+
+  let activePending: PipelineIcon['id'] | null = null
+  if (status != null && serialOn) {
+    if (!initOk) {
+      activePending = null // hard fail, not pending
+    } else if (!radioOk) {
+      activePending = 'radio'
+    } else if (isSlave && !sessionOk && autoJoinOn) {
+      activePending = 'session'
+    } else if (isSlave && sessionOk && !linkOk) {
+      activePending = 'link'
+    } else if (isMaster && radioOk && !sessionOk) {
+      activePending = 'session'
+    } else if (isMaster && sessionOk && !linkOk) {
+      activePending = 'link'
+    }
+  }
+
+  const stateFor = (id: PipelineIcon['id'], ok: boolean, fail: boolean): IconState => {
+    if (ok) {
+      return 'ok'
+    }
+    if (activePending === id) {
+      return 'pending'
+    }
+    if (fail) {
+      return 'fail'
+    }
+    return 'idle'
+  }
+
+  const initState: IconState = initOk
+    ? 'ok'
+    : initFail
+      ? 'fail'
+      : 'idle'
+
+  const radioState = !initOk
+    ? 'idle'
+    : stateFor('radio', radioOk, status != null && !radioOk && !serialOn)
+
+  const sessionUnlocked = initOk && radioOk
+  const sessionState = !sessionUnlocked
+    ? 'idle'
+    : stateFor(
+        'session',
+        sessionOk,
+        isSlave && !sessionOk && !autoJoinOn
+      )
+
+  const linkUnlocked = sessionUnlocked && sessionOk
+  const linkState = !linkUnlocked ? 'idle' : stateFor('link', linkOk, false)
+
+  return [
+    {
+      id: 'init',
+      label: 'Init',
+      state: initState,
+      title: !status?.sdOk ? 'SD unavailable' : initOk ? 'Initialized' : 'Not initialized'
+    },
+    {
+      id: 'radio',
+      label: 'Radio',
+      state: radioState,
+      title: radioOk ? 'Radio ready' : 'Radio not ready'
+    },
+    {
+      id: 'session',
+      label: isMaster ? 'GW' : 'Join',
+      state: sessionState,
+      title: isMaster
+        ? sessionOk
+          ? 'Gateway listening'
+          : 'Gateway not listening'
+        : sessionOk
+          ? 'Joined'
+          : autoJoinOn
+            ? 'Waiting for join'
+            : 'Not joined'
+    },
+    {
+      id: 'link',
+      label: 'Link',
+      state: linkState,
+      title: linkOk ? 'Link OK' : 'No link yet'
+    }
+  ]
+}
+
+function PipelineSvg({ id }: { id: PipelineIcon['id'] }) {
+  if (id === 'init') {
+    return (
+      <svg viewBox="0 0 24 24" focusable="false">
+        <path
+          d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm1 14h-2v-2h2Zm0-4h-2V6h2Z"
+          fill="currentColor"
+        />
+      </svg>
+    )
+  }
+  if (id === 'radio') {
+    return (
+      <svg viewBox="0 0 24 24" focusable="false">
+        <path
+          d="M4.9 16.1a9 9 0 0 1 0-8.2l1.5 1.1a7 7 0 0 0 0 6Zm12.7 1.1-1.5-1.1a7 7 0 0 0 0-6l1.5-1.1a9 9 0 0 1 0 8.2ZM7.8 14a5 5 0 0 1 0-4l1.6 1.2a3 3 0 0 0 0 1.6Zm6.8.8-1.6-1.2a3 3 0 0 0 0-1.6L14.6 10a5 5 0 0 1 0 4.8ZM12 14a2 2 0 1 0-2-2 2 2 0 0 0 2 2Z"
+          fill="currentColor"
+        />
+      </svg>
+    )
+  }
+  if (id === 'session') {
+    return (
+      <svg viewBox="0 0 24 24" focusable="false">
+        <path
+          d="M12 1 3 5v6c0 5.5 3.8 10.7 9 12 5.2-1.3 9-6.5 9-12V5l-9-4Zm0 10.99h7c-.5 3.9-3.1 7.3-7 8.4v-8.4Zm-1 0V4.26L5 6.94v5.05h6Z"
+          fill="currentColor"
+        />
+      </svg>
+    )
+  }
+  return (
+    <svg viewBox="0 0 24 24" focusable="false">
+      <path
+        d="M17 7h-4v2h4a3 3 0 0 1 0 6h-4v2h4a5 5 0 0 0 0-10Zm-6 8H7a3 3 0 0 1 0-6h4V7H7a5 5 0 0 0 0 10h4v-2Zm-3-3h8v2H8v-2Z"
+        fill="currentColor"
+      />
+    </svg>
+  )
 }
 
 export function DeviceDetailSheet({
@@ -40,28 +214,94 @@ export function DeviceDetailSheet({
   const loraOn = deriveLoraConnected(device)
   const isSlave = device.role === 'slave'
   const isMaster = device.role === 'master'
+  const [boardStatus, setBoardStatus] = useState<BoardStatus | null>(null)
   const filtered = events
     .filter((e) => String(e.device_code ?? '') === device.deviceCode || !e.device_code)
     .slice(-12)
     .reverse()
+
+  useEffect(() => {
+    if (!commandsEnabled || !device.comPath || !serialOn) {
+      setBoardStatus(null)
+      return
+    }
+    let cancelled = false
+    let inFlight = false
+    const comPath = device.comPath
+
+    const tick = async () => {
+      if (cancelled || inFlight) {
+        return
+      }
+      inFlight = true
+      try {
+        const st = await queryStatus(comPath)
+        if (!cancelled) {
+          setBoardStatus(st)
+        }
+      } catch {
+        // Keep last good snapshot; next interval retries.
+      } finally {
+        inFlight = false
+      }
+    }
+
+    void tick()
+    const id = window.setInterval(() => {
+      void tick()
+    }, 4000)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+    }
+  }, [commandsEnabled, device.comPath, serialOn, device.deviceCode])
+
+  const pipeline = useMemo(
+    () => buildPipeline(boardStatus, serialOn, device.role),
+    [boardStatus, serialOn, device.role]
+  )
+
+  const statusHint = boardStatus ? hintLabel(boardStatus.hint) : ''
 
   return (
     <>
       <div className="sheet-backdrop" onClick={onClose} aria-hidden />
       <div className="detail-sheet" role="dialog" aria-label="Device detail">
         <div className="sheet-handle" />
-        <h2>{displayDeviceTitle(device)}</h2>
-        <p style={{ color: 'var(--text-muted)', margin: 0 }}>
-          {device.status === 'error'
-            ? device.probeError ?? 'Not a Teensy / no response'
-            : `${device.role ?? 'unknown'} · ${device.lastTs ?? '—'}`}
-        </p>
+        <div className="detail-sheet-header">
+          <div className="detail-sheet-heading">
+            <h2>{displayDeviceTitle(device)}</h2>
+            <p style={{ color: 'var(--text-muted)', margin: 0 }}>
+              {device.status === 'error'
+                ? device.probeError ?? 'Not a Teensy / no response'
+                : `${device.role ?? 'unknown'} · ${device.lastTs ?? '—'}`}
+            </p>
+          </div>
+          <div className="detail-status-icons" aria-label="Device pipeline status">
+            {pipeline.map((icon) => (
+              <span
+                key={icon.id}
+                className={`detail-status-icon ${icon.state}`}
+                title={icon.title}
+                aria-label={`${icon.label}: ${icon.title}`}
+              >
+                <span className="detail-status-icon-glyph">
+                  <PipelineSvg id={icon.id} />
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
         <p style={{ color: 'var(--text-muted)', marginTop: 8, fontFamily: 'var(--mono)' }}>
           {device.status === 'ready' && !isSyntheticDeviceCode(device.deviceCode)
             ? `Device code ${formatDeviceCodeForDisplay(device.deviceCode)}`
             : 'No device code yet'}
           {device.comPath ? ` · ${device.comPath}` : ''}
         </p>
+        {statusHint && boardStatus?.step !== 'ok' && (
+          <p style={{ color: 'var(--text-muted)', marginTop: 8, fontSize: '0.9rem' }}>{statusHint}</p>
+        )}
         <div className="status-pills" style={{ marginTop: 16 }}>
           {device.status === 'error' && <span className="status-pill error">Error</span>}
           {serialOn && <span className="status-pill serial">Serial</span>}

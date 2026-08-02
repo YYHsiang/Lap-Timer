@@ -392,6 +392,37 @@ bool SettingsStore::setSessionCounters(uint32_t fCntUp, uint32_t fCntDown) {
     return true;
 }
 
+bool SettingsStore::setSessionAndSave(uint32_t devAddr, const uint8_t nwkSKey[16], const uint8_t appSKey[16],
+                                      uint32_t fCntUp, uint32_t fCntDown) {
+    if (nwkSKey == nullptr || appSKey == nullptr) {
+        return false;
+    }
+    char nwkHex[33];
+    char appHex[33];
+    static const char* kHex = "0123456789ABCDEF";
+    for (size_t i = 0; i < 16; i++) {
+        nwkHex[i * 2] = kHex[(nwkSKey[i] >> 4) & 0x0F];
+        nwkHex[i * 2 + 1] = kHex[nwkSKey[i] & 0x0F];
+        appHex[i * 2] = kHex[(appSKey[i] >> 4) & 0x0F];
+        appHex[i * 2 + 1] = kHex[appSKey[i] & 0x0F];
+    }
+    nwkHex[32] = '\0';
+    appHex[32] = '\0';
+    if (abpDevAddr_ == devAddr && fCntUp_ == fCntUp && fCntDown_ == fCntDown && strcmp(nwkSKeyHex_, nwkHex) == 0 &&
+        strcmp(appSKeyHex_, appHex) == 0) {
+        return true;
+    }
+    copyStr(nwkSKeyHex_, sizeof(nwkSKeyHex_), nwkHex);
+    copyStr(appSKeyHex_, sizeof(appSKeyHex_), appHex);
+    abpDevAddr_ = devAddr;
+    fCntUp_ = fCntUp;
+    fCntDown_ = fCntDown;
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
 bool SettingsStore::factoryResetAndSave() {
     Role keep = role_;
     role_ = keep;

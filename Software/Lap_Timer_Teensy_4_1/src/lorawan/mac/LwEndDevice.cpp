@@ -52,6 +52,8 @@ LwMac::Status LwEndDevice::activateAbp(uint32_t devAddr, const uint8_t nwkSKey[1
     session_.rx2FreqHz = plan_.rx2FreqHz;
     syncUlChannelIndex_();
     state_ = State::Ready;
+    (void)SettingsStore::setSessionAndSave(session_.devAddr, session_.nwkSKey, session_.appSKey, session_.fCntUp,
+                                           session_.fCntDown);
     LwLinkProbe::onJoined();
     return LwMac::Status::Ok;
 }
@@ -287,6 +289,8 @@ void LwEndDevice::processDownlinkPhy_(uint8_t* phy, size_t len) {
         classA_.reset();
         state_ = State::Ready;
         awaitingRx_ = false;
+        (void)SettingsStore::setSessionAndSave(session_.devAddr, session_.nwkSKey, session_.appSKey, session_.fCntUp,
+                                               session_.fCntDown);
         LwLinkProbe::onJoined();
         SerialLog::eventLwJoinOk(session_.devAddr);
         return;

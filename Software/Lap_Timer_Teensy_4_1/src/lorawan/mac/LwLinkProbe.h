@@ -35,6 +35,8 @@ bool decode(const uint8_t* data, size_t len, Payload& out);
 void resetSession();
 void onJoined();
 void onDownlinkMetrics(float rssiDbm, float snr, bool linkCheckAns, uint8_t margin);
+/** True if a LinkCheckAns was received since last join/reset. */
+bool lastLinkCheckAnsOk();
 
 /** Slave: send probes on interval when joined. */
 void pollSlave(LwEndDevice& ed);

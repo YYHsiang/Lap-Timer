@@ -381,10 +381,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   ingestEvent: (evt) => {
+    const evtNameEarly = strField(evt, 'evt')
+    // Polled diagnostic — keep out of event log / activity flash.
+    if (evtNameEarly === 'status') {
+      return
+    }
+
     const events = [...get().events, evt].slice(-500)
     set({ events })
 
-    const evtName = strField(evt, 'evt')
+    const evtName = evtNameEarly
     const ts = strField(evt, 'ts')
     const now = Date.now()
     const msg = strField(evt, 'msg')

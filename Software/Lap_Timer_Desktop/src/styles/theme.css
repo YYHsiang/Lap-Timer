@@ -469,6 +469,81 @@ button.ghost.active {
   font-size: 1.75rem;
 }
 
+.detail-sheet-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.detail-sheet-heading {
+  min-width: 0;
+  flex: 1;
+}
+
+.detail-status-icons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 4px;
+}
+
+.detail-status-icon {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.06);
+  color: #6b7280;
+}
+
+.detail-status-icon-glyph {
+  width: 1.05rem;
+  height: 1.05rem;
+  display: inline-flex;
+}
+
+.detail-status-icon-glyph svg {
+  width: 100%;
+  height: 100%;
+}
+
+.detail-status-icon.ok {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.14);
+}
+
+.detail-status-icon.fail {
+  color: #f87171;
+  background: rgba(248, 113, 113, 0.16);
+}
+
+.detail-status-icon.pending {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.16);
+  animation: statusBreathe 1.8s ease-in-out infinite;
+}
+
+.detail-status-icon.idle {
+  color: #6b7280;
+  opacity: 0.55;
+}
+
+@keyframes statusBreathe {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
 .sheet-actions {
   display: flex;
   flex-wrap: wrap;

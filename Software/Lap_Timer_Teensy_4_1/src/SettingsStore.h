@@ -52,6 +52,9 @@ class SettingsStore {
     static bool initializeAndSave(Role r, bool force = false);
     static bool setBandAndSave(const char* band);
     static bool setSessionCounters(uint32_t fCntUp, uint32_t fCntDown);
+    /** Persist OTAA/ABP session (DevAddr + session keys + counters) to SD. */
+    static bool setSessionAndSave(uint32_t devAddr, const uint8_t nwkSKey[16], const uint8_t appSKey[16],
+                                  uint32_t fCntUp, uint32_t fCntDown);
     static bool setLinkCheckIntervalAndSave(uint32_t intervalMs);
     /** Coerces any non-zero to 1. Also used by legacy `lw join interval` alias. */
     static bool setAutoJoinAndSave(uint8_t enabled);

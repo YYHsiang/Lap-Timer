@@ -26,6 +26,7 @@ class LwStack {
 
     bool reinitRadio();
     bool isRadioReady() const;
+    bool isBegun() const { return begun_; }
 
     void onRadioIrq();
     void poll();

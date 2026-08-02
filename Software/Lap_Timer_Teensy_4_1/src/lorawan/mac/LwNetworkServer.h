@@ -75,6 +75,9 @@ class LwNetworkServer {
 
     /** Start continuous single-channel listen (Master only). */
     void startListening();
+    bool isListening() const { return listening_; }
+    /** True after at least one uplink was received this boot. */
+    bool hasSeenUplink() const { return lastUlLen_ > 0; }
 
     /** Mark all joined devices to receive LinkADR on next Class A downlink. */
     void requestLinkAdrAll();

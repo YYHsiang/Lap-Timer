@@ -146,3 +146,70 @@ export async function queryBoard(
     })()
   })
 }
+
+export type BoardStatus = {
+  sdOk: boolean
+  initialized: boolean
+  radioOk: boolean
+  lwReady: boolean
+  role?: BoardRole
+  joined?: boolean
+  listening?: boolean
+  autoJoin?: 0 | 1
+  linkOk?: boolean
+  band?: string
+  devAddr?: number
+  step: string
+  hint: string
+}
+
+export async function queryStatus(comPath: string, timeoutMs = 2500): Promise<BoardStatus> {
+  return new Promise<BoardStatus>((resolve, reject) => {
+    let unsub: () => void
+    let timer: number
+
+    const cleanup = () => {
+      clearTimeout(timer)
+      unsub()
+    }
+
+    unsub = window.lapTimer.serial.onLine((evt) => {
+      if (String(evt.comPath ?? '') !== comPath) {
+        return
+      }
+      if (strField(evt, 'evt') !== 'status') {
+        return
+      }
+      const role = strField(evt, 'role')
+      cleanup()
+      resolve({
+        sdOk: boolField(evt, 'sd_ok') ?? false,
+        initialized: boolField(evt, 'initialized') ?? false,
+        radioOk: boolField(evt, 'radio_ok') ?? false,
+        lwReady: boolField(evt, 'lw_ready') ?? false,
+        role: role === 'master' || role === 'slave' ? role : undefined,
+        joined: boolField(evt, 'joined'),
+        listening: boolField(evt, 'listening'),
+        autoJoin: normalizeAutoJoin(numField(evt, 'auto_join')),
+        linkOk: boolField(evt, 'link_ok'),
+        band: strField(evt, 'band'),
+        devAddr: numField(evt, 'dev_addr'),
+        step: strField(evt, 'step') ?? 'ok',
+        hint: strField(evt, 'hint') ?? 'ready'
+      })
+    })
+
+    timer = window.setTimeout(() => {
+      cleanup()
+      reject(new Error('Timed out waiting for status'))
+    }, timeoutMs)
+
+    void (async () => {
+      const res = await window.lapTimer.serial.writeLine(comPath, 'status')
+      if (!res.ok) {
+        cleanup()
+        reject(new Error(res.error ?? 'status query failed'))
+      }
+    })()
+  })
+}

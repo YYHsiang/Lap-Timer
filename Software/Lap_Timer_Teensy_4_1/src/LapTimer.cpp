@@ -33,8 +33,8 @@ bool LapTimer::initRadioWithRetries(void) {
     }
 
     this->radioOk_ = false;
-    this->nextRadioAutoRetryMs_ = millis() + 30000;
-    SerialLog::eventRadioInitStopped(30);
+    this->nextRadioAutoRetryMs_ = millis() + 10000;
+    SerialLog::eventRadioInitStopped(10);
     return false;
 }
 

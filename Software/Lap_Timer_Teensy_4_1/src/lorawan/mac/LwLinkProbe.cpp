@@ -18,6 +18,7 @@ uint32_t nextProbeMs_ = 0;
 int8_t lastDlRssi_ = kMetricNone;
 int8_t lastDlSnrX4_ = kMetricNone;
 uint8_t lastAnsOk_ = 0;
+uint8_t hadSuccessfulAns_ = 0;
 uint8_t lastMargin_ = 0;
 uint32_t lastProbeSeq_ = 0;
 bool awaitingAns_ = false;
@@ -75,6 +76,7 @@ void resetSession() {
     lastDlRssi_ = kMetricNone;
     lastDlSnrX4_ = kMetricNone;
     lastAnsOk_ = 0;
+    hadSuccessfulAns_ = 0;
     lastMargin_ = 0;
     lastProbeSeq_ = 0;
     awaitingAns_ = false;
@@ -86,7 +88,12 @@ void onJoined() {
     lastDlRssi_ = kMetricNone;
     lastDlSnrX4_ = kMetricNone;
     lastAnsOk_ = 0;
+    hadSuccessfulAns_ = 0;
     awaitingAns_ = false;
+}
+
+bool lastLinkCheckAnsOk() {
+    return hadSuccessfulAns_ != 0;
 }
 
 void onDownlinkMetrics(float rssiDbm, float snr, bool linkCheckAns, uint8_t margin) {
@@ -95,6 +102,7 @@ void onDownlinkMetrics(float rssiDbm, float snr, bool linkCheckAns, uint8_t marg
     if (linkCheckAns) {
         lastMargin_ = margin;
         lastAnsOk_ = 1;
+        hadSuccessfulAns_ = 1;
     } else {
         lastAnsOk_ = 0;
     }

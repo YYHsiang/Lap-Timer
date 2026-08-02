@@ -40,6 +40,9 @@ class SerialLog {
     static void eventLwAutoJoinCfg(uint8_t enabled);
     static void eventResetOk();
     static void eventSettingsDump();
+    static void eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwReady, bool isMaster, bool joined,
+                            bool listening, uint8_t autoJoin, bool linkOk, const char* band, uint32_t devAddr,
+                            bool hasDevAddr);
 
     static void eventSerialRadioNotReady();
     /** Optional rejected command line included as JSON field "cmd". */

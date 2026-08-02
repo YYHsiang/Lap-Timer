@@ -4,6 +4,7 @@
 #include "SerialLog.h"
 #include "SettingsStore.h"
 #include "lorawan/LwStack.h"
+#include "lorawan/mac/LwLinkProbe.h"
 #include <LapTimer.h>
 #include <stdlib.h>
 #include <string.h>
@@ -474,6 +475,39 @@ void LapTimerConsole::handleLine_(char* line) {
             return;
         }
         SerialLog::eventSettingsDump();
+        return;
+    }
+
+    if (lineStartsWith_(line, "status")) {
+        char* rest = line + 6;
+        rest = skipSpaces_(rest);
+        if (*rest != '\0') {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        const bool isMaster = SettingsStore::isMaster();
+        const bool radioOk = (lt_ != nullptr) && lt_->isRadioReady();
+        const bool lwReady = LwStack::instance().isBegun();
+        bool joined = false;
+        bool listening = false;
+        bool linkOk = false;
+        uint32_t devAddr = 0;
+        bool hasDevAddr = false;
+        if (isMaster) {
+            listening = LwStack::instance().networkServer().isListening();
+            linkOk = LwStack::instance().networkServer().hasSeenUplink();
+        } else if (radioOk) {
+            const LwEndDevice& ed = LwStack::instance().endDevice();
+            joined = ed.isJoined();
+            if (joined) {
+                devAddr = ed.session().devAddr;
+                hasDevAddr = true;
+            }
+            linkOk = LwLinkProbe::lastLinkCheckAnsOk();
+        }
+        SerialLog::eventStatus(SettingsStore::sdOk(), SettingsStore::initialized(), radioOk, lwReady, isMaster, joined,
+                               listening, SettingsStore::autoJoin(), linkOk, SettingsStore::bandName(), devAddr,
+                               hasDevAddr);
         return;
     }
 

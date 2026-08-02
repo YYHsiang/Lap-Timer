@@ -348,11 +348,64 @@ void SerialLog::eventHelp() {
     cmds.add("lw provision otaa <deveui16hex>");
     cmds.add("time | time set Y M D h m s");
     cmds.add("radio init");
+    cmds.add("status");
     cmds.add("role | role master | role slave");
     cmds.add("device | init master|slave [force]");
     cmds.add("settings");
     cmds.add("reset");
     cmds.add("help");
+    emitDoc(doc);
+}
+
+void SerialLog::eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwReady, bool isMaster, bool joined,
+                            bool listening, uint8_t autoJoin, bool linkOk, const char* band, uint32_t devAddr,
+                            bool hasDevAddr) {
+    const char* step = "ok";
+    const char* hint = "ready";
+    if (!sdOk) {
+        step = "sd";
+        hint = "sd_unavailable";
+    } else if (!initialized) {
+        step = "initialized";
+        hint = "run_init_master_or_slave";
+    } else if (!radioOk) {
+        step = "radio";
+        hint = "radio_init_failed_retrying";
+    } else if (!isMaster && !joined) {
+        step = "joined";
+        hint = (autoJoin != 0) ? "waiting_otaa_or_enable_auto_join" : "auto_join_off";
+    } else if (!isMaster && !linkOk) {
+        step = "link";
+        hint = "joined_no_linkcheck_yet";
+    } else if (isMaster && !listening) {
+        step = "listening";
+        hint = "gw_not_listening";
+    }
+
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "status";
+    appendTs(doc);
+    doc["sd_ok"] = sdOk;
+    doc["initialized"] = initialized;
+    doc["radio_ok"] = radioOk;
+    doc["lw_ready"] = lwReady;
+    doc["role"] = isMaster ? "master" : "slave";
+    if (!isMaster) {
+        doc["joined"] = joined;
+        doc["auto_join"] = autoJoin;
+        doc["link_ok"] = linkOk;
+    } else {
+        doc["listening"] = listening;
+        doc["link_ok"] = linkOk;
+    }
+    doc["band"] = (band != nullptr) ? band : "";
+    if (hasDevAddr) {
+        doc["dev_addr"] = devAddr;
+    }
+    doc["step"] = step;
+    doc["hint"] = hint;
     emitDoc(doc);
 }
 
