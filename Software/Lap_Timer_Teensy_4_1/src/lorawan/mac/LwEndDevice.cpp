@@ -101,6 +101,11 @@ void LwEndDevice::advanceUlChannelAfterTx_() {
     syncUlChannelIndex_();
 }
 
+void LwEndDevice::armTxWatchdog_(size_t phyLen, uint8_t dr) {
+    const uint32_t air = phy_->estimateAirtimeMs(phyLen, dr);
+    txDeadlineMs_ = millis() + air + kTxWdtMarginMs;
+}
+
 uint32_t LwEndDevice::uplinkFreq_() {
     if (plan_.uplinkCount == 0) {
         return 0;
@@ -150,6 +155,7 @@ LwMac::Status LwEndDevice::startJoin() {
         return LwMac::Status::Busy;
     }
     LwJoinRetry::onJoinTxStarted(phy_->estimateAirtimeMs(len, lastUplinkDr_));
+    armTxWatchdog_(len, lastUplinkDr_);
     txPending_ = true;
     windowKind_ = LwClassA::WindowKind::JoinAccept;
     state_ = State::JoiningTx;
@@ -234,6 +240,7 @@ LwMac::Status LwEndDevice::sendUplinkInternal_(const uint8_t* payload, size_t le
     if (r != RADIOLIB_ERR_NONE) {
         return LwMac::Status::Busy;
     }
+    armTxWatchdog_(phyLen, lastUplinkDr_);
     txPending_ = true;
     windowKind_ = LwClassA::WindowKind::Data;
     state_ = State::UplinkTx;
@@ -382,6 +389,15 @@ void LwEndDevice::poll() {
         }
     }
 
+    const uint32_t now = millis();
+
+    // Soft WDT: missed TxDone IRQ — arm Class A as if TX completed.
+    if (txPending_ && static_cast<int32_t>(now - txDeadlineMs_) >= 0) {
+        SerialLog::eventMsg("lw_tx_watchdog",
+                            windowKind_ == LwClassA::WindowKind::JoinAccept ? "join" : "data");
+        handleTxDone_();
+    }
+
     if (state_ == State::JoiningWindows || state_ == State::UplinkWindows) {
         if (!awaitingRx_) {
             if (classA_.phase() == LwClassA::Phase::WaitRx1 || classA_.phase() == LwClassA::Phase::WaitRx2) {
@@ -394,9 +410,17 @@ void LwEndDevice::poll() {
                     LwJoinRetry::onJoinAttemptFailed(*this);
                 }
             }
-        } else {
-            // Watchdog if IRQ missed: rely on Class A timeout slightly past window.
-            // RadioLib RX timeout should raise DIO1; if stuck, close after deadline.
+        } else if (static_cast<int32_t>(now - classA_.hardDeadlineMs()) >= 0) {
+            // Soft WDT: missed RX Timeout IRQ — force Ready/Idle.
+            (void)phy_->standby();
+            awaitingRx_ = false;
+            classA_.reset();
+            const bool joinFailed = (state_ == State::JoiningWindows);
+            state_ = joinFailed ? State::Idle : State::Ready;
+            SerialLog::eventMsg("lw_rx_watchdog", joinFailed ? "join" : "data");
+            if (joinFailed) {
+                LwJoinRetry::onJoinAttemptFailed(*this);
+            }
         }
     }
 }

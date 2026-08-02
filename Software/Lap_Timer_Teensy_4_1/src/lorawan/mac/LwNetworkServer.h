@@ -98,6 +98,9 @@ class LwNetworkServer {
     uint32_t operatingFreqHz_() const;
     void queueLinkAdrReq_(DeviceSlot& s);
     void appendPendingFOpts_(DeviceSlot& s, const uint8_t* data, size_t len);
+    void armTxWatchdog_(size_t phyLen, uint8_t dr);
+
+    static constexpr uint32_t kTxWdtMarginMs = 200;
 
     LwPhy* phy_ = nullptr;
     LwRegion::Plan plan_{};
@@ -105,6 +108,7 @@ class LwNetworkServer {
     volatile bool irqFlag_ = false;
     bool listening_ = false;
     bool txPending_ = false;
+    uint32_t txDeadlineMs_ = 0;
 
     uint32_t nextAddr_ = 0x26000001UL;
     uint32_t nextJoinNonce_ = 1;

@@ -5,6 +5,7 @@
 #include "LwLinkProbe.h"
 #include "LwMacCommands.h"
 #include "SettingsStore.h"
+#include "SerialLog.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -16,6 +17,12 @@ void LwNetworkServer::begin(LwPhy* phy, const LwRegion::Plan& plan) {
         devices_[i] = DeviceSlot{};
     }
     listening_ = false;
+    txPending_ = false;
+}
+
+void LwNetworkServer::armTxWatchdog_(size_t phyLen, uint8_t dr) {
+    const uint32_t air = phy_->estimateAirtimeMs(phyLen, dr);
+    txDeadlineMs_ = millis() + air + kTxWdtMarginMs;
 }
 
 uint8_t LwNetworkServer::operatingChannelIndex_() const {
@@ -456,6 +463,7 @@ void LwNetworkServer::pollJoinAcceptTx_() {
         (void)phy_->configureChannel(freq, dr);
         int16_t r = phy_->startTransmit(s.jaPhy, s.jaPhyLen);
         if (r == RADIOLIB_ERR_NONE) {
+            armTxWatchdog_(s.jaPhyLen, dr);
             txPending_ = true;
             listening_ = false;
             // Send once in the scheduled window (prefer DELAY1).
@@ -555,6 +563,7 @@ void LwNetworkServer::pollDownlinkTx_() {
     (void)phy_->configureChannel(freq, dr);
     int16_t r = phy_->startTransmit(phyBuf, phyLen);
     if (r == RADIOLIB_ERR_NONE) {
+        armTxWatchdog_(phyLen, dr);
         txPending_ = true;
         listening_ = false;
         s->session.fCntDown = fCnt + 1;
@@ -580,6 +589,11 @@ void LwNetworkServer::poll() {
         } else {
             handleRx_();
         }
+    }
+    // Soft WDT: missed TxDone IRQ — resume continuous listen.
+    if (txPending_ && static_cast<int32_t>(millis() - txDeadlineMs_) >= 0) {
+        SerialLog::eventMsg("lw_tx_watchdog", "ns");
+        handleTxDone_();
     }
     pollJoinAcceptTx_();
     pollDownlinkTx_();

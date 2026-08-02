@@ -91,6 +91,9 @@ class LwEndDevice {
     uint8_t resolvedUlChannel_() const;
     void syncUlChannelIndex_();
     void advanceUlChannelAfterTx_();
+    void armTxWatchdog_(size_t phyLen, uint8_t dr);
+
+    static constexpr uint32_t kTxWdtMarginMs = 200;
 
     LwPhy* phy_ = nullptr;
     LwRegion::Plan plan_{};
@@ -101,6 +104,7 @@ class LwEndDevice {
     volatile bool irqFlag_ = false;
     bool txPending_ = false;
     bool awaitingRx_ = false;
+    uint32_t txDeadlineMs_ = 0;
 
     uint8_t pendingMacAns_[LwMac::kFOptsMax]{};
     size_t pendingMacAnsLen_ = 0;

@@ -154,6 +154,10 @@ After join/ABP, session keys: **NwkSKey** (MIC + FPort 0), **AppSKey** (FPort 1�
 | RECEIVE_DELAY1 | 1 s (or `RxDelay` from JoinAccept) | TS001 §3.3.1 |
 | RECEIVE_DELAY2 | DELAY1 + 1 s | TS001 §3.3.1 |
 | JOIN_ACCEPT_DELAY1 / 2 | 5 s / 6 s | TS001 §6.2.5 |
+| SX1262 Class A RX window | 100 ms timed `SetRx` | datasheet Table 13-9 |
+| Soft WDT (ED/NS) | Past RX2 end + 100 ms, or TX ToA + 200 ms | Missed DIO1 recovery |
+
+If DIO1 Timeout/TxDone is missed, ED forces `Ready`/`Idle` (`lw_rx_watchdog` / `lw_tx_watchdog`) and NS forces re-listen (`lw_tx_watchdog` / `ns`). RX soft deadline tracks RECEIVE_DELAY / JOIN_ACCEPT_DELAY via `LwClassA::hardDeadlineMs()`.
 
 ---
 
@@ -299,6 +303,8 @@ NDJSON, one object per line (`evt` field). Selection:
 | `link_probe_cfg` | either | Interval applied (`interval_ms`) |
 | `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `dev_eui`, `margin` |
 | `link_probe_dl` | **slave** | Ans window metrics (USB debug): `seq`, `rssi`, `snr`, `margin`, `ans_ok` |
+| `lw_rx_watchdog` | **slave** | Missed RX Timeout IRQ; detail `join`/`data`; forced Ready/Idle |
+| `lw_tx_watchdog` | both | Missed TxDone IRQ; detail `join`/`data` (ED) or `ns` (Master re-listen) |
 | `radio_init` / init attempt events | both | SX1262 bring-up |
 | `help` | both | Command list |
 

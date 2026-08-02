@@ -56,6 +56,14 @@ class LwClassA {
     bool isBusy() const { return phase_ != Phase::Idle && phase_ != Phase::Done; }
     void reset();
 
+    /**
+     * Soft WDT deadline (millis): end of RX2 listen + margin.
+     * Tracks RECEIVE_DELAY / JOIN_ACCEPT_DELAY via rx2OpenMs_ from armAfterUplink.
+     */
+    uint32_t hardDeadlineMs() const { return rx2OpenMs_ + static_cast<uint32_t>(rxTimeoutMs_) + kRxWdtMarginMs; }
+
+    static constexpr uint32_t kRxWdtMarginMs = 100;
+
   private:
     Phase phase_ = Phase::Idle;
     WindowKind kind_ = WindowKind::Data;
