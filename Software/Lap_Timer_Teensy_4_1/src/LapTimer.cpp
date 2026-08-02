@@ -23,7 +23,13 @@ bool LapTimer::initRadioWithRetries(void) {
         }
 
         bool ok = LwStack::instance().reinitRadio();
-        int16_t code = ok ? RADIOLIB_ERR_NONE : RADIOLIB_ERR_SPI_CMD_FAILED;
+        int16_t code = LwStack::instance().lastBeginCode();
+        if (ok && code != RADIOLIB_ERR_NONE) {
+            code = RADIOLIB_ERR_NONE;
+        }
+        if (!ok && code == RADIOLIB_ERR_NONE) {
+            code = RADIOLIB_ERR_SPI_CMD_FAILED;
+        }
         SerialLog::eventRadioInitAttempt(attempt + 1, kTotalAttempts, code);
         if (ok) {
             this->radioOk_ = true;

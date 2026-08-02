@@ -42,12 +42,14 @@ int16_t LwPhy::begin(LwRegion::Band band, uint8_t dataRate, int8_t txPowerDbm) {
     LwRegion::Plan plan;
     LwRegion::getPlan(band_, plan);
     if (plan.uplinkCount == 0) {
+        ready_ = false;
         return RADIOLIB_ERR_INVALID_FREQUENCY;
     }
     currentFreqHz_ = plan.uplink[0].freqHz;
 
     LwRegion::DataRate drParams;
     if (!LwRegion::dataRateParams(band_, currentDr_, drParams)) {
+        ready_ = false;
         return RADIOLIB_ERR_INVALID_DATA_RATE;
     }
 

@@ -42,7 +42,7 @@ class SerialLog {
     static void eventSettingsDump();
     static void eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwReady, bool isMaster, bool joined,
                             bool listening, uint8_t autoJoin, bool linkOk, const char* band, uint32_t devAddr,
-                            bool hasDevAddr);
+                            bool hasDevAddr, int16_t radioCode = 0);
 
     static void eventSerialRadioNotReady();
     /** Optional rejected command line included as JSON field "cmd". */

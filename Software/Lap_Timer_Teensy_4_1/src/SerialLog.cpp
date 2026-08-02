@@ -4,6 +4,7 @@
 #include "SettingsStore.h"
 
 #include <ArduinoJson.h>
+#include <RadioLib.h>
 #include <TeensyThreads.h>
 #include <string.h>
 
@@ -359,7 +360,7 @@ void SerialLog::eventHelp() {
 
 void SerialLog::eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwReady, bool isMaster, bool joined,
                             bool listening, uint8_t autoJoin, bool linkOk, const char* band, uint32_t devAddr,
-                            bool hasDevAddr) {
+                            bool hasDevAddr, int16_t radioCode) {
     const char* step = "ok";
     const char* hint = "ready";
     if (!sdOk) {
@@ -370,7 +371,13 @@ void SerialLog::eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwRe
         hint = "run_init_master_or_slave";
     } else if (!radioOk) {
         step = "radio";
-        hint = "radio_init_failed_retrying";
+        if (radioCode == RADIOLIB_ERR_CHIP_NOT_FOUND) {
+            hint = "sx1262_chip_not_found_check_spi_wiring";
+        } else if (radioCode != 0) {
+            hint = "radio_init_failed_retrying";
+        } else {
+            hint = "radio_init_failed_retrying";
+        }
     } else if (!isMaster && !joined) {
         step = "joined";
         hint = (autoJoin != 0) ? "waiting_otaa_or_enable_auto_join" : "auto_join_off";
@@ -391,6 +398,7 @@ void SerialLog::eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwRe
     doc["initialized"] = initialized;
     doc["radio_ok"] = radioOk;
     doc["lw_ready"] = lwReady;
+    doc["radio_code"] = radioCode;
     doc["role"] = isMaster ? "master" : "slave";
     if (!isMaster) {
         doc["joined"] = joined;

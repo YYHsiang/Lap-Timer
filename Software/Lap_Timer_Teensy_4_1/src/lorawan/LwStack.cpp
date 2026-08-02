@@ -89,6 +89,7 @@ bool LwStack::begin() {
     }
     int8_t eirp = LwRegion::eirpDbmFromTxPower(plan_.maxEirpDbm, SettingsStore::txPower());
     int16_t st = phy_.begin(band, dr, eirp);
+    lastBeginCode_ = st;
     if (st != RADIOLIB_ERR_NONE) {
         begun_ = false;
         return false;

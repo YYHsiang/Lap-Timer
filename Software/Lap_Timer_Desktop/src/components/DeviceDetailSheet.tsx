@@ -41,6 +41,8 @@ function hintLabel(hint: string | undefined): string {
       return 'Run init master|slave'
     case 'radio_init_failed_retrying':
       return 'Radio init failed — retrying'
+    case 'sx1262_chip_not_found_check_spi_wiring':
+      return 'SX1262 not found — check SPI/wiring'
     case 'waiting_otaa_or_enable_auto_join':
       return 'Waiting for OTAA join'
     case 'auto_join_off':

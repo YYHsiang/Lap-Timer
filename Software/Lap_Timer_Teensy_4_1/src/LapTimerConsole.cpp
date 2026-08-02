@@ -507,7 +507,7 @@ void LapTimerConsole::handleLine_(char* line) {
         }
         SerialLog::eventStatus(SettingsStore::sdOk(), SettingsStore::initialized(), radioOk, lwReady, isMaster, joined,
                                listening, SettingsStore::autoJoin(), linkOk, SettingsStore::bandName(), devAddr,
-                               hasDevAddr);
+                               hasDevAddr, LwStack::instance().lastBeginCode());
         return;
     }
 

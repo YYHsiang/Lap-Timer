@@ -27,6 +27,8 @@ class LwStack {
     bool reinitRadio();
     bool isRadioReady() const;
     bool isBegun() const { return begun_; }
+    /** Last RadioLib / PHY status from begin()/reinitRadio(). 0 = ok. */
+    int16_t lastBeginCode() const { return lastBeginCode_; }
 
     void onRadioIrq();
     void poll();
@@ -73,6 +75,7 @@ class LwStack {
     LwEndDevice ed_;
     LwNetworkServer ns_;
     bool begun_ = false;
+    int16_t lastBeginCode_ = 0;
 };
 
 #endif
