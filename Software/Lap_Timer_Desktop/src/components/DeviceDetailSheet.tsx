@@ -27,7 +27,7 @@ type Props = {
 type IconState = 'ok' | 'pending' | 'fail' | 'idle'
 
 type PipelineIcon = {
-  id: 'init' | 'radio' | 'session' | 'link'
+  id: 'sd' | 'init' | 'radio' | 'session' | 'link'
   label: string
   state: IconState
   title: string
@@ -62,8 +62,11 @@ function buildPipeline(status: BoardStatus | null, serialOn: boolean, role?: str
   const isMaster = (status?.role ?? role) === 'master'
   const isSlave = (status?.role ?? role) === 'slave'
 
-  const initOk = Boolean(status?.initialized && status.sdOk)
-  const initFail = status != null && (!status.sdOk || !status.initialized)
+  const sdOk = Boolean(status?.sdOk)
+  const sdFail = status != null && !status.sdOk
+  const initOk = Boolean(status?.initialized)
+  const initFail = status != null && status.sdOk && !status.initialized
+  const gatesOk = sdOk && initOk
   const radioOk = Boolean(status?.radioOk)
   const sessionOk = isMaster ? Boolean(status?.listening) : Boolean(status?.joined)
   const linkOk = Boolean(status?.linkOk)
@@ -71,7 +74,7 @@ function buildPipeline(status: BoardStatus | null, serialOn: boolean, role?: str
 
   let activePending: PipelineIcon['id'] | null = null
   if (status != null && serialOn) {
-    if (!initOk) {
+    if (!gatesOk) {
       activePending = null // hard fail, not pending
     } else if (!radioOk) {
       activePending = 'radio'
@@ -99,17 +102,21 @@ function buildPipeline(status: BoardStatus | null, serialOn: boolean, role?: str
     return 'idle'
   }
 
-  const initState: IconState = initOk
-    ? 'ok'
-    : initFail
-      ? 'fail'
-      : 'idle'
+  const sdState: IconState = sdOk ? 'ok' : sdFail ? 'fail' : 'idle'
 
-  const radioState = !initOk
+  const initState: IconState = !sdOk
+    ? 'idle'
+    : initOk
+      ? 'ok'
+      : initFail
+        ? 'fail'
+        : 'idle'
+
+  const radioState = !gatesOk
     ? 'idle'
     : stateFor('radio', radioOk, status != null && !radioOk && !serialOn)
 
-  const sessionUnlocked = initOk && radioOk
+  const sessionUnlocked = gatesOk && radioOk
   const sessionState = !sessionUnlocked
     ? 'idle'
     : stateFor(
@@ -123,10 +130,16 @@ function buildPipeline(status: BoardStatus | null, serialOn: boolean, role?: str
 
   return [
     {
+      id: 'sd',
+      label: 'SD',
+      state: sdState,
+      title: sdOk ? 'SD ready' : 'SD unavailable'
+    },
+    {
       id: 'init',
       label: 'Init',
       state: initState,
-      title: !status?.sdOk ? 'SD unavailable' : initOk ? 'Initialized' : 'Not initialized'
+      title: initOk ? 'Initialized' : 'Not initialized'
     },
     {
       id: 'radio',
@@ -158,6 +171,16 @@ function buildPipeline(status: BoardStatus | null, serialOn: boolean, role?: str
 }
 
 function PipelineSvg({ id }: { id: PipelineIcon['id'] }) {
+  if (id === 'sd') {
+    return (
+      <svg viewBox="0 0 24 24" focusable="false">
+        <path
+          d="M6 2h9l3 3v17H6V2Zm2 2v16h10V6.4L14.6 4H8Zm2 3h2v2h-2V7Zm0 4h2v2h-2v-2Zm0 4h2v2h-2v-2Z"
+          fill="currentColor"
+        />
+      </svg>
+    )
+  }
   if (id === 'init') {
     return (
       <svg viewBox="0 0 24 24" focusable="false">
