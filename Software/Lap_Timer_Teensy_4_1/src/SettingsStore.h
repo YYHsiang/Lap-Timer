@@ -31,6 +31,11 @@ class SettingsStore {
     static uint32_t fCntDown() { return fCntDown_; }
     static uint32_t linkCheckIntervalMs() { return linkCheckIntervalMs_; }
     /**
+     * Slave: ms without LinkCheckAns before leave + re-OTAA (0 = disable).
+     * Independent of linkCheckIntervalMs.
+     */
+    static uint32_t linkLostMs() { return linkLostMs_; }
+    /**
      * Auto OTAA join enable (0=off, 1=on). Not a time period.
      * When on, LwJoinRetry uses LoRaWAN Ch.7 back-off (DevEUI-seeded random 1–3 s
      * + aggregate airtime caps). When off, join only on demand (`lw join`).
@@ -55,7 +60,10 @@ class SettingsStore {
     /** Persist OTAA/ABP session (DevAddr + session keys + counters) to SD. */
     static bool setSessionAndSave(uint32_t devAddr, const uint8_t nwkSKey[16], const uint8_t appSKey[16],
                                   uint32_t fCntUp, uint32_t fCntDown);
+    /** Clear persisted session (DevAddr=0) so boot does not ABP-restore a dead session. */
+    static bool clearSessionAndSave();
     static bool setLinkCheckIntervalAndSave(uint32_t intervalMs);
+    static bool setLinkLostAndSave(uint32_t linkLostMs);
     /** Coerces any non-zero to 1. Also used by legacy `lw join interval` alias. */
     static bool setAutoJoinAndSave(uint8_t enabled);
     static bool setUlHopAndSave(bool hop);
@@ -90,6 +98,7 @@ class SettingsStore {
     static uint32_t fCntUp_;
     static uint32_t fCntDown_;
     static uint32_t linkCheckIntervalMs_;
+    static uint32_t linkLostMs_;
     static uint8_t autoJoin_;
     static bool ulHop_;
     static uint8_t ulChannel_;

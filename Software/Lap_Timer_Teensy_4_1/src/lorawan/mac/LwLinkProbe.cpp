@@ -1,6 +1,7 @@
 #include "LwLinkProbe.h"
 
 #include "LwEndDevice.h"
+#include "LwJoinRetry.h"
 #include "LwMacCommands.h"
 #include "../phy/LwPhy.h"
 #include "../../SerialLog.h"
@@ -15,6 +16,7 @@ namespace {
 
 uint32_t seq_ = 0;
 uint32_t nextProbeMs_ = 0;
+uint32_t lastLinkOkMs_ = 0;
 int8_t lastDlRssi_ = kMetricNone;
 int8_t lastDlSnrX4_ = kMetricNone;
 uint8_t lastAnsOk_ = 0;
@@ -42,6 +44,15 @@ int8_t clampSnrX4_(float snr) {
         return -128;
     }
     return static_cast<int8_t>(x4);
+}
+
+void leaveOnLinkLost_(LwEndDevice& ed, uint32_t now, uint32_t limitMs) {
+    const uint32_t elapsed = now - lastLinkOkMs_;
+    SerialLog::eventLwLinkLost(elapsed, limitMs);
+    ed.leaveNetwork();
+    (void)SettingsStore::clearSessionAndSave();
+    resetSession();
+    LwJoinRetry::resetTimer(ed);
 }
 
 } // namespace
@@ -73,6 +84,7 @@ bool decode(const uint8_t* data, size_t len, Payload& out) {
 void resetSession() {
     seq_ = 0;
     nextProbeMs_ = 0;
+    lastLinkOkMs_ = 0;
     lastDlRssi_ = kMetricNone;
     lastDlSnrX4_ = kMetricNone;
     lastAnsOk_ = 0;
@@ -84,7 +96,9 @@ void resetSession() {
 
 void onJoined() {
     seq_ = 0;
-    nextProbeMs_ = millis(); // allow first probe soon
+    const uint32_t now = millis();
+    nextProbeMs_ = now; // allow first probe soon
+    lastLinkOkMs_ = now;
     lastDlRssi_ = kMetricNone;
     lastDlSnrX4_ = kMetricNone;
     lastAnsOk_ = 0;
@@ -103,6 +117,7 @@ void onDownlinkMetrics(float rssiDbm, float snr, bool linkCheckAns, uint8_t marg
         lastMargin_ = margin;
         lastAnsOk_ = 1;
         hadSuccessfulAns_ = 1;
+        lastLinkOkMs_ = millis();
     } else {
         lastAnsOk_ = 0;
     }
@@ -113,18 +128,31 @@ void onDownlinkMetrics(float rssiDbm, float snr, bool linkCheckAns, uint8_t marg
 }
 
 /**
- * Slave periodic LinkCheck probe.
+ * Slave periodic LinkCheck probe + link-lost rejoin timer.
  * Ref: LoRaWAN TS001-1.0.3 §5.1 LinkCheckReq
  */
 void pollSlave(LwEndDevice& ed) {
-    uint32_t interval = SettingsStore::linkCheckIntervalMs();
-    if (interval == 0 || !ed.isJoined()) {
+    if (!ed.isJoined()) {
         return;
     }
     if (ed.state() != LwEndDevice::State::Ready) {
         return;
     }
-    uint32_t now = millis();
+
+    const uint32_t now = millis();
+    const uint32_t interval = SettingsStore::linkCheckIntervalMs();
+    const uint32_t lostMs = SettingsStore::linkLostMs();
+
+    // Link-lost timer requires probes enabled (Ans is proof-of-link).
+    if (lostMs != 0 && interval != 0 && lastLinkOkMs_ != 0 &&
+        static_cast<int32_t>(now - lastLinkOkMs_) >= static_cast<int32_t>(lostMs)) {
+        leaveOnLinkLost_(ed, now, lostMs);
+        return;
+    }
+
+    if (interval == 0) {
+        return;
+    }
     if (static_cast<int32_t>(now - nextProbeMs_) < 0) {
         return;
     }

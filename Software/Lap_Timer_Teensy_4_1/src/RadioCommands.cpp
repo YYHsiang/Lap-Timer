@@ -113,6 +113,19 @@ bool RadioCommands::pushLinkCheckInterval(uint32_t intervalMs) {
     return true;
 }
 
+bool RadioCommands::pushLinkLost(uint32_t linkLostMs) {
+    Threads::Scope lock(sMutex_);
+    size_t next = (sHead_ + 1) % kCapacity;
+    if (next == sTail_) {
+        return false;
+    }
+    sQ_[sHead_] = Item{};
+    sQ_[sHead_].type = Type::LinkLost;
+    sQ_[sHead_].intervalMs = linkLostMs;
+    sHead_ = next;
+    return true;
+}
+
 bool RadioCommands::pushAutoJoin(uint8_t enabled) {
     Threads::Scope lock(sMutex_);
     size_t next = (sHead_ + 1) % kCapacity;
@@ -199,6 +212,9 @@ void RadioCommands::drainAll() {
                 LwLinkProbe::onJoined();
             }
             SerialLog::eventLinkProbeCfg(it.intervalMs);
+        } else if (it.type == Type::LinkLost) {
+            (void)SettingsStore::setLinkLostAndSave(it.intervalMs);
+            SerialLog::eventLwLinkLostCfg(it.intervalMs);
         } else if (it.type == Type::AutoJoin) {
             (void)SettingsStore::setAutoJoinAndSave(it.autoJoin);
             LwJoinRetry::resetTimer(LwStack::instance().endDevice());

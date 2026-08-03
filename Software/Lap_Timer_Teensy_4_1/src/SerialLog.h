@@ -38,6 +38,8 @@ class SerialLog {
 
     static void eventLwJoinOk(uint32_t devAddr);
     static void eventLwAutoJoinCfg(uint8_t enabled);
+    static void eventLwLinkLost(uint32_t elapsedMs, uint32_t limitMs);
+    static void eventLwLinkLostCfg(uint32_t linkLostMs);
     static void eventResetOk();
     static void eventSettingsDump();
     static void eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwReady, bool isMaster, bool joined,

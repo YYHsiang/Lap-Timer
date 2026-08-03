@@ -46,6 +46,22 @@ void LapTimerConsole::tryLwLinkCheck_(char* args) {
     }
 }
 
+void LapTimerConsole::tryLwLinkLost_(char* args) {
+    args = skipSpaces_(args);
+    if (*args == '\0') {
+        SerialLog::eventLwLinkLostCfg(SettingsStore::linkLostMs());
+        return;
+    }
+    long ms = strtol(args, &args, 10);
+    if (ms < 0) {
+        SerialLog::eventSerialUnknown();
+        return;
+    }
+    if (!RadioCommands::pushLinkLost(static_cast<uint32_t>(ms))) {
+        SerialLog::eventRadioCmdDropped();
+    }
+}
+
 bool LapTimerConsole::parseHexByte_(const char*& p, uint8_t& out) {
     auto nib = [](char c) -> int {
         if (c >= '0' && c <= '9') {
@@ -636,6 +652,10 @@ void LapTimerConsole::handleLine_(char* line) {
         }
         if (lineStartsWith_(rest, "linkcheck")) {
             tryLwLinkCheck_(rest + 9);
+            return;
+        }
+        if (lineStartsWith_(rest, "linklost")) {
+            tryLwLinkLost_(rest + 8);
             return;
         }
         if (lineStartsWith_(rest, "set")) {

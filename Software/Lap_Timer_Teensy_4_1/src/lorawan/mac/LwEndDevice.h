@@ -48,6 +48,12 @@ class LwEndDevice {
     LwMac::Status startJoin();
 
     /**
+     * Drop active session (keep JoinEUI / DevEUI / AppKey) for re-OTAA.
+     * Ref: LoRaWAN TS001-1.0.3 §6.2.2 OTAA
+     */
+    void leaveNetwork();
+
+    /**
      * Queue and send unconfirmed/confirmed uplink; opens Class A RX1/RX2 after TX.
      * Ref: LoRaWAN TS001-1.0.3 §4.2 Data messages
      * Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A

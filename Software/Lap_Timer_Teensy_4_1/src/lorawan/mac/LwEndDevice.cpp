@@ -58,6 +58,40 @@ LwMac::Status LwEndDevice::activateAbp(uint32_t devAddr, const uint8_t nwkSKey[1
     return LwMac::Status::Ok;
 }
 
+void LwEndDevice::leaveNetwork() {
+    uint8_t joinEui[8];
+    uint8_t devEui[8];
+    uint8_t appKey[16];
+    memcpy(joinEui, session_.joinEui, 8);
+    memcpy(devEui, session_.devEui, 8);
+    memcpy(appKey, session_.appKey, 16);
+
+    session_.clear();
+    session_.setDefaultRxParams(plan_);
+    memcpy(session_.joinEui, joinEui, 8);
+    memcpy(session_.devEui, devEui, 8);
+    memcpy(session_.appKey, appKey, 16);
+    session_.txDr = SettingsStore::txDr();
+    if (session_.txDr > 5) {
+        session_.txDr = plan_.defaultDr;
+    }
+    session_.txPowerDbm = LwRegion::eirpDbmFromTxPower(plan_.maxEirpDbm, SettingsStore::txPower());
+    session_.nbTrans = SettingsStore::nbTrans();
+    if (session_.nbTrans < 1) {
+        session_.nbTrans = 1;
+    }
+    syncUlChannelIndex_();
+
+    state_ = State::Idle;
+    classA_.reset();
+    txPending_ = false;
+    awaitingRx_ = false;
+    txDeadlineMs_ = 0;
+    pendingMacAnsLen_ = 0;
+    lastDlLen_ = 0;
+    lastDlPort_ = 0;
+}
+
 uint8_t LwEndDevice::resolvedUlChannel_() const {
     if (plan_.uplinkCount == 0) {
         return 0;

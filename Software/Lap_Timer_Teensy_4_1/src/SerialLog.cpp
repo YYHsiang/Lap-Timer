@@ -257,6 +257,27 @@ void SerialLog::eventLwAutoJoinCfg(uint8_t enabled) {
     emitDoc(doc);
 }
 
+void SerialLog::eventLwLinkLost(uint32_t elapsedMs, uint32_t limitMs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "lw_link_lost";
+    appendTs(doc);
+    doc["elapsed_ms"] = elapsedMs;
+    doc["limit_ms"] = limitMs;
+    emitDoc(doc);
+}
+
+void SerialLog::eventLwLinkLostCfg(uint32_t linkLostMs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "lw_link_lost_cfg";
+    appendTs(doc);
+    doc["lw_link_lost_ms"] = linkLostMs;
+    emitDoc(doc);
+}
+
 void SerialLog::eventSerialRadioNotReady() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
@@ -343,6 +364,7 @@ void SerialLog::eventHelp() {
     cmds.add("lw join | lw auto join <0|1> | lw abp | lw up [conf] [port] [hex|\"text\"]");
     cmds.add("lw down <devAddr> [port] [\"text\"] | lw band [AS923|EU868]");
     cmds.add("lw linkcheck | lw linkcheck <ms>");
+    cmds.add("lw linklost | lw linklost <ms>");
     cmds.add("lw set appeui <16hex> | lw set appkey <32hex>");
     cmds.add("lw set ul hop [0|1] | lw set ul channel [n]");
     cmds.add("lw set dr [0-5] | lw set txpower [0-7] | lw set nbtrans [1-15]");
@@ -451,6 +473,7 @@ void SerialLog::eventDeviceInfoWithSession(bool joined, uint32_t devAddr) {
     doc["dev_eui"] = SettingsStore::uid64();
     doc["lw_auto_join"] = SettingsStore::autoJoin();
     doc["lw_linkcheck_interval_ms"] = SettingsStore::linkCheckIntervalMs();
+    doc["lw_link_lost_ms"] = SettingsStore::linkLostMs();
     doc["joined"] = joined;
     if (joined) {
         doc["dev_addr"] = devAddr;
@@ -480,6 +503,7 @@ void SerialLog::eventSettingsDump() {
     doc["lw_fcnt_up"] = SettingsStore::fCntUp();
     doc["lw_fcnt_down"] = SettingsStore::fCntDown();
     doc["lw_linkcheck_interval_ms"] = SettingsStore::linkCheckIntervalMs();
+    doc["lw_link_lost_ms"] = SettingsStore::linkLostMs();
     doc["lw_auto_join"] = SettingsStore::autoJoin();
     doc["lw_ul_hop"] = SettingsStore::ulHop();
     doc["lw_ul_channel"] = SettingsStore::ulChannel();

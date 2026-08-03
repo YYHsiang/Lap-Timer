@@ -28,6 +28,7 @@ class LapTimerConsole {
     void tryLwDownlink_(char* args);
     void tryLwBand_(char* args);
     void tryLwLinkCheck_(char* args);
+    void tryLwLinkLost_(char* args);
     void tryLwJoinInterval_(char* args);
     void tryLwAutoJoin_(char* args);
     void tryLwSet_(char* args);

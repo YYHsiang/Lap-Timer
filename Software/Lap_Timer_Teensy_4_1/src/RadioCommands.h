@@ -18,6 +18,7 @@ class RadioCommands {
     static bool pushUplink(uint8_t fPort, const uint8_t* payload, uint8_t len, bool confirmed);
     static bool pushDownlink(uint32_t devAddr, uint8_t fPort, const uint8_t* payload, uint8_t len);
     static bool pushLinkCheckInterval(uint32_t intervalMs);
+    static bool pushLinkLost(uint32_t linkLostMs);
     static bool pushAutoJoin(uint8_t enabled);
     static bool pushApplyCredentials();
     static bool pushProvisionOtaa(const uint8_t devEui[8]);
@@ -36,7 +37,8 @@ class RadioCommands {
         AutoJoin = 8,
         ApplyCredentials = 9,
         ProvisionOtaa = 10,
-        Reset = 11
+        Reset = 11,
+        LinkLost = 12
     };
 
     struct Item {
