@@ -1,2 +1,6 @@
-Record=TopLevelDocument|FileName=LoraWAN_Wio_SX1262.SchDoc|SheetNumber=2
-Record=NoMainPathDocument|SourceDocument=LoraWAN_Wio_SX1262.SchDoc|FileName=main.SchDoc|SheetNumber=1
+Record=TopLevelDocument|FileName=main.SchDoc|SheetNumber=1
+Record=SheetSymbol|SourceDocument=main.SchDoc|Designator=BME280|SchDesignator=BME280|FileName=BME280.SchDoc|SheetNumber=3|SymbolType=Normal|RawFileName=BME280.SchDoc|DesignItemId= |SourceLibraryName= |ObjectKind=Sheet Symbol|RevisionGUID= |ItemGUID= |VaultGUID= 
+Record=SheetSymbol|SourceDocument=main.SchDoc|Designator=Connectors|SchDesignator=Connectors|FileName=Connectors.SchDoc|SheetNumber=5|SymbolType=Normal|RawFileName=Connectors.SchDoc|DesignItemId= |SourceLibraryName= |ObjectKind=Sheet Symbol|RevisionGUID= |ItemGUID= |VaultGUID= 
+Record=SheetSymbol|SourceDocument=main.SchDoc|Designator=LoraWAN_Wio_SX1262|SchDesignator=LoraWAN_Wio_SX1262|FileName=LoraWAN_Wio_SX1262.SchDoc|SheetNumber=2|SymbolType=Normal|RawFileName=LoraWAN_Wio_SX1262.SchDoc|DesignItemId= |SourceLibraryName= |ObjectKind=Sheet Symbol|RevisionGUID= |ItemGUID= |VaultGUID= 
+Record=SheetSymbol|SourceDocument=main.SchDoc|Designator=MLX90614|SchDesignator=MLX90614|FileName=MLX90614.SchDoc|SheetNumber=4|SymbolType=Normal|RawFileName=MLX90614.SchDoc|DesignItemId= |SourceLibraryName= |ObjectKind=Sheet Symbol|RevisionGUID= |ItemGUID= |VaultGUID= 
+Record=SheetSymbol|SourceDocument=main.SchDoc|Designator=Power|SchDesignator=Power|FileName=Power.SchDoc|SheetNumber=6|SymbolType=Normal|RawFileName=Power.SchDoc|DesignItemId= |SourceLibraryName= |ObjectKind=Sheet Symbol|RevisionGUID= |ItemGUID= |VaultGUID= 
