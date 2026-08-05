@@ -22,8 +22,10 @@ Update when rails, connectors, or major parts change.
 4. [USB-C and PD](#4-usb-c-and-pd)
 5. [Photoelectric sensor (M12)](#5-photoelectric-sensor-m12)
 6. [Current budget](#6-current-budget)
-7. [I/O notes](#7-io-notes)
-8. [Revision history](#8-revision-history)
+7. [Product selection](#7-product-selection)
+    - 7.1 [+3.3 V buck (Table A)](#71-33-v-buck-table-a)
+8. [I/O notes](#8-io-notes)
+9. [Revision history](#9-revision-history)
 
 ---
 
@@ -56,7 +58,7 @@ Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed th
 |----------|---------|--------|-----------|
 | `PPHV` | 12 V prefer (5 V fallback) | TPS25730D `PPHV` | Photoelectric `SENS_V+`; buck converter input(s) |
 | `+5V` | 5.0 V | Buck from `PPHV` (see §3) | Teensy 4.1 `VIN` |
-| `+3V3` | 3.3 V | Buck — Option 1 or 2 in §3 | SX1262, BME280, MLX90614, I2C pullups |
+| `+3V3` | 3.3 V | **TPSM828512** (5 V→3.3 V, Option 2) or from `PPHV` (Option 1) — see §7.1 | SX1262, BME280, MLX90614, I2C pullups |
 | `SENS_V+` | = `PPHV` (12 V class) | Tied to `PPHV` (fused/protected as needed) | M12 pin 1 |
 | `SENS_GND` | GND | Plane | M12 pin 3 |
 | `SENS_OUT` | Logic from sensor | M12 pin 4 | Conditioner → Teensy GPIO |
@@ -110,6 +112,8 @@ PPHV ─────────────────────────
 | Often smaller / cheaper 3.3 V stage | 5 V sag under LoRa TX affects both domains |
 
 **Use when:** preferring a single 12 V-input buck plus a cheap 5→3.3 regulator (LDO only if current stays low; **prefer buck** for SX1262 TX peaks).
+
+**Selected 3.3 V module (Option 2):** TI **TPSM828512** — see §7.1 / Table A.
 
 ### Option comparison (sizing hint)
 
@@ -194,7 +198,44 @@ Programming / CDC use Teensy **USB1** only. Teensy **USB2** (`USB2_DP`/`USB2_DN`
 
 ---
 
-## 7. I/O notes
+## 7. Product selection
+
+Locked (or candidate) parts for the board. Add a subsection when a new IC / connector / module is chosen.
+
+| Subsection | Function | Selected P/N |
+|------------|----------|--------------|
+| [§7.1](#71-33-v-buck-table-a) | +3.3 V buck (5 V → 3.3 V, Option 2) | **TPSM828512** |
+
+---
+
+### 7.1 +3.3 V buck (Table A)
+
+TI integrated-inductor modules for **5 V → 3.3 V** (no I²C). Prices are approximate USD 1 ku (2026) and change with distribution.
+
+**+3V3 load:** SX1262 + BME280 + MLX90614 only (Teensy on +5 V). Listen **~20–40 mA**, TX peak **~110–150 mA**.
+
+### Table A
+
+| Generation | Part / family | Iout | Vin | Age | Approx. 1 ku | Status |
+|------------|---------------|------|-----|-----|--------------|--------|
+| µSiP 5.5 V | ~~TPSM82821 / 822 / 823 (+A = FPWM)~~ | ~~1 / 2 / 3 A~~ | ~~2.4–5.5 V~~ | Mid (~2019–2021) | ~~$1.2–2.0~~ | **Rejected** — η ~**90% at ~100 mA**; best η at **&lt;1 mA** |
+| Sync MagPack / µSiP | ~~TPSM82811 / 812 / 813 / 810 / 816~~ | ~~1 / 2 / 3 / 4 / 6 A~~ | ~~2.75–6 V~~ | Mid (~2020) | ~~$1.8–2.7~~ | **Rejected** — **out of stock** |
+| Catalog 50x twin | **TPSM828510 / 511 / 512** | 0.5 / 1 / **2 A** | 2.7–6 V | Newer (DS Nov 2023) | ~$1.5–2.3 | **Selected: TPSM82851x** (BOM **TPSM828512**) |
+| MagPack high current | ~~TPSM82864A / 866A~~ | ~~4 / 6 A~~ | ~~2.4–5.5 V~~ | Newer (DS Nov 2024) | ~~$2.5–4.0~~ | **Rejected** — price + current overkill |
+| Automotive 50x | ~~TPSM828500 / 501 / 502-Q1~~ | ~~0.5 / 1 / 2 A~~ | ~~2.7–6 V~~ | Newest (DS Nov 2025) | ~~$2.0–2.8~~ | **Rejected** — don’t need **-Q1**, **price higher** |
+
+### Final decision: TPSM82851x (`TPSM828512`)
+
+| Reason | Detail |
+|--------|--------|
+| Current fit | 2 A module vs ~0.15 A peak — margin without 4–6 A MagPack cost |
+| Catalog vs Q1 | Same feature class (PFM/FPWM, **1.8–4 MHz sync**, SS/TR) without automotive premium |
+| **P2P with TPSM82850x-Q1** | Same family footprint — Q1 remains a drop-in if ever required |
+| Newer / longevity | Newer than 8281x / 8282x; **longer expected availability** vs 8281x (already OOS) |
+
+---
+
+## 8. I/O notes
 
 - Board sensors on **`+3V3`**; Teensy I2C/SPI at 3.3 V logic — OK.
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
@@ -203,8 +244,9 @@ Programming / CDC use Teensy **USB1** only. Teensy **USB2** (`USB2_DP`/`USB2_DN`
 
 ---
 
-## 8. Revision history
+## 9. Revision history
 
 | Date | Change |
 |------|--------|
+| 2026-08-05 | §7 renamed to **Product selection**; §7.1 Table A: 5 V→3.3 V module survey; **TPSM828512** selected; reject 8282x (η @ 100 mA), 8281x (OOS), 64A/866A (price/current), 50x-Q1 (no Q1 / price); P2P note vs 50x-Q1 |
 | 2026-08-04 | Initial hardware datasheet: PPHV / +5V / +3V3 split; rail **Option 1** (PPHV→5 V & PPHV→3.3 V) and **Option 2** (PPHV→5 V & 5 V→3.3 V); USB-C TPS25730D; M12 12 V sensor; no 24 V boost |
