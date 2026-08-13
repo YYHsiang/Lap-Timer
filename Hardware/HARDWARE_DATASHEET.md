@@ -26,8 +26,9 @@ Update when rails, connectors, or major parts change.
     - 7.1 [+3.3 V buck (Table A)](#71-33-v-buck-table-a)
     - 7.2 [+5 V buck (Table B)](#72-5-v-buck-table-b)
 8. [5 V PD fallback](#8-5-v-pd-fallback)
-9. [I/O notes](#9-io-notes)
-10. [Revision history](#10-revision-history)
+9. [Status LEDs](#9-status-leds)
+10. [I/O notes](#10-io-notes)
+11. [Revision history](#11-revision-history)
 
 ---
 
@@ -150,6 +151,8 @@ Stock Teensy 4.1 ties **`VIN`–`VUSB`** with a PCB jumper. If the module USB co
 
 When the source only offers **5 V**, `PPHV` = 5 V. How `+5V` is made in that case is **§8**.
 
+The board **PWR** status LED is driven from **`+5V`**, not from **`SINK_EN`** — see [§9 Status LEDs](#9-status-leds).
+
 ---
 
 ## 5. Photoelectric sensor (M12)
@@ -216,6 +219,9 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 |------------|----------|--------------|
 | [§7.1](#71-33-v-buck-table-a) | +3.3 V buck (5 V → 3.3 V, Option 2) | **TPSM828511** |
 | [§7.2](#72-5-v-buck-table-b) | +5 V buck (`PPHV` → 5 V) | **TPSM33615RDNR** |
+| [§9](#9-status-leds) | Status LED (green 0603 ×3) | Würth **150060GS75003** (WL-SMCW) |
+| [§9](#9-status-leds) | Status LED FET (NET, SENS) | **NX138AKR** ×2 |
+| [§9](#9-status-leds) | Status LED series R | **100 Ω** ×3 |
 
 ---
 
@@ -340,27 +346,59 @@ PPHV ──┬── 12→5 buck (EN) ──┐
 
 - Use **back-to-back PFETs** (or a reverse-blocking load switch) so a body diode cannot leak 12 V → `+5V`.
 - Gate from an analog **comparator / supervisor** on `PPHV` (threshold ~6.5–7 V). Do **not** use Teensy GPIO at cold start.
-- TPS25730 **`SINK_EN`** means “sink path on”, **not** “contract is 5 V vs 12 V”.
+- TPS25730 **`SINK_EN`** means “sink path on”, **not** “contract is 5 V vs 12 V”. Do **not** drive the **PWR** LED from `SINK_EN` (see [§9](#9-status-leds)).
 - Same GPIO/comparator edge should **disable the buck EN** when bypass is on (SLYY145A).
 
 Do **not** diode-OR `PPHV` straight onto `+5V` — 12 V would hit the 5 V rail.
 
 ---
 
-## 9. I/O notes
+## 9. Status LEDs
+
+Three user-facing **green** indicators (Würth **WL-SMCW** 0603 waterclear, e.g. **150060GS75003**). No LED driver IC. Optional DNP per-rail (`PPHV` / `+5V` / `+3V3`) debug LEDs only.
+
+| LED | Meaning | Drive |
+|-----|---------|--------|
+| **PWR** | Board alive (`+5V` up) | Direct `+5V`–R (100 ohm)–LED–GND; **no `SINK_EN`, no FET** |
+| **NET** | Combined join + link | Teensy GPIO → **NX138AKR** + LED + R (100 ohm) |
+| **SENS** | Photoeye | Conditioned `SENS_OUT` → **NX138AKR** + LED + R (100 ohm) |
+
+```text
+PWR:  +5V ── R (100 ohm) ──► LED ──► GND
+NET:  +5V ── R (100 ohm) ──► LED ──► NX138AKR ── GND   (gate = Teensy GPIO)
+SENS: +5V ── R (100 ohm) ──► LED ──► NX138AKR ── GND   (gate = conditioned SENS_OUT)
+```
+
+FET: **NX138AKR** ×2 (NET, SENS). SOT-23 footprint is common; pinout **1=G, 2=S, 3=D** — do not silently second-source parts with a different pin map (e.g. many BSS138).
+
+### Lighting meaning
+
+| Appearance | PWR | NET (slave) | NET (master) | SENS |
+|------------|-----|-------------|--------------|------|
+| Off | No `+5V` | Not ready | Not ready | Beam clear |
+| Slow blink | — | Radio OK, not joined | Radio OK, not listening | — |
+| Fast blink | — | Joined, no link | Listening, no uplink | — |
+| Solid | `+5V` up | Joined + link OK | Listening + uplink | Beam blocked |
+
+Silk: **SENS ON = beam blocked**.
+
+---
+
+## 10. I/O notes
 
 - Board sensors on **`+3V3`**; Teensy I2C/SPI at 3.3 V logic — OK.
 - Board **`+5V`** → Teensy **`VIN`** and **`VUSB`**. Never connect `VUSB` to `PPHV`.
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
-- `SENS_OUT` conditioner required for PNP; recommended for noise even with NPN.
+- `SENS_OUT` conditioner required for PNP; recommended for noise even with NPN. **SENS** status LED taps the conditioned logic — see [§9 Status LEDs](#9-status-leds).
 - Future battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; keep dual-rail options valid downstream of `PPHV`.
 
 ---
 
-## 10. Revision history
+## 11. Revision history
 
 | Date | Change |
 |------|--------|
+| 2026-08-13 | §9 **Status LEDs**: green WL-SMCW (**150060GS75003**); PWR on `+5V` direct (no `SINK_EN`); NET/SENS via **NX138AKR**; R **100 Ω**; lighting table |
 | 2026-08-06 | BOM lock: **TPSM828511** (1 A, §7.1); **TPSM33615RDNR** (1.5 A, §7.2 full Table B); demote 33625F / was 828512 |
 | 2026-08-05 | `+5V` → Teensy **`VIN` + `VUSB`** (USB1 serial); reject 12→5 duty **&lt; 98%** (e.g. TPSM86325x 95%) |
 | 2026-08-05 | §8 **5 V PD fallback**: (1) buck-only / 100% duty per [SLYY145A](https://www.ti.com/lit/wp/slyy145a/slyy145a.pdf) — recommended; (2) parallel bypass PFET path for true 5.0 V; sensor dead on 5 V PD |
