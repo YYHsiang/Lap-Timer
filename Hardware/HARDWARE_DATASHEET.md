@@ -147,12 +147,36 @@ Pick **Option 1** or **Option 2** in the Altium Power sheet and note the choice 
 | Part | P/N / notes |
 |------|-------------|
 | Receptacle | Würth **632723300011** (USB 3.1 Type-C, horizontal THR/SMT) |
-| PD controller | TI **TPS25730D** (sink-only, integrated `PPHV` path, pin-strap config) |
+| PD controller | TI **TPS25730DREFR** (sink-only, integrated `PPHV` path, pin-strap config) |
 | System power out | TPS25730D **`PPHV`** (not `LDO_3V3`) |
-| PD strap (target) | Min **5 V**, max **12 V**; operating/max current per ADCIN3/4 as required |
+| PD strap (locked) | Min **5 V**, max **12 V**; operating **0 A**, maximum **1.5 A** — see ADCIN table below |
 | USB 2.0 data | `Dp1`∥`Dp2` → `USB_D+`; `Dn1`∥`Dn2` → `USB_D−` → Teensy **USB1** |
 | USB 5 V (serial) | Board **`+5V`** → Teensy **`VUSB`** (do **not** tie `VUSB` to `PPHV`) |
 | CC | Connector `A5` → `CC1`; `B5` (VCONN) → `CC2` (no external 5.1 kΩ when using TPS25730) |
+
+**ADCIN pin straps** (sampled at boot; [SLVSGP9](https://www.ti.com/lit/ds/symlink/tps25730.pdf) Tables 8-1 / 8-4 / 8-5 / 8-6). Dividers use TPS25730 **`LDO_3V3`**, not board `+3V3`. E24 **1%**.
+
+```text
+LDO_3V3
+   │
+   ├── 160 kΩ ──┬── ADCIN2 (max 12 V, decode 3)
+   │            └── 39 kΩ ── GND
+   │
+ADCIN1 ── GND          (min 5 V, decode 0)
+ADCIN3 ── GND          (op 0 A)
+ADCIN4 ── GND          (max 1.5 A)
+```
+
+| Pin | Connection | Decode | Meaning |
+|-----|------------|--------|---------|
+| **ADCIN1** | Tie to **GND** (no divider) | 0 | Minimum voltage **5 V** |
+| **ADCIN2** | **160 kΩ** to `LDO_3V3`, **39 kΩ** to GND (DIV = 39/199 = 0.196) | 3 | Maximum voltage **12 V** |
+| **ADCIN3** | Tie to **GND** | 0 | Operating current **0 A** |
+| **ADCIN4** | Tie to **GND** | 0 | Maximum current **1.5 A** |
+
+ADCIN2 window for decode 3 is DIV 0.1425–0.2372 (target 0.1899). Do **not** use 180 kΩ / 22 kΩ on ADCIN2 (that is decode 2, not a valid max-voltage code). Direct GND is TI’s official decode-0 method. Operating **0 A** means TI does not set Capability Mismatch on current.
+
+Min **5 V** is what lets a laptop / 5 V-only charger still raise `PPHV` — see [§8](#8-5-v-pd-fallback). Do **not** strap ADCIN1 for min 12 V (decode 2); that sets Higher Capability and drops 5 V fallback.
 
 Programming / CDC use Teensy **USB1** only (`D+`/`D−` + **`VUSB`**). Teensy **USB2** (`USB2_DP`/`USB2_DN`) is host-only — not for upload.
 
@@ -397,7 +421,7 @@ PJRC: a **CR2032** on `VBAT`–`GND` is the recommended backup. i.MX RT1062 `VBA
 
 ## 8. 5 V PD fallback
 
-PD strap: **prefer 12 V**, **min 5 V**. On a laptop / non-PD / 5 V-only charger, `PPHV` stays at **5 V** while the board still needs `+5V` for Teensy **`VIN`** and **`VUSB`** (USB1 serial).
+PD strap: **prefer 12 V**, **min 5 V** (ADCIN1 = GND, ADCIN2 = 160 kΩ / 39 kΩ — [§4](#4-usb-c-and-pd)). That min-5 V strap is what makes `PPHV` = 5 V on a laptop / non-PD / 5 V-only charger. The board still needs `+5V` for Teensy **`VIN`** and **`VUSB`** (USB1 serial). Photoeye stays dead until a **12 V** PD source.
 
 | `PPHV` | +5 V buck job | NPN photoeye (12–24 V) |
 |--------|---------------|-------------------------|
@@ -508,6 +532,7 @@ Silk: **SENS ON = beam blocked**.
 
 | Date | Change |
 |------|--------|
+| 2026-08-14 | §4 **TPS25730DREFR** ADCIN lock: min **5 V** (ADCIN1 GND), max **12 V** (ADCIN2 160 kΩ / 39 kΩ), op **0 A** / max **1.5 A** (ADCIN3/4 GND); §8 notes min-5 V is the 5 V-fallback strap |
 | 2026-08-14 | §7.4 **RTC coin cell**: Renata **SMTU2032-C.TR** + **CR2032** → Teensy **`VBAT`**; `VBAT` rail + budget; not a `PPHV` pack |
 | 2026-08-14 | §5 **M8** TE **T4041017041-000** paralleled with M12 pins 1–4; **`J_SENS_SEL`** 3P NO/NC jumper → 1 kΩ + `INPUT_PULLUP`; NPN-only; lock **BJ15M-TDT-C** / **CX-412-Z** (§7.3) |
 | 2026-08-13 | §9 **Status LEDs**: green WL-SMCW (**150060GS75003**); PWR on `+5V` direct (no `SINK_EN`); NET/SENS via **NX138AKR**; R **100 Ω**; lighting table |
