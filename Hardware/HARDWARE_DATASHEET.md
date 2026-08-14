@@ -11,6 +11,7 @@ Update when rails, connectors, or major parts change.
 | Board sensors | BME280, MLX90614 |
 | Beam input | NPN photoeye via M8 or M12 (paralleled; `J_SENS_SEL` + 1 kΩ + `INPUT_PULLUP`) |
 | USB | USB-C receptacle + PD sink (power; data to Teensy USB1 later) |
+| RTC backup | Renata **SMTU2032-C.TR** + CR2032 → Teensy **`VBAT`** |
 
 ---
 
@@ -26,6 +27,7 @@ Update when rails, connectors, or major parts change.
     - 7.1 [+3.3 V buck (Table A)](#71-33-v-buck-table-a)
     - 7.2 [+5 V buck (Table B)](#72-5-v-buck-table-b)
     - 7.3 [Photoeye (NPN)](#73-photoeye-npn)
+    - 7.4 [RTC coin cell (VBAT)](#74-rtc-coin-cell-vbat)
 8. [5 V PD fallback](#8-5-v-pd-fallback)
 9. [Status LEDs](#9-status-leds)
 10. [I/O notes](#10-io-notes)
@@ -43,6 +45,8 @@ USB-C ──► TPS25730D ──► PPHV (prefer 12 V, fallback 5 V)
                           ├─► (+3.3 V path) ──► SX1262, BME280, MLX90614
                           └─► PPHV / 12 V ──► M8 / M12 photoelectric sensor
 
+CR2032 ──► SMTU2032-C ──► Teensy VBAT (RTC / SNVS only; not a system rail)
+
 USB-C D+/D- ──► Teensy USB1 (programming / CDC serial)
 ```
 
@@ -51,6 +55,7 @@ USB-C D+/D- ──► Teensy USB1 (programming / CDC serial)
 | **PPHV** | 5–12 V (PD) | Sensor supply; input to buck(s) |
 | **+5 V** | 5 V | Teensy **`VIN`** + Teensy **`VUSB`** (serial) |
 | **+3.3 V** | 3.3 V | Wio-SX1262, BME280, MLX90614, pullups / logic |
+| **VBAT** | ~3 V (CR2032) | Teensy 4.1 **`VBAT`** — onboard RTC only |
 | **GND** | 0 V | Common |
 
 Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed the Teensy `3.3V` pin from the board 3.3 V rail unless the module is modified for external 3.3 V.
@@ -70,11 +75,12 @@ Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed th
 | `SENS_OUT` | NPN main output | M8 pin 4 ∥ M12 pin 4 | `J_SENS_SEL` pin 3 |
 | `SENS_MCU` | Selected NPN (after jumper) | `J_SENS_SEL` pin 2 | 1 kΩ series → Teensy GPIO (`INPUT_PULLUP`) |
 | `LDO_3V3_PD` | ~3.3 V | TPS25730D `LDO_3V3` | **PD-local only** (~5 mA: ADCIN straps, PD pullups). **Not** board `+3V3`. |
+| `VBAT` | ~3.0 V | CR2032 in **SMTU2032-C** ([§7.4](#74-rtc-coin-cell-vbat)) | Teensy 4.1 **`VBAT`** (SNVS / RTC). **Not** a system rail. |
 
 ### Explicit non-goals (this revision)
 
 - No 24 V boost rail (sensor runs from PD 12 V; **NPN** 12–24 VDC cuboid through-beam — [§7.3](#73-photoeye-npn))
-- No battery charger yet (optional later footprint on `PPHV` / power path)
+- No pack / charger on `PPHV` yet (optional later footprint on the USB → `PPHV` power path). The **CR2032 on `VBAT`** is RTC backup only — not that pack.
 - TPS25730D `LDO_3V3` is **not** a system 3.3 V supply
 
 ---
@@ -255,6 +261,15 @@ Set the photoeye to **Light-ON** so GPIO HIGH = beam blocked (matches silk **SEN
 | Photoeye (BJ / CX through-beam set) | ~20 mA emitter + ~10–20 mA receiver (confirm datasheet) |
 | Bucks | Add converter input current from §3 |
 
+### VBAT (Teensy RTC)
+
+| Load | Approx |
+|------|--------|
+| Teensy 4.1 SNVS + 32.768 kHz RTC (main VIN off) | tens of µA (PJRC coin-cell backup) |
+| CR2032 (~220 mAh) | years of wall-clock holdover |
+
+`VBAT` current is **not** part of the `+5V` / `+3V3` / `PPHV` budgets.
+
 ---
 
 ## 7. Product selection
@@ -272,6 +287,7 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 | [§5](#5-photoelectric-sensor-m8--m12) | M12 receptacle | Würth **643260100605** |
 | [§5](#5-photoelectric-sensor-m8--m12) | M8 receptacle | TE **T4041017041-000** |
 | [§5](#5-photoelectric-sensor-m8--m12) | Sensor select | **`J_SENS_SEL`** 3P 2.54 mm (default jumper **2–3**) |
+| [§7.4](#74-rtc-coin-cell-vbat) | RTC coin-cell holder | Renata **SMTU2032-C.TR** (cell: **CR2032**) |
 
 ---
 
@@ -346,6 +362,36 @@ Cuboid through-beam (not M18 cylindrical). **NPN only.** 12–24 VDC on `SENS_V+
 | **2nd** | **CX-412-Z** | Panasonic | 15 m | **NPN** | M8 4-pin | Set (emitter + receiver). Do **not** buy `CX-412-P-Z`. Pin 2 unused. |
 
 M12 Würth **643260100605** remains for 4/5-pin M12 cordsets. Do not mate M8 and M12 at the same time. Front-end: [§5](#5-photoelectric-sensor-m8--m12).
+
+---
+
+### 7.4 RTC coin cell (VBAT)
+
+Teensy 4.1 already has the 32.768 kHz RTC crystal. A **3 V coin cell on `VBAT`** keeps the SNVS domain (date/time, 16 bytes RTC RAM) alive when `VIN` / `VUSB` are off. This is **not** a system battery and does **not** power the MCU, radio, or photoeye.
+
+| Item | Value |
+|------|--------|
+| Holder | Renata **SMTU2032-C.TR** (tape-and-reel of **SMTU2032-C**) |
+| Function | Open SMT holder, 1× 20 mm **2032** cell, SMD tabs |
+| Cell | **CR2032** 3 V (not in the holder SKU — buy separately) |
+| Net | Holder **+** → Teensy **`VBAT`**; holder **−** → **GND** |
+| Mass / outline | 0.95 g; A **32 mm**, B **28.5 mm**, C **20 mm**, D **16.1 mm**, E **5.4 mm** (above board, empty), F **29.4 mm** |
+| Temp (holder) | −40 °C to 100 °C |
+| Mouser | [SMTU2032-C.TR](https://www.mouser.tw/zh/ProductDetail/Renata/SMTU2032-C.TR?qs=sGAEpiMZZMvxqoKe%252BDjhroizDY6TkBSoCd5m6y5sGxc%3D) |
+| Drawing | [Renata SMTU2032-C](https://www.renata.com/en-us/products/battery-holders/smtu2032-c/) |
+
+```text
+CR2032 (+) ── SMTU2032-C ── net VBAT ── Teensy 4.1 VBAT
+CR2032 (−) ── SMTU2032-C ── GND
+```
+
+| Do | Do not |
+|----|--------|
+| Place holder on the carrier; route to the Teensy **`VBAT`** pin | Tie `VBAT` to board **`+3V3`**, **`+5V`**, or **`PPHV`** |
+| Follow Renata drawing polarity (typical: clip / top = **+**, bottom pad = **−**) | Add a charger or diode-OR from `+3V3` onto `VBAT` |
+| Leave insertion keep-out for the 20 mm cell (height ≈ holder E + 3.2 mm cell) | Treat this cell as a `PPHV` pack / USB power source |
+
+PJRC: a **CR2032** on `VBAT`–`GND` is the recommended backup. i.MX RT1062 `VBAT` max is **3.6 V**; a fresh CR2032 (~3.0–3.2 V) is in range. No extra FET or LDO on this net.
 
 ---
 
@@ -453,7 +499,8 @@ Silk: **SENS ON = beam blocked**.
 - Board **`+5V`** → Teensy **`VIN`** and **`VUSB`**. Never connect `VUSB` to `PPHV`.
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
 - `SENS_IO2` / `SENS_OUT`: **NPN only** — `J_SENS_SEL` (one jumper) → 1 kΩ series + Teensy `INPUT_PULLUP`. Default jumper **2–3** (pin 4). No 12 V pull-up, no PNP. Do not mate M8 and M12 together. **SENS** LED taps the Teensy-side (3.3 V) node — see [§9 Status LEDs](#9-status-leds) and [§5](#5-photoelectric-sensor-m8--m12).
-- Future battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; keep dual-rail options valid downstream of `PPHV`.
+- Teensy **`VBAT`**: CR2032 in **SMTU2032-C.TR** ([§7.4](#74-rtc-coin-cell-vbat)). RTC holdover only — never tie to `+3V3` / `+5V` / `PPHV`.
+- Future **pack** battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; keep dual-rail options valid downstream of `PPHV`. Distinct from the RTC coin cell.
 
 ---
 
@@ -461,6 +508,7 @@ Silk: **SENS ON = beam blocked**.
 
 | Date | Change |
 |------|--------|
+| 2026-08-14 | §7.4 **RTC coin cell**: Renata **SMTU2032-C.TR** + **CR2032** → Teensy **`VBAT`**; `VBAT` rail + budget; not a `PPHV` pack |
 | 2026-08-14 | §5 **M8** TE **T4041017041-000** paralleled with M12 pins 1–4; **`J_SENS_SEL`** 3P NO/NC jumper → 1 kΩ + `INPUT_PULLUP`; NPN-only; lock **BJ15M-TDT-C** / **CX-412-Z** (§7.3) |
 | 2026-08-13 | §9 **Status LEDs**: green WL-SMCW (**150060GS75003**); PWR on `+5V` direct (no `SINK_EN`); NET/SENS via **NX138AKR**; R **100 Ω**; lighting table |
 | 2026-08-06 | BOM lock: **TPSM828511** (1 A, §7.1); **TPSM33615RDNR** (1.5 A, §7.2 full Table B); demote 33625F / was 828512 |
