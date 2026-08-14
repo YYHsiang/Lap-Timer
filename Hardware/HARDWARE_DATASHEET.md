@@ -9,7 +9,7 @@ Update when rails, connectors, or major parts change.
 | MCU module | Teensy 4.1 |
 | Radio | Seeed Wio SX1262 |
 | Board sensors | BME280, MLX90614 |
-| Beam input | Photoelectric sensor via M12 A-coded 5-pin |
+| Beam input | NPN photoeye via M8 or M12 (paralleled; `J_SENS_SEL` + 1 kΩ + `INPUT_PULLUP`) |
 | USB | USB-C receptacle + PD sink (power; data to Teensy USB1 later) |
 
 ---
@@ -20,11 +20,12 @@ Update when rails, connectors, or major parts change.
 2. [Power rails](#2-power-rails)
 3. [Rail topology options](#3-rail-topology-options)
 4. [USB-C and PD](#4-usb-c-and-pd)
-5. [Photoelectric sensor (M12)](#5-photoelectric-sensor-m12)
+5. [Photoelectric sensor (M8 / M12)](#5-photoelectric-sensor-m8--m12)
 6. [Current budget](#6-current-budget)
 7. [Product selection](#7-product-selection)
     - 7.1 [+3.3 V buck (Table A)](#71-33-v-buck-table-a)
     - 7.2 [+5 V buck (Table B)](#72-5-v-buck-table-b)
+    - 7.3 [Photoeye (NPN)](#73-photoeye-npn)
 8. [5 V PD fallback](#8-5-v-pd-fallback)
 9. [Status LEDs](#9-status-leds)
 10. [I/O notes](#10-io-notes)
@@ -40,7 +41,7 @@ USB-C ──► TPS25730D ──► PPHV (prefer 12 V, fallback 5 V)
                           ├─► (+5 V path) ──► Teensy 4.1 VIN
                           │                    Teensy VUSB (USB serial / USB1)
                           ├─► (+3.3 V path) ──► SX1262, BME280, MLX90614
-                          └─► PPHV / 12 V ──► M12 photoelectric sensor
+                          └─► PPHV / 12 V ──► M8 / M12 photoelectric sensor
 
 USB-C D+/D- ──► Teensy USB1 (programming / CDC serial)
 ```
@@ -63,14 +64,16 @@ Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed th
 | `PPHV` | 12 V prefer (5 V fallback) | TPS25730D `PPHV` | Photoelectric `SENS_V+`; buck converter input(s) |
 | `+5V` | 5.0 V | **TPSM33615RDNR** from `PPHV` (see §7.2) | Teensy 4.1 **`VIN`** and **`VUSB`** (CDC / programming on USB1) |
 | `+3V3` | 3.3 V | **TPSM828511** (5 V→3.3 V, Option 2) or from `PPHV` (Option 1) — see §7.1 | SX1262, BME280, MLX90614, I2C pullups |
-| `SENS_V+` | = `PPHV` (12 V class) | Tied to `PPHV` (fused/protected as needed) | M12 pin 1 |
-| `SENS_GND` | GND | Plane | M12 pin 3 |
-| `SENS_OUT` | Logic from sensor | M12 pin 4 | Conditioner → Teensy GPIO |
+| `SENS_V+` | = `PPHV` (12 V class) | Tied to `PPHV` (fused/protected as needed) | M8 pin 1 ∥ M12 pin 1 |
+| `SENS_GND` | GND | Plane | M8 pin 3 ∥ M12 pin 3 |
+| `SENS_IO2` | NPN complementary / NO–NC (optional) | M8 pin 2 ∥ M12 pin 2 | `J_SENS_SEL` pin 1 |
+| `SENS_OUT` | NPN main output | M8 pin 4 ∥ M12 pin 4 | `J_SENS_SEL` pin 3 |
+| `SENS_MCU` | Selected NPN (after jumper) | `J_SENS_SEL` pin 2 | 1 kΩ series → Teensy GPIO (`INPUT_PULLUP`) |
 | `LDO_3V3_PD` | ~3.3 V | TPS25730D `LDO_3V3` | **PD-local only** (~5 mA: ADCIN straps, PD pullups). **Not** board `+3V3`. |
 
 ### Explicit non-goals (this revision)
 
-- No 24 V boost rail (sensor runs from PD 12 V; use 10–30 VDC photoeyes)
+- No 24 V boost rail (sensor runs from PD 12 V; **NPN** 12–24 VDC cuboid through-beam — [§7.3](#73-photoeye-npn))
 - No battery charger yet (optional later footprint on `PPHV` / power path)
 - TPS25730D `LDO_3V3` is **not** a system 3.3 V supply
 
@@ -155,28 +158,71 @@ The board **PWR** status LED is driven from **`+5V`**, not from **`SINK_EN`** �
 
 ---
 
-## 5. Photoelectric sensor (M12)
+## 5. Photoelectric sensor (M8 / M12)
+
+M8 and M12 receptacles are **wired in parallel** on pins 1–4. Plug a sensor into **one** of them, not both.
 
 | Part | P/N / notes |
 |------|-------------|
-| Receptacle | Würth **643260100605** (M12 A-coded, 5-pin female, panel + PCB) |
+| M12 receptacle | Würth **643260100605** (M12 A-coded, 5-pin female, panel + PCB) |
+| M8 receptacle | TE **T4041017041-000** (M8 A-coded, 4-pin female, panel + THT, IP67, 30 V) |
+| Signal select | 3-pin 2.54 mm header **`J_SENS_SEL`** (one jumper only) |
 | Sensor supply | **`SENS_V+` = PPHV** (12 V class; no 24 V boost this revision) |
-| Compatible brands | Banner / Omron / SICK DC photoeyes typically **10–30 VDC** or **12–24 VDC** |
+| Output type | **NPN open collector only** — see warning below |
+| Preferred photoeyes | 1st Autonics **BJ15M-TDT-C**; 2nd Panasonic **CX-412-Z** — [§7.3](#73-photoeye-npn) |
 
-| M12 pin | Wire | Net |
-|---------|------|-----|
-| 1 | Brown | `SENS_V+` |
-| 2 | White | Optional / NC |
-| 3 | Blue | `SENS_GND` |
-| 4 | Black | `SENS_OUT` |
-| 5 | Grey | NC |
+| Pin | Wire | M8 | M12 | Net |
+|-----|------|----|-----|-----|
+| 1 | Brown | yes | yes | `SENS_V+` |
+| 2 | White | yes | yes | `SENS_IO2` (complementary / NO–NC) |
+| 3 | Blue | yes | yes | `SENS_GND` |
+| 4 | Black | yes | yes | `SENS_OUT` (main) |
+| 5 | Grey | — | yes | NC |
 
-**Output levels**
+> **WARNING — NPN sensors only.**  
+> The beam input is an NPN open-collector front-end (`J_SENS_SEL` → series **1 kΩ** + Teensy **`INPUT_PULLUP`** to MCU **3.3 V**).  
+> **Do not connect a PNP (or push-pull 12 V) photoeye.** PNP sources ≈ `SENS_V+` (~12 V) onto the selected output and will damage the Teensy GPIO.  
+> Never order the **`-P`** / **`-P-Z`** SKUs (those are PNP).  
+> Do not plug sensors into **both** M8 and M12 at once.
 
-| Sensor type | Active | Idle | MCU interface |
-|-------------|--------|------|----------------|
-| **PNP** | ≈ `SENS_V+` (~12 V) | ~0 / open | Must level-shift or opto — not direct to Teensy |
-| **NPN** | ≈ 0 V (sink) | open | Prefer pull-up to board **`+3V3`** |
+**`J_SENS_SEL` (NO / NC / complementary select)**
+
+```text
+M8 pin1 ──────── M12 pin1   SENS_V+
+M8 pin2 ──────── M12 pin2   SENS_IO2  ── J_SENS_SEL 1
+M8 pin3 ──────── M12 pin3   SENS_GND
+M8 pin4 ──────── M12 pin4   SENS_OUT  ── J_SENS_SEL 3
+                 M12 pin5   NC
+
+J_SENS_SEL pin 2 ── 1 kΩ ── Teensy GPIO (INPUT_PULLUP)
+                              └── SENS LED FET gate (NX138AKR)
+```
+
+| Jumper | Selects | Typical use |
+|--------|---------|-------------|
+| **1–2** | M8/M12 pin 2 (white, `SENS_IO2`) | Complementary NPN / NC vs NO on dual-output heads |
+| **2–3** | M8/M12 pin 4 (black, `SENS_OUT`) | Main output. **Default** for BJ15M-TDT-C / CX-412-Z (pin 2 unused) |
+
+Fit **one** jumper. Shorting 1–2 and 2–3 together ties pin 2 to pin 4.
+
+| Item | Value |
+|------|--------|
+| Series R | **1 kΩ** on `J_SENS_SEL` pin 2 (limits current if miswired; **not** a pull-up to 12 V) |
+| Pull-up | Teensy **`INPUT_PULLUP`** to MCU 3.3 V |
+| NPN ON (sink) | GPIO ≈ 0 V |
+| NPN OFF (open) | GPIO ≈ 3.3 V |
+| Residual V | CX-412 ≤ 1 V @ 16 mA; here \(I_\mathrm{sink}\) ≪ 1 mA → residual negligible vs Teensy `VIL` (~1.0 V) |
+
+Vendor drawings that show **1 kΩ to +12 V** are a PLC-load example. That 12 V node must **not** go to the Teensy.
+
+**Output type**
+
+| Sensor type | Allowed? |
+|-------------|----------|
+| **NPN** open collector (selected pin) | **Yes** |
+| **PNP** / 12 V push-pull | **No** |
+
+Set the photoeye to **Light-ON** so GPIO HIGH = beam blocked (matches silk **SENS ON = beam blocked**). Preferred cuboid heads (BJ / CX) plug into onboard **M8**. Emitter (far side of track) uses pins 1 and 3 only.
 
 ---
 
@@ -206,7 +252,7 @@ The board **PWR** status LED is driven from **`+5V`**, not from **`SINK_EN`** �
 
 | Load | Approx |
 |------|--------|
-| Photoeye | ~20–50 mA (confirm datasheet) |
+| Photoeye (BJ / CX through-beam set) | ~20 mA emitter + ~10–20 mA receiver (confirm datasheet) |
 | Bucks | Add converter input current from §3 |
 
 ---
@@ -222,6 +268,10 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 | [§9](#9-status-leds) | Status LED (green 0603 ×3) | Würth **150060GS75003** (WL-SMCW) |
 | [§9](#9-status-leds) | Status LED FET (NET, SENS) | **NX138AKR** ×2 |
 | [§9](#9-status-leds) | Status LED series R | **100 Ω** ×3 |
+| [§7.3](#73-photoeye-npn) | Beam photoeye (NPN, 15 m) | **BJ15M-TDT-C** (1st) / **CX-412-Z** (2nd) |
+| [§5](#5-photoelectric-sensor-m8--m12) | M12 receptacle | Würth **643260100605** |
+| [§5](#5-photoelectric-sensor-m8--m12) | M8 receptacle | TE **T4041017041-000** |
+| [§5](#5-photoelectric-sensor-m8--m12) | Sensor select | **`J_SENS_SEL`** 3P 2.54 mm (default jumper **2–3**) |
 
 ---
 
@@ -286,11 +336,24 @@ No documented 100% pass-through — 5 V PD fallback uses §8 (bypass if hard 5.0
 
 ---
 
+### 7.3 Photoeye (NPN)
+
+Cuboid through-beam (not M18 cylindrical). **NPN only.** 12–24 VDC on `SENS_V+` / `PPHV`. Plug into onboard **M8** (`T4041017041-000`). Set **`J_SENS_SEL` jumper 2–3** (main output, pin 4).
+
+| Priority | P/N | Brand | Range | Output | Connector | Notes |
+|----------|-----|-------|-------|--------|-----------|--------|
+| **1st** | **BJ15M-TDT-C** | Autonics | 15 m | **NPN** | M8 4-pin | Set (emitter + receiver). Do **not** buy `BJ15M-TDT-C-P`. Pin 2 unused. |
+| **2nd** | **CX-412-Z** | Panasonic | 15 m | **NPN** | M8 4-pin | Set (emitter + receiver). Do **not** buy `CX-412-P-Z`. Pin 2 unused. |
+
+M12 Würth **643260100605** remains for 4/5-pin M12 cordsets. Do not mate M8 and M12 at the same time. Front-end: [§5](#5-photoelectric-sensor-m8--m12).
+
+---
+
 ## 8. 5 V PD fallback
 
 PD strap: **prefer 12 V**, **min 5 V**. On a laptop / non-PD / 5 V-only charger, `PPHV` stays at **5 V** while the board still needs `+5V` for Teensy **`VIN`** and **`VUSB`** (USB1 serial).
 
-| `PPHV` | +5 V buck job | M12 photoeye (10–30 V) |
+| `PPHV` | +5 V buck job | NPN photoeye (12–24 V) |
 |--------|---------------|-------------------------|
 | **12 V** | Step-down 12 → 5 | Works |
 | **5 V** | 5 → 5 (no headroom) | **Does not run** |
@@ -361,12 +424,12 @@ Three user-facing **green** indicators (Würth **WL-SMCW** 0603 waterclear, e.g.
 |-----|---------|--------|
 | **PWR** | Board alive (`+5V` up) | Direct `+5V`–R (100 ohm)–LED–GND; **no `SINK_EN`, no FET** |
 | **NET** | Combined join + link | Teensy GPIO → **NX138AKR** + LED + R (100 ohm) |
-| **SENS** | Photoeye | Conditioned `SENS_OUT` → **NX138AKR** + LED + R (100 ohm) |
+| **SENS** | Photoeye | Teensy-side of `J_SENS_SEL` 1 kΩ → **NX138AKR** + LED + R (100 ohm) |
 
 ```text
 PWR:  +5V ── R (100 ohm) ──► LED ──► GND
 NET:  +5V ── R (100 ohm) ──► LED ──► NX138AKR ── GND   (gate = Teensy GPIO)
-SENS: +5V ── R (100 ohm) ──► LED ──► NX138AKR ── GND   (gate = conditioned SENS_OUT)
+SENS: +5V ── R (100 ohm) ──► LED ──► NX138AKR ── GND   (gate = Teensy-side of J_SENS_SEL 1 kΩ)
 ```
 
 FET: **NX138AKR** ×2 (NET, SENS). SOT-23 footprint is common; pinout **1=G, 2=S, 3=D** — do not silently second-source parts with a different pin map (e.g. many BSS138).
@@ -389,7 +452,7 @@ Silk: **SENS ON = beam blocked**.
 - Board sensors on **`+3V3`**; Teensy I2C/SPI at 3.3 V logic — OK.
 - Board **`+5V`** → Teensy **`VIN`** and **`VUSB`**. Never connect `VUSB` to `PPHV`.
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
-- `SENS_OUT` conditioner required for PNP; recommended for noise even with NPN. **SENS** status LED taps the conditioned logic — see [§9 Status LEDs](#9-status-leds).
+- `SENS_IO2` / `SENS_OUT`: **NPN only** — `J_SENS_SEL` (one jumper) → 1 kΩ series + Teensy `INPUT_PULLUP`. Default jumper **2–3** (pin 4). No 12 V pull-up, no PNP. Do not mate M8 and M12 together. **SENS** LED taps the Teensy-side (3.3 V) node — see [§9 Status LEDs](#9-status-leds) and [§5](#5-photoelectric-sensor-m8--m12).
 - Future battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; keep dual-rail options valid downstream of `PPHV`.
 
 ---
@@ -398,6 +461,7 @@ Silk: **SENS ON = beam blocked**.
 
 | Date | Change |
 |------|--------|
+| 2026-08-14 | §5 **M8** TE **T4041017041-000** paralleled with M12 pins 1–4; **`J_SENS_SEL`** 3P NO/NC jumper → 1 kΩ + `INPUT_PULLUP`; NPN-only; lock **BJ15M-TDT-C** / **CX-412-Z** (§7.3) |
 | 2026-08-13 | §9 **Status LEDs**: green WL-SMCW (**150060GS75003**); PWR on `+5V` direct (no `SINK_EN`); NET/SENS via **NX138AKR**; R **100 Ω**; lighting table |
 | 2026-08-06 | BOM lock: **TPSM828511** (1 A, §7.1); **TPSM33615RDNR** (1.5 A, §7.2 full Table B); demote 33625F / was 828512 |
 | 2026-08-05 | `+5V` → Teensy **`VIN` + `VUSB`** (USB1 serial); reject 12→5 duty **&lt; 98%** (e.g. TPSM86325x 95%) |
