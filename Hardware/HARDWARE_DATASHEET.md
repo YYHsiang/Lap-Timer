@@ -21,6 +21,7 @@ Update when rails, connectors, or major parts change.
 2. [Power rails](#2-power-rails)
 3. [Rail topology options](#3-rail-topology-options)
 4. [USB-C and PD](#4-usb-c-and-pd)
+    - [TPS25730D GPIO / I2C](#tps25730d-gpio--i2c)
 5. [Photoelectric sensor (M8 / M12)](#5-photoelectric-sensor-m8--m12)
 6. [Current budget](#6-current-budget)
 7. [Product selection](#7-product-selection)
@@ -74,7 +75,7 @@ Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed th
 | `SENS_IO2` | NPN complementary / NO–NC (optional) | M8 pin 2 ∥ M12 pin 2 | `J_SENS_SEL` pin 1 |
 | `SENS_OUT` | NPN main output | M8 pin 4 ∥ M12 pin 4 | `J_SENS_SEL` pin 3 |
 | `SENS_MCU` | Selected NPN (after jumper) | `J_SENS_SEL` pin 2 | 1 kΩ series → Teensy GPIO (`INPUT_PULLUP`) |
-| `LDO_3V3_PD` | ~3.3 V | TPS25730D `LDO_3V3` | **PD-local only** (~5 mA: ADCIN straps, PD pullups). **Not** board `+3V3`. |
+| `LDO_3V3_PD` | ~3.3 V | TPS25730D `LDO_3V3` | **PD-local only** (~5 mA: ADCIN straps, PD pullups, **FAULT_IN 10 kΩ**). **Not** board `+3V3`. |
 | `VBAT` | ~3.0 V | CR2032 in **SMTU2032-C** ([§7.4](#74-rtc-coin-cell-vbat)) | Teensy 4.1 **`VBAT`** (SNVS / RTC). **Not** a system rail. |
 
 ### Explicit non-goals (this revision)
@@ -173,6 +174,24 @@ ADCIN4 ── GND          (max 1.5 A)
 ADCIN2 window for decode 3 is DIV 0.1425–0.2372 (target 0.1899). Do **not** use 180 kΩ / 22 kΩ on ADCIN2 (that is decode 2, not a valid max-voltage code). Direct GND is TI’s official decode-0 method. Operating **0 A** means TI does not set Capability Mismatch on current.
 
 Min **5 V** is what lets a laptop / 5 V-only charger still raise `PPHV` — see [§8](#8-5-v-pd-fallback). Do **not** strap ADCIN1 for min 12 V (decode 2); that sets Higher Capability and drops 5 V fallback.
+
+### TPS25730D GPIO / I2C
+
+Do **not** route PD GPIOs or I2C to Teensy. Teensy is powered from `PPHV` → `+5V`; once the MCU is running, plug/sink-path status is already true. Unused open-drain outputs may float. Unused I2C is grounded. Never pull `FAULT_IN` to board `+3V3`, `+5V`, `VBUS`, or GND. If a pull-up is ever added for an LED/probe, it must be `LDO_3V3_PD` — not board `+3V3`. Optional unconnected **test pads** on `FAULT_IN`, `SINK_EN`, `CAP_MIS` only (not nets to Teensy).
+
+```text
+LDO_3V3_PD ── 10 kΩ ── FAULT_IN (pin 18)
+```
+
+| Pin | Type | This revision | Why |
+|-----|------|---------------|-----|
+| **FAULT_IN** (18) | Input | **10 kΩ to `LDO_3V3_PD`**. No Teensy, no PGOOD | Must not float. Unused = held high (no fault). Not a watchdog / sensor reboot |
+| **SINK_EN** (19) | OD out | **NC / float** | PWR LED is already on `+5V`. Pin means “path on”, not 5 V vs 12 V ([§8.2](#82-bypass-switch-true-50-v) already says this) |
+| **PLUG_EVENT** (37) | OD out | **NC / float** | Unplug kills Teensy anyway; no always-on `VIN_3V3` |
+| **PLUG_FLIP** (13) | OD out | **NC / float** | Orientation only; unused |
+| **DBG_ACC** (10) | OD out | **NC / float** | Debug accessory; unused |
+| **CAP_MIS** (6) | OD out | **NC / float** | Mismatch blink. Firmware can infer 5 V fallback later if needed; do not spend a pin this rev |
+| **I2Ct_SDA / SCL** (8 / 9) | I2C | **Tie to GND** (TI: unused) | Separate from BME280/MLX `+3V3` I2C. No PD firmware on this part |
 
 Programming / CDC use Teensy **USB1** only (`D+`/`D−` + **`VUSB`**). Teensy **USB2** (`USB2_DP`/`USB2_DN`) is host-only — not for upload.
 
@@ -583,6 +602,7 @@ Silk: **SENS ON = beam blocked**.
 - Both bucks: **MODE/SYNC = GND** (auto PFM); **EN = VIN = `PPHV`**; BOOT and SW **NC**.
 - Nets **`PGOOD_+3V3`** and **`PGOOD_+5V`** exist (10 kΩ pull-up to the rail). Teensy GPIO not assigned yet.
 - Board **`+5V`** → Teensy **`VIN`** and **`VUSB`**. Never connect `VUSB` to `PPHV`.
+- TPS25730D GPIOs are **not** wired to Teensy. **`FAULT_IN`** is **10 kΩ to `LDO_3V3_PD`** only; remaining OD outputs NC/float; `I2Ct_SDA`/`SCL` tied to GND — [§4 GPIO / I2C](#tps25730d-gpio--i2c).
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
 - `SENS_IO2` / `SENS_OUT`: **NPN only** — `J_SENS_SEL` (one jumper) → 1 kΩ series + Teensy `INPUT_PULLUP`. Default jumper **2–3** (pin 4). No 12 V pull-up, no PNP. Do not mate M8 and M12 together. **SENS** LED taps the Teensy-side (3.3 V) node — see [§9 Status LEDs](#9-status-leds) and [§5](#5-photoelectric-sensor-m8--m12).
 - Teensy **`VBAT`**: CR2032 in **SMTU2032-C.TR** ([§7.4](#74-rtc-coin-cell-vbat)). RTC holdover only — never tie to `+3V3` / `+5V` / `PPHV`.
@@ -594,6 +614,7 @@ Silk: **SENS ON = beam blocked**.
 
 | Date | Change |
 |------|--------|
+| 2026-08-16 | §4 **TPS25730D GPIO / I2C lock:** `FAULT_IN` **10 kΩ** to `LDO_3V3_PD`; remaining OD NC/float; `I2Ct` SDA/SCL to GND; not to Teensy |
 | 2026-08-16 | §7.2.1 **both bucks locked:** MODE=GND; EN=`PPHV`; CIN 4.7 µF∥0.1 µF **25 V**; COUT **1× 47 µF**; FB E24 **22 kΩ+1.2 kΩ / 10 kΩ** (3.32 V) and **39 kΩ+1.2 kΩ / 10 kΩ** (5.02 V); nets `PGOOD_+3V3` / `PGOOD_+5V`; BOOT/SW NC |
 | 2026-08-16 | **Option 1 locked:** **TPSM33615FRDNR** ×2 from `PPHV` (`+5V` and `+3V3`); supersede **TPSM828511** / Option 2 and **TPSM33615RDNR** (RT) |
 | 2026-08-14 | §4 **TPS25730DREFR** ADCIN lock: min **5 V** (ADCIN1 GND), max **12 V** (ADCIN2 160 kΩ / 39 kΩ), op **0 A** / max **1.5 A** (ADCIN3/4 GND); §8 notes min-5 V is the 5 V-fallback strap |
