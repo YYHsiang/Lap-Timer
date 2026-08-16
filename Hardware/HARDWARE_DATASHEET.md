@@ -409,8 +409,7 @@ Both modules: VIN = `PPHV`, [SNVSCB1](https://www.ti.com/lit/ds/symlink/tpsm3361
 PPHV ──┬── VIN, EN
        └── CIN 4.7 µF ∥ 0.1 µF (25 V) ── GND
 MODE/SYNC ── GND
-PGOOD ──┬── 10 kΩ ── +3V3 (or VCC)
-        └── net PGOOD_+3V3
+PGOOD ── NC
 FB ── 22 kΩ + 1.2 kΩ ── +3V3
 FB ── 10 kΩ ── GND
 VCC ── 1 µF ── GND
@@ -421,8 +420,7 @@ SW, BOOT ── NC
 PPHV ──┬── VIN, EN
        └── CIN 4.7 µF ∥ 0.1 µF (25 V) ── GND
 MODE/SYNC ── GND
-PGOOD ──┬── 10 kΩ ── +5V (or VCC)
-        └── net PGOOD_+5V
+PGOOD ── NC
 FB ── 39 kΩ + 1.2 kΩ ── +5V
 FB ── 10 kΩ ── GND
 VCC ── 1 µF ── GND
@@ -440,7 +438,7 @@ SW, BOOT ── NC
 | COUT | **1× 47 µF** (≥ **25 µF** effective @ 5 V) | **1× 47 µF** (≥ **40 µF** effective @ 3.3 V) |
 | COUT part | 47 µF, **16 V**, **1210** X5R/X7R | 47 µF, **10 V** (or 6.3 V), **1210** X5R/X7R (or polymer) |
 | CVCC | 1 µF to GND | 1 µF to GND |
-| PGOOD | **10 kΩ** to `+5V` (or VCC); net **`PGOOD_+5V`** | **10 kΩ** to `+3V3` (or VCC); net **`PGOOD_+3V3`** |
+| PGOOD | **NC / float** — no net, no resistor | **NC / float**; optional 10 kΩ to `+3V3` + test pad |
 | SW (pins 5, 6) | **NC** — no parts, min copper | same |
 | BOOT (pin 7) | **NC** — boot cap is internal; **do not** short to SW | same |
 
@@ -448,7 +446,12 @@ Place each RFBT series pair next to FB; keep the FB stub short. Parallel of RFBT
 
 **COUT** mins are **effective** C after DC bias, not nameplate. A 16 V 0805 47 µF often derates below 40 µF on 3.3 V — do **not** use that as the only 3.3 V output cap. Extra bulk on `PPHV` if the USB cable is long (DS §8.4).
 
-Do **not** float MODE/SYNC, EN, or a brought-out PGOOD net. Teensy GPIO for `PGOOD_+3V3` / `PGOOD_+5V` is not assigned yet.
+Do **not** float MODE/SYNC or EN. Unused open-drain **`PGOOD`** may float — do **not** tie it to GND. A 10 kΩ pull-up is required only if the net is named or probed. Do **not** bring PGOOD to Teensy this revision (not to `FAULT_IN`).
+
+| Pin | This revision |
+|-----|---------------|
+| +5 V module `PGOOD` | **NC / float** — no net, no resistor. Teensy dies with `+5V`; PWR LED already shows the rail. Not to Teensy, not to `FAULT_IN`. |
+| +3.3 V module `PGOOD` | **NC / float**. Optional: 10 kΩ to `+3V3` + unconnected **test pad** for a probe. Wire to Teensy only later for rail-fault logging or an `EN_3V3` reboot. |
 
 Keep Teensy **`3.3V` unconnected** to board `+3V3`. Never tie `VUSB` to `PPHV`.
 
@@ -600,7 +603,7 @@ Silk: **SENS ON = beam blocked**.
 - Board sensors on **`+3V3`**; Teensy I2C/SPI at 3.3 V logic — OK.
 - **Topology locked Option 1:** two **TPSM33615FRDNR** from `PPHV` ([§3](#3-rail-topology-options), [§7.2.1](#721-dual-tpsm33615frdnr-connections)). Do not cascade 3.3 V from `+5V`.
 - Both bucks: **MODE/SYNC = GND** (auto PFM); **EN = VIN = `PPHV`**; BOOT and SW **NC**.
-- Nets **`PGOOD_+3V3`** and **`PGOOD_+5V`** exist (10 kΩ pull-up to the rail). Teensy GPIO not assigned yet.
+- Both module **`PGOOD`** pins **NC / float** (no nets to Teensy). +5 V: no resistor. +3.3 V: optional 10 kΩ to `+3V3` + test pad only — [§7.2.1](#721-dual-tpsm33615frdnr-connections).
 - Board **`+5V`** → Teensy **`VIN`** and **`VUSB`**. Never connect `VUSB` to `PPHV`.
 - TPS25730D GPIOs are **not** wired to Teensy. **`FAULT_IN`** is **10 kΩ to `LDO_3V3_PD`** only; remaining OD outputs NC/float; `I2Ct_SDA`/`SCL` tied to GND — [§4 GPIO / I2C](#tps25730d-gpio--i2c).
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
@@ -614,6 +617,7 @@ Silk: **SENS ON = beam blocked**.
 
 | Date | Change |
 |------|--------|
+| 2026-08-16 | §7.2.1 **PGOOD unused:** +5 V **NC / float** (no net, no resistor); +3.3 V **NC / float** (optional 10 kΩ + test pad); not to Teensy |
 | 2026-08-16 | §4 **TPS25730D GPIO / I2C lock:** `FAULT_IN` **10 kΩ** to `LDO_3V3_PD`; remaining OD NC/float; `I2Ct` SDA/SCL to GND; not to Teensy |
 | 2026-08-16 | §7.2.1 **both bucks locked:** MODE=GND; EN=`PPHV`; CIN 4.7 µF∥0.1 µF **25 V**; COUT **1× 47 µF**; FB E24 **22 kΩ+1.2 kΩ / 10 kΩ** (3.32 V) and **39 kΩ+1.2 kΩ / 10 kΩ** (5.02 V); nets `PGOOD_+3V3` / `PGOOD_+5V`; BOOT/SW NC |
 | 2026-08-16 | **Option 1 locked:** **TPSM33615FRDNR** ×2 from `PPHV` (`+5V` and `+3V3`); supersede **TPSM828511** / Option 2 and **TPSM33615RDNR** (RT) |
