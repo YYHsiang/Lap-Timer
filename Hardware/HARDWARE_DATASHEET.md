@@ -10,7 +10,7 @@ Update when rails, connectors, or major parts change.
 | Radio | Seeed Wio SX1262 |
 | Board sensors | BME280, MLX90614 |
 | Beam input | NPN photoeye via M8 or M12 (paralleled; `J_SENS_SEL` + 1 kΩ + `INPUT_PULLUP`) |
-| USB | USB-C receptacle + PD sink (power; data to Teensy USB1 later) |
+| USB | USB-C receptacle + PD sink (power); data via **P2** 3P to Teensy Micro-USB; `+5V` → **`VIN`** + **`VUSB`** (pin 68) |
 | RTC backup | Renata **SMTU2032-C.TR** + CR2032 → Teensy **`VBAT`** |
 
 ---
@@ -21,6 +21,7 @@ Update when rails, connectors, or major parts change.
 2. [Power rails](#2-power-rails)
 3. [Rail topology options](#3-rail-topology-options)
 4. [USB-C and PD](#4-usb-c-and-pd)
+    - [Programming / CDC (P2 + VUSB)](#programming--cdc-p2--vusb)
     - [TPS25730D GPIO / I2C](#tps25730d-gpio--i2c)
 5. [Photoelectric sensor (M8 / M12)](#5-photoelectric-sensor-m8--m12)
 6. [Current budget](#6-current-budget)
@@ -48,7 +49,8 @@ USB-C ──► TPS25730D ──► PPHV (prefer 12 V, fallback 5 V)
 
 CR2032 ──► SMTU2032-C ──► Teensy VBAT (RTC / SNVS only; not a system rail)
 
-USB-C D+/D- ──► Teensy USB1 (programming / CDC serial)
+USB-C D+/D− ──► P2 (3P) ──► Teensy Micro-USB (programming / CDC)
+Board +5V ──► Teensy VIN (pin 55) and VUSB (pin 68)
 ```
 
 | Domain | Voltage | Loads |
@@ -68,7 +70,7 @@ Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed th
 | Rail net | Nominal | Source | Consumers |
 |----------|---------|--------|-----------|
 | `PPHV` | 12 V prefer (5 V fallback) | TPS25730D `PPHV` | Photoelectric `SENS_V+`; both buck VIN |
-| `+5V` | 5.0 V | **TPSM33615FRDNR** from `PPHV` (see §7.2) | Teensy 4.1 **`VIN`** and **`VUSB`** (CDC / programming on USB1) |
+| `+5V` | 5.0 V | **TPSM33615FRDNR** from `PPHV` (see §7.2) | Teensy 4.1 **`VIN`** (55) and **`VUSB`** (68) |
 | `+3V3` | 3.3 V | **TPSM33615FRDNR** from `PPHV` (see §7.1) — **not** from `+5V` | SX1262, BME280, MLX90614, I2C pullups |
 | `SENS_V+` | = `PPHV` (12 V class) | Tied to `PPHV` (fused/protected as needed) | M8 pin 1 ∥ M12 pin 1 |
 | `SENS_GND` | GND | Plane | M8 pin 3 ∥ M12 pin 3 |
@@ -147,9 +149,32 @@ Was the 2026-08-06 lock (**TPSM33615RDNR** + **TPSM828511**). Superseded: BOM un
 | PD controller | TI **TPS25730DREFR** (sink-only, integrated `PPHV` path, pin-strap config) |
 | System power out | TPS25730D **`PPHV`** (not `LDO_3V3`) |
 | PD strap (locked) | Min **5 V**, max **12 V**; operating **0 A**, maximum **1.5 A** — see ADCIN table below |
-| USB 2.0 data | `Dp1`∥`Dp2` → `USB_D+`; `Dn1`∥`Dn2` → `USB_D−` → Teensy **USB1** |
-| USB 5 V (serial) | Board **`+5V`** → Teensy **`VUSB`** (do **not** tie `VUSB` to `PPHV`) |
+| USB 2.0 data | `Dp1`∥`Dp2` → `USB_D+`; `Dn1`∥`Dn2` → `USB_D−` → **P2** 3P → Teensy **Micro-USB** (not IC1 pins 50/51) |
+| USB 5 V (serial) | Board **`+5V`** → Teensy **`VIN`** (pin 55) and **`VUSB`** (pin 68). Do **not** tie `VUSB` to `PPHV` or USB-C `VBUS` |
+| Data pigtail | **P2** Würth **61300311121** 3P 2.54 mm: pin 1 `D−`, pin 2 `D+`, pin 3 `GND` (no `+5V` on the header) |
 | CC | Connector `A5` → `CC1`; `B5` (VCONN) → `CC2` (no external 5.1 kΩ when using TPS25730) |
+
+Data on **P2**; USB 5 V on Teensy **`VUSB`**. Pin 68 is **not** paired with pins 50/51.
+
+```mermaid
+flowchart LR
+  USBC["USB-C"]
+  PD["TPS25730 PPHV"]
+  Buck["+5V buck"]
+  P2["P2 3P D+ D- GND"]
+  uUSB["Teensy Micro-USB"]
+  VIN["IC1 pin 55 VIN"]
+  VUSB["IC1 pin 68 VUSB"]
+  Host["IC1 pins 50/51 D+/D- NC"]
+
+  USBC -->|"VBUS"| PD --> Buck
+  Buck --> VIN
+  Buck --> VUSB
+  USBC -->|"D+ D-"| P2 --> uUSB
+  Host -.->|"USB host leave NC"| uUSB
+```
+
+On Teensy 4.1, Micro-USB VBUS **is** the `VUSB` net. Tying pin 68 to board `+5V` powers that net (and Micro-USB VBUS) without a VBUS wire in the P2 cable. Pins **50/51** are USB **host** — keep **NC**. Programming stays USB-C → P2 → **module Micro-USB**. Keep **GND on P2** (do not go to 2-pin).
 
 **ADCIN pin straps** (sampled at boot; [SLVSGP9](https://www.ti.com/lit/ds/symlink/tps25730.pdf) Tables 8-1 / 8-4 / 8-5 / 8-6). Dividers use TPS25730 **`LDO_3V3`**, not board `+3V3`. E24 **1%**.
 
@@ -193,9 +218,31 @@ LDO_3V3_PD ── 10 kΩ ── FAULT_IN (pin 18)
 | **CAP_MIS** (6) | OD out | **NC / float** | Mismatch blink. Firmware can infer 5 V fallback later if needed; do not spend a pin this rev |
 | **I2Ct_SDA / SCL** (8 / 9) | I2C | **Tie to GND** (TI: unused) | Separate from BME280/MLX `+3V3` I2C. No PD firmware on this part |
 
-Programming / CDC use Teensy **USB1** only (`D+`/`D−` + **`VUSB`**). Teensy **USB2** (`USB2_DP`/`USB2_DN`) is host-only — not for upload.
+### Programming / CDC (P2 + VUSB)
 
-Stock Teensy 4.1 ties **`VIN`–`VUSB`** with a PCB jumper. If the module USB connector and the board USB-C can both be plugged in, **cut that jumper** so host 5 V does not fight board `+5V`. If only board USB-C is used, feeding both pins from `+5V` is OK.
+Programming / CDC use the **module Micro-USB** (Teensy USB device) via **P2**, not IC1 pins 50/51.
+
+| IC1 pin | Name | This revision |
+|---------|------|----------------|
+| **50 / 51** | `D+` / `D−` | **NC.** USB **host** (USB2). Not the bootloader/CDC port. |
+| **55** | `VIN` | Board **`+5V`** |
+| **68** | `VUSB` | Board **`+5V`**. Same net as Micro-USB VBUS. Not data. |
+
+| P2 pin | Net | Cable to Micro-USB |
+|--------|-----|-------------------|
+| 1 | `D−` | D− |
+| 2 | `D+` | D+ |
+| 3 | `GND` | GND |
+
+Silk: **USB-C to Teensy Micro-USB (data)**. Altium: change P2 from **61300411121** (4P) to **61300311121** (3P); remove `+5V` from P2; on `main.SchDoc` route `+5V` to pin 68; leave 50/51 unconnected.
+
+Stock Teensy 4.1 ties **`VIN`–`VUSB`** with a PCB jumper. Intended use (PC → board USB-C → P2 → Micro-USB only) does **not** fight: both `VIN` and `VUSB` are board `+5V`. USB-C `VBUS` never reaches P2 or `VUSB`. Leave the jumper. Cut it only if module USB and board USB-C must both be usable at once.
+
+> **WARNING — two USB 5 V sources.**  
+> Do **not** unplug P2 and plug a PC into the **module Micro-USB** while board **USB-C is still live**.  
+> Stock Teensy shorts **`VIN`–`VUSB`**. In that misuse, PC 5 V on Micro-USB `VUSB` fights board `+5V` on `VIN`.  
+> Intended path (PC → USB-C → P2 → Micro-USB) does **not** fight: USB-C `VBUS` never reaches P2 or `VUSB`.  
+> If both ports must work at once, **cut** the Teensy `VIN`–`VUSB` jumper.
 
 When the source only offers **5 V**, `PPHV` = 5 V. How `+5V` is made in that case is **§8**.
 
@@ -327,6 +374,7 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 | [§5](#5-photoelectric-sensor-m8--m12) | M12 receptacle | Würth **643260100605** |
 | [§5](#5-photoelectric-sensor-m8--m12) | M8 receptacle | TE **T4041017041-000** |
 | [§5](#5-photoelectric-sensor-m8--m12) | Sensor select | **`J_SENS_SEL`** 3P 2.54 mm (default jumper **2–3**) |
+| [§4](#4-usb-c-and-pd) | USB data pigtail **P2** | Würth **61300311121** 3P (`D−` / `D+` / `GND`) |
 | [§7.4](#74-rtc-coin-cell-vbat) | RTC coin-cell holder | Renata **SMTU2032-C.TR** (cell: **CR2032**) |
 
 ---
@@ -502,14 +550,14 @@ PJRC: a **CR2032** on `VBAT`–`GND` is the recommended backup. i.MX RT1062 `VBA
 
 ## 8. 5 V PD fallback
 
-PD strap: **prefer 12 V**, **min 5 V** (ADCIN1 = GND, ADCIN2 = 160 kΩ / 39 kΩ — [§4](#4-usb-c-and-pd)). That min-5 V strap is what makes `PPHV` = 5 V on a laptop / non-PD / 5 V-only charger. The board still needs `+5V` for Teensy **`VIN`** and **`VUSB`** (USB1 serial). Photoeye stays dead until a **12 V** PD source.
+PD strap: **prefer 12 V**, **min 5 V** (ADCIN1 = GND, ADCIN2 = 160 kΩ / 39 kΩ — [§4](#4-usb-c-and-pd)). That min-5 V strap is what makes `PPHV` = 5 V on a laptop / non-PD / 5 V-only charger. The board still needs `+5V` for Teensy **`VIN`** and **`VUSB`** (Micro-USB serial). Photoeye stays dead until a **12 V** PD source.
 
 | `PPHV` | +5 V buck job | +3.3 V buck job | NPN photoeye (12–24 V) |
 |--------|---------------|-----------------|-------------------------|
 | **12 V** | Step-down 12 → 5 | Step-down 12 → 3.3 | Works |
 | **5 V** | 5 → 5 (no headroom) | Step-down 5 → 3.3 (OK) | **Does not run** |
 
-5 V fallback is **bring-up / programming / serial** (USB-C → USB1 + `VUSB`), not track use (photoeye needs 12 V). The Teensy **module USB** can still be used instead if the `VIN`–`VUSB` jumper is cut.
+5 V fallback is **bring-up / programming / serial** (USB-C → P2 → Micro-USB + `VUSB` pin 68), not track use (photoeye needs 12 V). Do not plug a PC into the **module** Micro-USB while USB-C is live unless the `VIN`–`VUSB` jumper is cut — [§4 Programming / CDC](#programming--cdc-p2--vusb).
 
 TI white paper (source / sink power-path, same two architectures):  
 [SLYY145A — *USB Type-C and USB Power Delivery Power Path Design Considerations*](https://www.ti.com/lit/wp/slyy145a/slyy145a.pdf)
@@ -604,7 +652,7 @@ Silk: **SENS ON = beam blocked**.
 - **Topology locked Option 1:** two **TPSM33615FRDNR** from `PPHV` ([§3](#3-rail-topology-options), [§7.2.1](#721-dual-tpsm33615frdnr-connections)). Do not cascade 3.3 V from `+5V`.
 - Both bucks: **MODE/SYNC = GND** (auto PFM); **EN = VIN = `PPHV`**; BOOT and SW **NC**.
 - Both module **`PGOOD`** pins **NC / float** (no nets to Teensy). +5 V: no resistor. +3.3 V: optional 10 kΩ to `+3V3` + test pad only — [§7.2.1](#721-dual-tpsm33615frdnr-connections).
-- Board **`+5V`** → Teensy **`VIN`** and **`VUSB`**. Never connect `VUSB` to `PPHV`.
+- Board **`+5V`** → Teensy **`VIN`** (pin 55) and **`VUSB`** (pin 68). Never connect `VUSB` to `PPHV` or USB-C `VBUS`. **P2** is data-only (`D+` / `D−` / `GND`) to the module Micro-USB. IC1 pins **50/51** (`D+`/`D−` host) **NC** — [§4 Programming / CDC](#programming--cdc-p2--vusb).
 - TPS25730D GPIOs are **not** wired to Teensy. **`FAULT_IN`** is **10 kΩ to `LDO_3V3_PD`** only; remaining OD outputs NC/float; `I2Ct_SDA`/`SCL` tied to GND — [§4 GPIO / I2C](#tps25730d-gpio--i2c).
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
 - `SENS_IO2` / `SENS_OUT`: **NPN only** — `J_SENS_SEL` (one jumper) → 1 kΩ series + Teensy `INPUT_PULLUP`. Default jumper **2–3** (pin 4). No 12 V pull-up, no PNP. Do not mate M8 and M12 together. **SENS** LED taps the Teensy-side (3.3 V) node — see [§9 Status LEDs](#9-status-leds) and [§5](#5-photoelectric-sensor-m8--m12).
@@ -617,6 +665,7 @@ Silk: **SENS ON = beam blocked**.
 
 | Date | Change |
 |------|--------|
+| 2026-08-16 | §4 **P2 3P data-only** (Würth **61300311121**: `D−`/`D+`/`GND`) → Teensy Micro-USB; board `+5V` → **`VIN`** (55) and **`VUSB`** (68); IC1 50/51 NC; mermaid USB flowchart; dual-USB 5 V warning |
 | 2026-08-16 | §7.2.1 **PGOOD unused:** +5 V **NC / float** (no net, no resistor); +3.3 V **NC / float** (optional 10 kΩ + test pad); not to Teensy |
 | 2026-08-16 | §4 **TPS25730D GPIO / I2C lock:** `FAULT_IN` **10 kΩ** to `LDO_3V3_PD`; remaining OD NC/float; `I2Ct` SDA/SCL to GND; not to Teensy |
 | 2026-08-16 | §7.2.1 **both bucks locked:** MODE=GND; EN=`PPHV`; CIN 4.7 µF∥0.1 µF **25 V**; COUT **1× 47 µF**; FB E24 **22 kΩ+1.2 kΩ / 10 kΩ** (3.32 V) and **39 kΩ+1.2 kΩ / 10 kΩ** (5.02 V); nets `PGOOD_+3V3` / `PGOOD_+5V`; BOOT/SW NC |
