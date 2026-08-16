@@ -26,6 +26,7 @@ Update when rails, connectors, or major parts change.
 7. [Product selection](#7-product-selection)
     - 7.1 [+3.3 V buck (Table A)](#71-33-v-buck-table-a)
     - 7.2 [+5 V buck (Table B)](#72-5-v-buck-table-b)
+    - 7.2.1 [Dual TPSM33615FRDNR connections](#721-dual-tpsm33615frdnr-connections)
     - 7.3 [Photoeye (NPN)](#73-photoeye-npn)
     - 7.4 [RTC coin cell (VBAT)](#74-rtc-coin-cell-vbat)
 8. [5 V PD fallback](#8-5-v-pd-fallback)
@@ -40,9 +41,8 @@ Update when rails, connectors, or major parts change.
 ```text
 USB-C ──► TPS25730D ──► PPHV (prefer 12 V, fallback 5 V)
                           │
-                          ├─► (+5 V path) ──► Teensy 4.1 VIN
-                          │                    Teensy VUSB (USB serial / USB1)
-                          ├─► (+3.3 V path) ──► SX1262, BME280, MLX90614
+                          ├─► TPSM33615FRDNR ──► +5V  ──► Teensy 4.1 VIN + VUSB
+                          ├─► TPSM33615FRDNR ──► +3V3 ──► SX1262, BME280, MLX90614
                           └─► PPHV / 12 V ──► M8 / M12 photoelectric sensor
 
 CR2032 ──► SMTU2032-C ──► Teensy VBAT (RTC / SNVS only; not a system rail)
@@ -52,7 +52,7 @@ USB-C D+/D- ──► Teensy USB1 (programming / CDC serial)
 
 | Domain | Voltage | Loads |
 |--------|---------|--------|
-| **PPHV** | 5–12 V (PD) | Sensor supply; input to buck(s) |
+| **PPHV** | 5–12 V (PD) | Sensor supply; VIN of both TPSM33615FRDNR |
 | **+5 V** | 5 V | Teensy **`VIN`** + Teensy **`VUSB`** (serial) |
 | **+3.3 V** | 3.3 V | Wio-SX1262, BME280, MLX90614, pullups / logic |
 | **VBAT** | ~3 V (CR2032) | Teensy 4.1 **`VBAT`** — onboard RTC only |
@@ -66,9 +66,9 @@ Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed th
 
 | Rail net | Nominal | Source | Consumers |
 |----------|---------|--------|-----------|
-| `PPHV` | 12 V prefer (5 V fallback) | TPS25730D `PPHV` | Photoelectric `SENS_V+`; buck converter input(s) |
-| `+5V` | 5.0 V | **TPSM33615RDNR** from `PPHV` (see §7.2) | Teensy 4.1 **`VIN`** and **`VUSB`** (CDC / programming on USB1) |
-| `+3V3` | 3.3 V | **TPSM828511** (5 V→3.3 V, Option 2) or from `PPHV` (Option 1) — see §7.1 | SX1262, BME280, MLX90614, I2C pullups |
+| `PPHV` | 12 V prefer (5 V fallback) | TPS25730D `PPHV` | Photoelectric `SENS_V+`; both buck VIN |
+| `+5V` | 5.0 V | **TPSM33615FRDNR** from `PPHV` (see §7.2) | Teensy 4.1 **`VIN`** and **`VUSB`** (CDC / programming on USB1) |
+| `+3V3` | 3.3 V | **TPSM33615FRDNR** from `PPHV` (see §7.1) — **not** from `+5V` | SX1262, BME280, MLX90614, I2C pullups |
 | `SENS_V+` | = `PPHV` (12 V class) | Tied to `PPHV` (fused/protected as needed) | M8 pin 1 ∥ M12 pin 1 |
 | `SENS_GND` | GND | Plane | M8 pin 3 ∥ M12 pin 3 |
 | `SENS_IO2` | NPN complementary / NO–NC (optional) | M8 pin 2 ∥ M12 pin 2 | `J_SENS_SEL` pin 1 |
@@ -87,27 +87,28 @@ Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed th
 
 ## 3. Rail topology options
 
-Both options keep **Teensy on +5 V** and **peripherals on +3.3 V**. Choose one in schematic / BOM.
+Both options keep **Teensy on +5 V** and **peripherals on +3.3 V**. **Locked: Option 1** — two **TPSM33615FRDNR** from `PPHV`. Do **not** cascade the 3.3 V module from `+5V`.
 
-### Option 1 — Dual buck from PPHV (parallel)
+### Option 1 — Dual buck from PPHV (parallel) — **locked**
 
-`PPHV` feeds **two independent bucks**.
+`PPHV` feeds **two independent** `TPSM33615FRDNR` modules.
 
 ```text
-PPHV ──► 5 V buck  ──► +5V  ──► Teensy VIN + VUSB
-PPHV ──► 3.3 V buck ──► +3V3 ──► SX1262, BME280, MLX90614
-PPHV ──────────────────────────► SENS_V+ (photoeye)
+PPHV ──► TPSM33615FRDNR  ──► +5V  ──► Teensy VIN + VUSB
+PPHV ──► TPSM33615FRDNR  ──► +3V3 ──► SX1262, BME280, MLX90614
+PPHV ────────────────────────────────► SENS_V+ (photoeye)
 ```
 
 | Pros | Cons |
 |------|------|
-| 3.3 V efficiency does not depend on 5 V stage | Two converters from high step-down (12→3.3) |
-| 5 V fault less likely to take down 3.3 V rail | Slightly more BOM / area |
-| Clean independent enable / sequencing | — |
+| One module SKU ×2; same footprint / layout | Two 36 V modules (3.3 V is over-specified) |
+| 5 V fault does not take down 3.3 V | 12→3.3 light-load η vs a 5.5 V-class 5→3.3 part |
+| 3.3 V still regulates on 5 V PD (`VIN` ≈ 5 V) | — |
+| Independent EN / PGOOD sequencing | — |
 
-**Use when:** wanting isolation between Teensy and peripheral rails, or simplest mental model (“everything from PPHV”).
+**Selected:** TI **TPSM33615FRDNR** ×2 — see §7.1 / §7.2 / [§7.2.1](#721-dual-tpsm33615frdnr-connections).
 
-### Option 2 — Cascaded (PPHV → 5 V → 3.3 V)
+### Option 2 — Cascaded (PPHV → 5 V → 3.3 V) — **not selected**
 
 `PPHV` feeds the **5 V buck**; board **3.3 V buck takes +5 V** as input.
 
@@ -124,21 +125,16 @@ PPHV ─────────────────────────
 | One high-voltage (12 V) converter only | Teensy + peripherals share upstream 5 V capacity |
 | Often smaller / cheaper 3.3 V stage | 5 V sag under LoRa TX affects both domains |
 
-**Use when:** preferring a single 12 V-input buck plus a cheap 5→3.3 regulator (LDO only if current stays low; **prefer buck** for SX1262 TX peaks).
+Was the 2026-08-06 lock (**TPSM33615RDNR** + **TPSM828511**). Superseded: BOM unification on the F-variant 33615, independent rails, 3.3 V not behind 5 V dropout.
 
-**Selected 5 V module:** TI **TPSM33615RDNR** — see §7.2 / Table B.  
-**Selected 3.3 V module (Option 2):** TI **TPSM828511** — see §7.1 / Table A.
+### Option comparison (sizing)
 
-### Option comparison (sizing hint)
-
-| Quantity | Option 1 | Option 2 |
-|----------|----------|----------|
+| Quantity | Option 1 (**locked**) | Option 2 (not selected) |
+|----------|----------------------|-------------------------|
 | 5 V buck input | Teensy only (~0.15 A @ 5 V) | Teensy + 3.3 V stage input |
 | 5 V buck design | ≥ **0.5 A** | ≥ **1 A** (Teensy + ~0.3 A_equiv from 3.3 V peak) |
 | 3.3 V buck input | `PPHV` (5–12 V) | `+5V` |
 | 3.3 V buck design | ≥ **0.5 A** @ 3.3 V | ≥ **0.5 A** @ 3.3 V |
-
-Pick **Option 1** or **Option 2** in the Altium Power sheet and note the choice in §10 when locked.
 
 ---
 
@@ -264,8 +260,9 @@ Set the photoeye to **Light-ON** so GPIO HIGH = beam blocked (matches silk **SEN
 |------|--------|
 | Run @ 600 MHz | ~100–150 mA |
 | USB device / CDC (`VUSB`) | included in Teensy draw (small extra) |
-| Design (Option 1) | ≥ **500 mA** |
-| Design (Option 2) | ≥ **1 A** (includes 3.3 V upstream) |
+| Design (Option 1, **locked**) | ≥ **500 mA** |
+
+3.3 V is **not** on this rail.
 
 ### +3.3 V (peripherals only)
 
@@ -283,7 +280,7 @@ Set the photoeye to **Light-ON** so GPIO HIGH = beam blocked (matches silk **SEN
 | Load | Approx |
 |------|--------|
 | Photoeye (BJ / CX through-beam set) | ~20 mA emitter + ~10–20 mA receiver (confirm datasheet) |
-| Bucks | Add converter input current from §3 |
+| Bucks | Two **TPSM33615FRDNR** input currents from `PPHV` (Teensy ~0.15 A @ 5 V plus 3.3 V rail) |
 
 ### VBAT (Teensy RTC)
 
@@ -302,8 +299,8 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 
 | Subsection | Function | Selected P/N |
 |------------|----------|--------------|
-| [§7.1](#71-33-v-buck-table-a) | +3.3 V buck (5 V → 3.3 V, Option 2) | **TPSM828511** |
-| [§7.2](#72-5-v-buck-table-b) | +5 V buck (`PPHV` → 5 V) | **TPSM33615RDNR** |
+| [§7.1](#71-33-v-buck-table-a) | +3.3 V buck (`PPHV` → 3.3 V, Option 1) | **TPSM33615FRDNR** |
+| [§7.2](#72-5-v-buck-table-b) | +5 V buck (`PPHV` → 5 V, Option 1) | **TPSM33615FRDNR** |
 | [§9](#9-status-leds) | Status LED (green 0603 ×3) | Würth **150060GS75003** (WL-SMCW) |
 | [§9](#9-status-leds) | Status LED FET (NET, SENS) | **NX138AKR** ×2 |
 | [§9](#9-status-leds) | Status LED series R | **100 Ω** ×3 |
@@ -317,9 +314,11 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 
 ### 7.1 +3.3 V buck (Table A)
 
-TI integrated-inductor modules for **5 V → 3.3 V** (no I²C). Prices are approximate USD 1 ku (2026) and change with distribution.
+**Locked:** `PPHV` → **+3V3** with the same module as §7.2 — **TPSM33615FRDNR**. Do **not** feed this VIN from `+5V`.
 
-**+3V3 load:** SX1262 + BME280 + MLX90614 only (Teensy on +5 V). Listen **~20–40 mA**, TX peak **~110–150 mA**.
+**+3V3 load:** SX1262 + BME280 + MLX90614 only (Teensy on +5 V). Listen **~20–40 mA**, TX peak **~110–150 mA**. Design ≥ **0.5 A**.
+
+Table A is the earlier **5 V → 3.3 V** (Option 2) survey. Those 5.5 V-class parts cannot take `PPHV` at 12 V.
 
 ### Table A
 
@@ -327,18 +326,21 @@ TI integrated-inductor modules for **5 V → 3.3 V** (no I²C). Prices are appro
 |------------|---------------|------|-----|-----|--------------|--------|
 | µSiP 5.5 V | ~~TPSM82821 / 822 / 823 (+A = FPWM)~~ | ~~1 / 2 / 3 A~~ | ~~2.4–5.5 V~~ | Mid (~2019–2021) | ~~$1.2–2.0~~ | **Rejected** — η ~**90% at ~100 mA**; best η at **&lt;1 mA** |
 | Sync MagPack / µSiP | ~~TPSM82811 / 812 / 813 / 810 / 816~~ | ~~1 / 2 / 3 / 4 / 6 A~~ | ~~2.75–6 V~~ | Mid (~2020) | ~~$1.8–2.7~~ | **Rejected** — **out of stock** |
-| Catalog 50x twin | **TPSM828510 / 511 / 512** | 0.5 / **1** / 2 A | 2.7–6 V | Newer (DS Nov 2023) | ~$1.5–2.3 | **Selected: TPSM82851x** (BOM **TPSM828511**) |
+| Catalog 50x twin | ~~TPSM828510 / 511 / 512~~ | ~~0.5 / 1 / 2 A~~ | ~~2.7–6 V~~ | Newer (DS Nov 2023) | ~~$1.5–2.3~~ | **Was Option 2 lock** (`TPSM828511`) — **superseded** (VIN max 6 V; not for `PPHV`) |
 | MagPack high current | ~~TPSM82864A / 866A~~ | ~~4 / 6 A~~ | ~~2.4–5.5 V~~ | Newer (DS Nov 2024) | ~~$2.5–4.0~~ | **Rejected** — price + current overkill |
 | Automotive 50x | ~~TPSM828500 / 501 / 502-Q1~~ | ~~0.5 / 1 / 2 A~~ | ~~2.7–6 V~~ | Newest (DS Nov 2025) | ~~$2.0–2.8~~ | **Rejected** — don’t need **-Q1**, **price higher** |
+| 36 V ZEN 1 | **TPSM33615FRDNR** | **1.5 A** | 3–36 V | Newest (DS Dec 2025) | ~$2.5–4.5 | **Selected** — same SKU as §7.2; `PPHV` → 3.3 V |
 
-### Final decision: TPSM82851x (`TPSM828511`)
+### Final decision: `TPSM33615FRDNR` (`PPHV` → 3.3 V)
 
 | Reason | Detail |
 |--------|--------|
-| Current fit | **1 A** module vs ~0.15 A peak — margin without 2–6 A MagPack cost |
-| Catalog vs Q1 | Same feature class (PFM/FPWM, **1.8–4 MHz sync**, SS/TR) without automotive premium |
-| **P2P with TPSM82850x-Q1** | Same family footprint — Q1 remains a drop-in if ever required |
-| Newer / longevity | Newer than 8281x / 8282x; **longer expected availability** vs 8281x (already OOS) |
+| Topology | Option 1 — independent of `+5V`; still regulates on 5 V PD |
+| BOM | **Same orderable as the 5 V buck** (×2) |
+| Current fit | **1.5 A** vs ~0.15 A peak |
+| FB (3.3 V) | \(V_\mathrm{FB}=1.0\,\mathrm{V}\): **RFBB = 10 kΩ**, **RFBT = 23.2 kΩ** ([SNVSCB1](https://www.ti.com/lit/ds/symlink/tpsm33615.pdf) Table 7-1) |
+| \(f_\mathrm{SW}\) | F variant **fixed 1 MHz** (TI rec. 800 kHz for 3.3 V; 1 MHz still in the VIN = 5 V / 12 V range) |
+| MODE/SYNC | Do **not** float — see [§7.2.1](#721-dual-tpsm33615frdnr-connections) |
 
 ---
 
@@ -346,7 +348,7 @@ TI integrated-inductor modules for **5 V → 3.3 V** (no I²C). Prices are appro
 
 TI integrated-inductor modules for **`PPHV` (5–12 V) → +5 V** (Teensy **`VIN` + `VUSB`**). **Max duty ≥ 98%** required for 5 V PD / USB serial (see §8). Prices ≈ USD 1 ku (2026).
 
-**+5V load:** Teensy ~100–150 mA; Option 2 also feeds the 3.3 V stage (~0.3 A equiv. peak). Design ≥ **0.5 A** (Opt 1) / ≥ **1 A** (Opt 2).
+**+5V load:** Teensy ~100–150 mA only (Option 1). Design ≥ **0.5 A**.
 
 ### Table B
 
@@ -355,7 +357,8 @@ TI integrated-inductor modules for **`PPHV` (5–12 V) → +5 V** (Teensy **`VIN
 | 17 V µSiP | ~~TPSM82901 / 902 / 903~~ | ~~1 / 2 / 3 A~~ | ~~3–17 V~~ | ~~100%~~ | Mid (DS 2022) | ~~$2.0–3.5~~ | **Rejected** — **OOS**; on order exp. **2027** |
 | 17 V low-noise MagPack | ~~TPSM82912 / 82913~~ | ~~2 / 3 A~~ | ~~3–17 V~~ | ~~100%~~ | Mid (DS ~2023) | ~~higher~~ | **Rejected** — **price** + **extra feature** + **larger B0QFN** |
 | 17 V QFN | ~~TPSM863252 / 257~~ | ~~3 A~~ | ~~3–17 V~~ | ~~95%~~ | Newer (DS Jan 2024) | ~~$1.5–2.5~~ | **Rejected** — duty **&lt; 98%** (`VUSB` at USB min) |
-| 36 V ZEN 1 | **TPSM33615RDNR** | **1.5 A** | 3–36 V | **98%** | Newest (DS Dec 2025) | ~$2.5–4.5 | **Selected** — in stock; RT pin; EMI/sync |
+| 36 V ZEN 1 | ~~TPSM33615RDNR~~ | ~~1.5 A~~ | ~~3–36 V~~ | ~~98%~~ | Newest (DS Dec 2025) | ~~$2.5–4.5~~ | **Was selected** — RT pin / default PFM; **superseded by F** |
+| 36 V ZEN 1 | **TPSM33615FRDNR** | **1.5 A** | 3–36 V | **98%** | Newest (DS Dec 2025) | ~$2.5–4.5 | **Selected** — fixed 1 MHz; MODE/SYNC; same SKU as §7.1 |
 | 36 V ZEN 1 | ~~TPSM33625FRDNR~~ | ~~2.5 A~~ | ~~3–36 V~~ | ~~98%~~ | Newest (DS Dec 2025) | ~~$2.5–4.5~~ | **Not selected** — preferred 2.5 A but **stock 0** / chose 33615 |
 | 65 V low-I | ~~TPSM365R3 / R6 / R15~~ | ~~0.3 / 0.6 / 0.15 A~~ | ~~3–65 V~~ | ~~98%~~ | Newer (DS Oct 2025) | ~~$2–3~~ | **Rejected** — **Iout too small** |
 | Discrete (ext. L) | ~~TPS62933DRLR~~ | ~~3 A~~ | ~~3.8–30 V~~ | ~~98%~~ | Mid (DS 2022) | ~~$0.8–1.5 + L~~ | **Rejected** — **external inductor** (not a module) |
@@ -363,16 +366,44 @@ TI integrated-inductor modules for **`PPHV` (5–12 V) → +5 V** (Teensy **`VIN
 
 I²C MagPack, legacy LMZ / LMZM236xx / TPS82xxx, Vin(max) ≤ 6 V (TPSM828xx) excluded.
 
-### Final decision: `TPSM33615RDNR`
+**F vs RT:** Pin 11 is **MODE/SYNC** on `…FRDNR` (fixed **1 MHz**, PFM/FPWM selectable, optional clock sync). On `…RDNR` that pin is **RT**. Same RDN package; **do not copy an RT resistor onto an F part.**
+
+### Final decision: `TPSM33615FRDNR`
 
 | Reason | Detail |
 |--------|--------|
-| Current fit | **1.5 A** vs Opt 1 ≥0.5 A / Opt 2 ≥1 A |
+| Current fit | **1.5 A** vs Opt 1 ≥0.5 A |
 | Duty | **98%** — meets `VUSB` / 5 V PD rule (§8) |
-| Availability | In stock (Mouser ~8,950 at selection); P2P with 33625 if 2.5 A needed later |
-| FB (5.0 V) | \(V_\mathrm{FB}=1.0\,\mathrm{V}\): **RFBB = 10 kΩ**, **RFBT = 40.2 kΩ**; \(f_\mathrm{SW}\) ~**1 MHz** (RT); optional CFF |
+| Frequency | F variant **fixed 1 MHz** — TI recommended \(f_\mathrm{SW}\) for 5.0 V |
+| BOM | **Same orderable as the 3.3 V buck** (×2); P2P with 33625F if 2.5 A needed later |
+| FB (5.0 V) | \(V_\mathrm{FB}=1.0\,\mathrm{V}\): **RFBB = 10 kΩ**, **RFBT = 40.2 kΩ**; optional CFF |
+| MODE/SYNC | Do **not** float — see [§7.2.1](#721-dual-tpsm33615frdnr-connections) |
 
 No documented 100% pass-through — 5 V PD fallback uses §8 (bypass if hard 5.00 V required).
+
+### 7.2.1 Dual TPSM33615FRDNR connections
+
+Both modules: VIN = `PPHV`, [SNVSCB1](https://www.ti.com/lit/ds/symlink/tpsm33615.pdf). Do **not** cascade.
+
+| Item | +5 V module | +3.3 V module |
+|------|-------------|---------------|
+| VIN | `PPHV` | `PPHV` |
+| VOUT | `+5V` | `+3V3` |
+| RFBT / RFBB | **40.2 kΩ** / **10 kΩ** | **23.2 kΩ** / **10 kΩ** |
+| COUT (effective min) | ≥ **25 µF** | ≥ **40 µF** |
+| Typical ceramics | 2× 22 µF, 16 V, 1210 | 2× 22 µF, 16 V, 1210 |
+
+**Per module (common):**
+
+- **CIN:** ≥ 4.7 µF ceramic + 0.1 µF, at VIN/GND; **50 V** class (12 V PD). Extra bulk on `PPHV` if the USB cable is long (§8.4 of the DS).
+- **CVCC:** 1 µF to GND; no external load except optional PGOOD pullup.
+- **EN:** tie to VIN (both on with `PPHV`), or sequence 3.3 V from the 5 V **PGOOD**. Do **not** float EN.
+- **PGOOD:** 10–100 kΩ pullup to VCC or the rail; open or GND if unused.
+- **MODE/SYNC:** GND = auto **PFM** (better listen-current η on 3.3 V); to **VCC** = **FPWM** (fixed 1 MHz, lower ripple / easier EMI vs LoRa). Optional shared clock into both pins (SYNC = FPWM). Do **not** float.
+- **SW / BOOT:** no external parts on SW; boot cap is internal.
+- **FB:** short, quiet; optional CFF across RFBT per DS Eq. 13.
+
+Keep Teensy **`3.3V` unconnected** to board `+3V3`. Never tie `VUSB` to `PPHV`.
 
 ---
 
@@ -423,10 +454,10 @@ PJRC: a **CR2032** on `VBAT`–`GND` is the recommended backup. i.MX RT1062 `VBA
 
 PD strap: **prefer 12 V**, **min 5 V** (ADCIN1 = GND, ADCIN2 = 160 kΩ / 39 kΩ — [§4](#4-usb-c-and-pd)). That min-5 V strap is what makes `PPHV` = 5 V on a laptop / non-PD / 5 V-only charger. The board still needs `+5V` for Teensy **`VIN`** and **`VUSB`** (USB1 serial). Photoeye stays dead until a **12 V** PD source.
 
-| `PPHV` | +5 V buck job | NPN photoeye (12–24 V) |
-|--------|---------------|-------------------------|
-| **12 V** | Step-down 12 → 5 | Works |
-| **5 V** | 5 → 5 (no headroom) | **Does not run** |
+| `PPHV` | +5 V buck job | +3.3 V buck job | NPN photoeye (12–24 V) |
+|--------|---------------|-----------------|-------------------------|
+| **12 V** | Step-down 12 → 5 | Step-down 12 → 3.3 | Works |
+| **5 V** | 5 → 5 (no headroom) | Step-down 5 → 3.3 (OK) | **Does not run** |
 
 5 V fallback is **bring-up / programming / serial** (USB-C → USB1 + `VUSB`), not track use (photoeye needs 12 V). The Teensy **module USB** can still be used instead if the `VIN`–`VUSB` jumper is cut.
 
@@ -450,7 +481,7 @@ At 100% duty the high-side FET stays on: `PPHV` ≈ `+5V` (minus \(I \times R_{\
 
 **Rule:** 12 → 5 converter **max duty ≥ 98%**. `+5V` also feeds **`VUSB`**; USB 2.0 downstream `VBUS` is **4.75–5.25 V**. 95% duty sits on that floor and can make CDC flaky. Teensy `VIN` alone would still run (~3.6 V min).
 
-The 5 V → 3.3 V stage (`TPSM828511`) still has headroom.
+The 3.3 V buck (`TPSM33615FRDNR` from `PPHV`) still has headroom at VIN ≈ 5 V (VOUT = 3.3 V). It does **not** sit behind the 5 V dropout path.
 
 **Use §8.1** with a ≥98% duty buck. No extra FETs, no sequencing. Use **§8.2** only if serial must stay a hard 5.00 V on 5 V chargers.
 
@@ -520,11 +551,12 @@ Silk: **SENS ON = beam blocked**.
 ## 10. I/O notes
 
 - Board sensors on **`+3V3`**; Teensy I2C/SPI at 3.3 V logic — OK.
+- **Topology locked Option 1:** two **TPSM33615FRDNR** from `PPHV` ([§3](#3-rail-topology-options), [§7.2.1](#721-dual-tpsm33615frdnr-connections)). Do not cascade 3.3 V from `+5V`.
 - Board **`+5V`** → Teensy **`VIN`** and **`VUSB`**. Never connect `VUSB` to `PPHV`.
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
 - `SENS_IO2` / `SENS_OUT`: **NPN only** — `J_SENS_SEL` (one jumper) → 1 kΩ series + Teensy `INPUT_PULLUP`. Default jumper **2–3** (pin 4). No 12 V pull-up, no PNP. Do not mate M8 and M12 together. **SENS** LED taps the Teensy-side (3.3 V) node — see [§9 Status LEDs](#9-status-leds) and [§5](#5-photoelectric-sensor-m8--m12).
 - Teensy **`VBAT`**: CR2032 in **SMTU2032-C.TR** ([§7.4](#74-rtc-coin-cell-vbat)). RTC holdover only — never tie to `+3V3` / `+5V` / `PPHV`.
-- Future **pack** battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; keep dual-rail options valid downstream of `PPHV`. Distinct from the RTC coin cell.
+- Future **pack** battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; both bucks stay downstream of `PPHV`. Distinct from the RTC coin cell.
 
 ---
 
@@ -532,6 +564,7 @@ Silk: **SENS ON = beam blocked**.
 
 | Date | Change |
 |------|--------|
+| 2026-08-16 | **Option 1 locked:** **TPSM33615FRDNR** ×2 from `PPHV` (`+5V` and `+3V3`); supersede **TPSM828511** / Option 2 and **TPSM33615RDNR** (RT); §7.2.1 connections (FB, MODE/SYNC, CIN/COUT) |
 | 2026-08-14 | §4 **TPS25730DREFR** ADCIN lock: min **5 V** (ADCIN1 GND), max **12 V** (ADCIN2 160 kΩ / 39 kΩ), op **0 A** / max **1.5 A** (ADCIN3/4 GND); §8 notes min-5 V is the 5 V-fallback strap |
 | 2026-08-14 | §7.4 **RTC coin cell**: Renata **SMTU2032-C.TR** + **CR2032** → Teensy **`VBAT`**; `VBAT` rail + budget; not a `PPHV` pack |
 | 2026-08-14 | §5 **M8** TE **T4041017041-000** paralleled with M12 pins 1–4; **`J_SENS_SEL`** 3P NO/NC jumper → 1 kΩ + `INPUT_PULLUP`; NPN-only; lock **BJ15M-TDT-C** / **CX-412-Z** (§7.3) |
