@@ -338,9 +338,9 @@ Table A is the earlier **5 V → 3.3 V** (Option 2) survey. Those 5.5 V-class pa
 | Topology | Option 1 — independent of `+5V`; still regulates on 5 V PD |
 | BOM | **Same orderable as the 5 V buck** (×2) |
 | Current fit | **1.5 A** vs ~0.15 A peak |
-| FB (3.3 V) | \(V_\mathrm{FB}=1.0\,\mathrm{V}\): **RFBB = 10 kΩ**, **RFBT = 23.2 kΩ** ([SNVSCB1](https://www.ti.com/lit/ds/symlink/tpsm33615.pdf) Table 7-1) |
+| FB (3.3 V) | \(V_\mathrm{FB}=1.0\,\mathrm{V}\): **RFBB = 10 kΩ**, **RFBT = 22 kΩ + 1.2 kΩ** series (E24; same as TI 23.2 kΩ → **3.32 V**) |
 | \(f_\mathrm{SW}\) | F variant **fixed 1 MHz** (TI rec. 800 kHz for 3.3 V; 1 MHz still in the VIN = 5 V / 12 V range) |
-| MODE/SYNC | Do **not** float — see [§7.2.1](#721-dual-tpsm33615frdnr-connections) |
+| MODE/SYNC | **GND** (auto PFM) — see [§7.2.1](#721-dual-tpsm33615frdnr-connections) |
 
 ---
 
@@ -376,32 +376,60 @@ I²C MagPack, legacy LMZ / LMZM236xx / TPS82xxx, Vin(max) ≤ 6 V (TPSM828xx) ex
 | Duty | **98%** — meets `VUSB` / 5 V PD rule (§8) |
 | Frequency | F variant **fixed 1 MHz** — TI recommended \(f_\mathrm{SW}\) for 5.0 V |
 | BOM | **Same orderable as the 3.3 V buck** (×2); P2P with 33625F if 2.5 A needed later |
-| FB (5.0 V) | \(V_\mathrm{FB}=1.0\,\mathrm{V}\): **RFBB = 10 kΩ**, **RFBT = 40.2 kΩ**; optional CFF |
-| MODE/SYNC | Do **not** float — see [§7.2.1](#721-dual-tpsm33615frdnr-connections) |
+| FB (5.0 V) | \(V_\mathrm{FB}=1.0\,\mathrm{V}\): **RFBB = 10 kΩ**, **RFBT = 39 kΩ + 1.2 kΩ** series (E24; same as TI 40.2 kΩ → **5.02 V**); optional CFF |
+| MODE/SYNC | **GND** (auto PFM) — see [§7.2.1](#721-dual-tpsm33615frdnr-connections) |
 
 No documented 100% pass-through — 5 V PD fallback uses §8 (bypass if hard 5.00 V required).
 
 ### 7.2.1 Dual TPSM33615FRDNR connections
 
-Both modules: VIN = `PPHV`, [SNVSCB1](https://www.ti.com/lit/ds/symlink/tpsm33615.pdf). Do **not** cascade.
+Both modules: VIN = `PPHV`, [SNVSCB1](https://www.ti.com/lit/ds/symlink/tpsm33615.pdf). Do **not** cascade. **Locked** below.
+
+```text
++3.3 V
+PPHV ──┬── VIN, EN
+       └── CIN 4.7 µF ∥ 0.1 µF (25 V) ── GND
+MODE/SYNC ── GND
+PGOOD ──┬── 10 kΩ ── +3V3 (or VCC)
+        └── net PGOOD_+3V3
+FB ── 22 kΩ + 1.2 kΩ ── +3V3
+FB ── 10 kΩ ── GND
+VCC ── 1 µF ── GND
+VOUT ── 1× 47 µF ── GND
+SW, BOOT ── NC
+
++5 V
+PPHV ──┬── VIN, EN
+       └── CIN 4.7 µF ∥ 0.1 µF (25 V) ── GND
+MODE/SYNC ── GND
+PGOOD ──┬── 10 kΩ ── +5V (or VCC)
+        └── net PGOOD_+5V
+FB ── 39 kΩ + 1.2 kΩ ── +5V
+FB ── 10 kΩ ── GND
+VCC ── 1 µF ── GND
+VOUT ── 1× 47 µF ── GND
+SW, BOOT ── NC
+```
 
 | Item | +5 V module | +3.3 V module |
 |------|-------------|---------------|
-| VIN | `PPHV` | `PPHV` |
+| VIN / EN | `PPHV` (tied together; always on) | `PPHV` (tied together; always on) |
 | VOUT | `+5V` | `+3V3` |
-| RFBT / RFBB | **40.2 kΩ** / **10 kΩ** | **23.2 kΩ** / **10 kΩ** |
-| COUT (effective min) | ≥ **25 µF** | ≥ **40 µF** |
-| Typical ceramics | 2× 22 µF, 16 V, 1210 | 2× 22 µF, 16 V, 1210 |
+| MODE/SYNC | **GND** (auto PFM) | **GND** (auto PFM) |
+| RFBT / RFBB | **39 kΩ + 1.2 kΩ** / **10 kΩ** (5.02 V) | **22 kΩ + 1.2 kΩ** / **10 kΩ** (3.32 V) |
+| CIN | **4.7 µF ∥ 0.1 µF, 25 V** at VIN/GND | same |
+| COUT | **1× 47 µF** (≥ **25 µF** effective @ 5 V) | **1× 47 µF** (≥ **40 µF** effective @ 3.3 V) |
+| COUT part | 47 µF, **16 V**, **1210** X5R/X7R | 47 µF, **10 V** (or 6.3 V), **1210** X5R/X7R (or polymer) |
+| CVCC | 1 µF to GND | 1 µF to GND |
+| PGOOD | **10 kΩ** to `+5V` (or VCC); net **`PGOOD_+5V`** | **10 kΩ** to `+3V3` (or VCC); net **`PGOOD_+3V3`** |
+| SW (pins 5, 6) | **NC** — no parts, min copper | same |
+| BOOT (pin 7) | **NC** — boot cap is internal; **do not** short to SW | same |
 
-**Per module (common):**
+Place each RFBT series pair next to FB; keep the FB stub short. Parallel of RFBT∥RFBB stays in TI’s 5–10 kΩ window. Optional CFF across RFBT per DS Eq. 13.
 
-- **CIN:** ≥ 4.7 µF ceramic + 0.1 µF, at VIN/GND; **50 V** class (12 V PD). Extra bulk on `PPHV` if the USB cable is long (§8.4 of the DS).
-- **CVCC:** 1 µF to GND; no external load except optional PGOOD pullup.
-- **EN:** tie to VIN (both on with `PPHV`), or sequence 3.3 V from the 5 V **PGOOD**. Do **not** float EN.
-- **PGOOD:** 10–100 kΩ pullup to VCC or the rail; open or GND if unused.
-- **MODE/SYNC:** GND = auto **PFM** (better listen-current η on 3.3 V); to **VCC** = **FPWM** (fixed 1 MHz, lower ripple / easier EMI vs LoRa). Optional shared clock into both pins (SYNC = FPWM). Do **not** float.
-- **SW / BOOT:** no external parts on SW; boot cap is internal.
-- **FB:** short, quiet; optional CFF across RFBT per DS Eq. 13.
+**COUT** mins are **effective** C after DC bias, not nameplate. A 16 V 0805 47 µF often derates below 40 µF on 3.3 V — do **not** use that as the only 3.3 V output cap. Extra bulk on `PPHV` if the USB cable is long (DS §8.4).
+
+Do **not** float MODE/SYNC, EN, or a brought-out PGOOD net. Teensy GPIO for `PGOOD_+3V3` / `PGOOD_+5V` is not assigned yet.
 
 Keep Teensy **`3.3V` unconnected** to board `+3V3`. Never tie `VUSB` to `PPHV`.
 
@@ -552,6 +580,8 @@ Silk: **SENS ON = beam blocked**.
 
 - Board sensors on **`+3V3`**; Teensy I2C/SPI at 3.3 V logic — OK.
 - **Topology locked Option 1:** two **TPSM33615FRDNR** from `PPHV` ([§3](#3-rail-topology-options), [§7.2.1](#721-dual-tpsm33615frdnr-connections)). Do not cascade 3.3 V from `+5V`.
+- Both bucks: **MODE/SYNC = GND** (auto PFM); **EN = VIN = `PPHV`**; BOOT and SW **NC**.
+- Nets **`PGOOD_+3V3`** and **`PGOOD_+5V`** exist (10 kΩ pull-up to the rail). Teensy GPIO not assigned yet.
 - Board **`+5V`** → Teensy **`VIN`** and **`VUSB`**. Never connect `VUSB` to `PPHV`.
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
 - `SENS_IO2` / `SENS_OUT`: **NPN only** — `J_SENS_SEL` (one jumper) → 1 kΩ series + Teensy `INPUT_PULLUP`. Default jumper **2–3** (pin 4). No 12 V pull-up, no PNP. Do not mate M8 and M12 together. **SENS** LED taps the Teensy-side (3.3 V) node — see [§9 Status LEDs](#9-status-leds) and [§5](#5-photoelectric-sensor-m8--m12).
@@ -564,7 +594,8 @@ Silk: **SENS ON = beam blocked**.
 
 | Date | Change |
 |------|--------|
-| 2026-08-16 | **Option 1 locked:** **TPSM33615FRDNR** ×2 from `PPHV` (`+5V` and `+3V3`); supersede **TPSM828511** / Option 2 and **TPSM33615RDNR** (RT); §7.2.1 connections (FB, MODE/SYNC, CIN/COUT) |
+| 2026-08-16 | §7.2.1 **both bucks locked:** MODE=GND; EN=`PPHV`; CIN 4.7 µF∥0.1 µF **25 V**; COUT **1× 47 µF**; FB E24 **22 kΩ+1.2 kΩ / 10 kΩ** (3.32 V) and **39 kΩ+1.2 kΩ / 10 kΩ** (5.02 V); nets `PGOOD_+3V3` / `PGOOD_+5V`; BOOT/SW NC |
+| 2026-08-16 | **Option 1 locked:** **TPSM33615FRDNR** ×2 from `PPHV` (`+5V` and `+3V3`); supersede **TPSM828511** / Option 2 and **TPSM33615RDNR** (RT) |
 | 2026-08-14 | §4 **TPS25730DREFR** ADCIN lock: min **5 V** (ADCIN1 GND), max **12 V** (ADCIN2 160 kΩ / 39 kΩ), op **0 A** / max **1.5 A** (ADCIN3/4 GND); §8 notes min-5 V is the 5 V-fallback strap |
 | 2026-08-14 | §7.4 **RTC coin cell**: Renata **SMTU2032-C.TR** + **CR2032** → Teensy **`VBAT`**; `VBAT` rail + budget; not a `PPHV` pack |
 | 2026-08-14 | §5 **M8** TE **T4041017041-000** paralleled with M12 pins 1–4; **`J_SENS_SEL`** 3P NO/NC jumper → 1 kΩ + `INPUT_PULLUP`; NPN-only; lock **BJ15M-TDT-C** / **CX-412-Z** (§7.3) |
