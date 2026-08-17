@@ -33,8 +33,9 @@ Update when rails, connectors, or major parts change.
     - 7.4 [RTC coin cell (VBAT)](#74-rtc-coin-cell-vbat)
 8. [5 V PD fallback](#8-5-v-pd-fallback)
 9. [Status LEDs](#9-status-leds)
-10. [I/O notes](#10-io-notes)
-11. [Revision history](#11-revision-history)
+10. [Board I2C (BME280 / MLX90614)](#10-board-i2c-bme280--mlx90614)
+11. [I/O notes](#11-io-notes)
+12. [Revision history](#12-revision-history)
 
 ---
 
@@ -216,7 +217,7 @@ LDO_3V3_PD ── 10 kΩ ── FAULT_IN (pin 18)
 | **PLUG_FLIP** (13) | OD out | **NC / float** | Orientation only; unused |
 | **DBG_ACC** (10) | OD out | **NC / float** | Debug accessory; unused |
 | **CAP_MIS** (6) | OD out | **NC / float** | Mismatch blink. Firmware can infer 5 V fallback later if needed; do not spend a pin this rev |
-| **I2Ct_SDA / SCL** (8 / 9) | I2C | **Tie to GND** (TI: unused) | Separate from BME280/MLX `+3V3` I2C. No PD firmware on this part |
+| **I2Ct_SDA / SCL** (8 / 9) | I2C | **Tie to GND** (TI: unused) | Not the sensor bus. BME280 + MLX90614 share Teensy **`A4`/`A5`** — [§10](#10-board-i2c-bme280--mlx90614). No PD firmware on this part |
 
 ### Programming / CDC (P2 + VUSB)
 
@@ -646,9 +647,44 @@ Silk: **SENS ON = beam blocked**.
 
 ---
 
-## 10. I/O notes
+## 10. Board I2C (BME280 / MLX90614)
 
-- Board sensors on **`+3V3`**; Teensy I2C/SPI at 3.3 V logic — OK.
+**Locked:** BME280 and MLX90614 share **one** I2C bus on Teensy **`Wire` / I2C0**. Do **not** put MLX on `Wire2` (pins 24/25). That split (`I2C_0` / `I2C_2`) is superseded.
+
+Write **Teensy `A4`/`A5`** (pins **18**/**19**) — not USB-C connector pin `A5`.
+
+```text
+Teensy Wire (I2C0)
+  A4  pin 18  SDA ──┬── BME280 SDA  (pullups to +3V3 on this part only)
+                    └── MLX90614 SDA  (no local pullups)
+  A5  pin 19  SCL ──┬── BME280 SCL
+                    └── MLX90614 SCL
+```
+
+| Signal | Teensy | IC1 pin | Net | Devices |
+|--------|--------|---------|-----|---------|
+| SDA | **A4** | 18 | shared `SDA` | BME280 + MLX90614 |
+| SCL | **A5** | 19 | shared `SCL` | BME280 + MLX90614 |
+
+| Item | Lock |
+|------|------|
+| Logic / rail | 3.3 V; sensors and pullups on board **`+3V3`** |
+| Pullups | **One pair on the BME280** to `+3V3`. MLX90614 has **no** local pullups. Do **not** add a second pair, and do **not** pull up to `LDO_3V3_PD` |
+| Clock | **100 kHz** (MLX90614 SMBus limit; BME280 can go faster, the slower chip sets the bus) |
+| PD I2C | TPS25730D `I2Ct_SDA`/`SCL` **tied to GND** — not this bus ([§4](#tps25730d-gpio--i2c)) |
+
+7-bit addresses do not clash:
+
+| Device | 7-bit address | How set |
+|--------|---------------|---------|
+| BME280 | **`0x76`** (SDO = GND) or **`0x77`** (SDO = VDDIO) | Hardware strap on `SDO` |
+| MLX90614 | **`0x5A`** (factory default) | EEPROM; stock parts are `0x5A` |
+
+---
+
+## 11. I/O notes
+
+- BME280 + MLX90614 share Teensy **`Wire`** on **`A4`/`A5`** (pins **18**/**19**); pullups on the **BME280 only**; 100 kHz — [§10](#10-board-i2c-bme280--mlx90614). 3.3 V logic — OK.
 - **Topology locked Option 1:** two **TPSM33615FRDNR** from `PPHV` ([§3](#3-rail-topology-options), [§7.2.1](#721-dual-tpsm33615frdnr-connections)). Do not cascade 3.3 V from `+5V`.
 - Both bucks: **MODE/SYNC = GND** (auto PFM); **EN = VIN = `PPHV`**; BOOT and SW **NC**.
 - Both module **`PGOOD`** pins **NC / float** (no nets to Teensy). +5 V: no resistor. +3.3 V: optional 10 kΩ to `+3V3` + test pad only — [§7.2.1](#721-dual-tpsm33615frdnr-connections).
@@ -661,10 +697,11 @@ Silk: **SENS ON = beam blocked**.
 
 ---
 
-## 11. Revision history
+## 12. Revision history
 
 | Date | Change |
 |------|--------|
+| 2026-08-17 | §10 **Board I2C lock:** BME280 + MLX90614 share Teensy **`Wire`** on **`A4`/`A5`** (pins **18**/**19**); pullups on **BME280 only**; 100 kHz; addresses `0x76`/`0x77` and `0x5A`. Supersede split `I2C_0` / `I2C_2` |
 | 2026-08-16 | §4 **P2 3P data-only** (Würth **61300311121**: `D−`/`D+`/`GND`) → Teensy Micro-USB; board `+5V` → **`VIN`** (55) and **`VUSB`** (68); IC1 50/51 NC; mermaid USB flowchart; dual-USB 5 V warning |
 | 2026-08-16 | §7.2.1 **PGOOD unused:** +5 V **NC / float** (no net, no resistor); +3.3 V **NC / float** (optional 10 kΩ + test pad); not to Teensy |
 | 2026-08-16 | §4 **TPS25730D GPIO / I2C lock:** `FAULT_IN` **10 kΩ** to `LDO_3V3_PD`; remaining OD NC/float; `I2Ct` SDA/SCL to GND; not to Teensy |
