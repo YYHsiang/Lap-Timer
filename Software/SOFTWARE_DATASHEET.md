@@ -37,6 +37,8 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Private single-radio mode (current):** One SX1262 Master is half-duplex and listens on **one** AS923 frequency selected by Settings / `lw_ul_channel` (**923.2** or **923.4** MHz). RX2 is overridden to that same frequency (not strict AS923 RX2=923.2-only). After join, Master sends **LinkADRReq** with a single-bit ChMask plus configured DataRate / TXPower / NbTrans so the ED TX stays on that channel. This intentionally may disable one AS923 default channel — lab/track use, not public-network compliance.
 
+**Multi-slave:** NS holds up to **`kMaxDevices = 4`** OTAA/ABP slots. All slaves share the same single-channel, half-duplex radio. The Master arms **one** global Class A downlink window at a time (`dlArmed_` / `dlDevice_`); a second slave’s uplink that needs Join-Accept or LinkCheckAns can overwrite or delay the first device’s pending window. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s) so concurrent JoinRequests are less likely to collide. Prefer staggering power-on / rejoin when bringing up several slaves.
+
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
 Threads (firmware):
@@ -63,7 +65,8 @@ src/lorawan/
   mac/     LwCrypto, LwFrame, LwSession,    — MIC, FRMPayload encrypt, Join/Data
            LwMacCommands, LwClassA,         — LinkADR ChMask apply
            LwEndDevice, LwNetworkServer,    — ED TX among chMask; NS LinkADR push
-           LwLinkProbe
+           LwLinkProbe, LwJoinRetry,        — LinkCheck probe; auto-join Ch.7 back-off
+           LwRetransmitBackoff
   LwStack  Role facade (Master NS vs Slave ED)
 ```
 
@@ -94,14 +97,15 @@ Vendored `lib/RadioLib-master/.../LoRaWAN/` is **not** used by the app path (AES
 | `lw_dev_addr` | ABP DevAddr (0 = ABP unused) | `0` |
 | `lw_fcnt_up` / `lw_fcnt_down` | Persisted counters | `0` |
 | `lw_linkcheck_interval_ms` | Slave probe period; `0` = off | `5000` |
-| `lw_join_interval_ms` | Slave auto-join when not joined; `0` = off | `30000` |
+| `lw_link_lost_ms` | Slave: ms without LinkCheckAns → leave network + clear session + re-OTAA; `0` = disable | `20000` |
+| `lw_auto_join` | Slave auto OTAA when not joined: `0` = off, `1` = on (not a period) | `1` |
 | `lw_ul_hop` | Legacy SD key; **not** used for ED TX selection anymore | `false` |
 | `lw_ul_channel` | **Master:** operating listen / LinkADR channel index. **Slave:** Join/pre-ADR seed if that bit is in default `chMask` | `0` |
 | `lw_tx_dr` | Default / LinkADR data-rate index (AS923 DR0–DR5) | `5` |
 | `lw_tx_power` | AS923 TXPower encoding 0–7 (`EIRP = MaxEIRP − 2×n`, MaxEIRP=16) | `0` |
 | `lw_nb_trans` | LinkADR NbTrans (1–15) | `1` |
 
-Settings schema version: **8**.
+Legacy SD key `lw_join_interval_ms` (if present) is coerced to `lw_auto_join` (`0` → off, any non-zero → on). Settings are a flat `/settings.json` (no separate schema version field).
 
 ### 3.2 Channel / LinkADR policy (private single-radio)
 
@@ -173,6 +177,18 @@ If the probe **passes** after a MAC watchdog, behavior stays MAC-only recovery (
 
 Reinit on SPI fault re-runs `LwStack::reinitRadio()` / `radio_init` attempts and re-attaches DIO1 via `LapTimer::setDio1Action`.
 
+### 3.6 Multi-slave Network Server
+
+| Piece | Behavior |
+|-------|----------|
+| Capacity | `LwNetworkServer::kMaxDevices = 4` device slots |
+| Provision | OTAA auto-provision if JoinEUI+AppKey MIC matches a template slot; or `lw provision otaa <deveui>` |
+| Join-accept TX | Scheduled DELAY1 then DELAY2; skipped while `txPending_` (e.g. another device’s DL still on air) |
+| Class A DL | **One** armed window globally (`dlDevice_` / `dlArmed_`). New uplink that needs Ans/ACK **replaces** the armed target |
+| LinkCheck under load | Two slaves probing every 5 s contend for the same RX1/RX2 TX opportunity; Join-Accept for a late joiner can be delayed until the radio is free |
+
+Operational tip: bring Master up first; join slaves one at a time when possible; keep LinkCheck interval ≥ 5 s unless testing range.
+
 ---
 
 ## 4. LinkCheck probe (replaces ping)
@@ -217,14 +233,16 @@ FPort **1** is reserved for future lap / app data.
 
 Ref: LoRaWAN TS001-1.0.3 §5.1 / §5.2.
 
-### 4.4 Interval
+### 4.4 Interval and link-lost
 
 | Setting | Behavior |
 |---------|----------|
 | `lw_linkcheck_interval_ms` > 0 | Slave sends a probe every N ms when joined and ED state is `Ready` |
-| `0` | Probes off |
+| `lw_linkcheck_interval_ms` = `0` | Probes off |
+| `lw_link_lost_ms` > 0 | If no LinkCheckAns for that long **and** probes are enabled, ED leaves network, clears SD session, resets probe state, schedules re-OTAA via `LwJoinRetry` |
+| `lw_link_lost_ms` = `0` | Link-lost timer off (independent of probe interval) |
 
-Configure via serial `lw linkcheck <ms>` (saved to SD) or desktop **LinkCheck 5s** (writes `lw linkcheck 5000` to the **selected** device’s COM port — use on the **slave**).
+Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or desktop **LinkCheck** default (writes `lw linkcheck …` to the **selected** device’s COM port — use on the **slave**).
 
 ### 4.5 Implementation pointers
 
@@ -235,7 +253,7 @@ Configure via serial `lw linkcheck <ms>` (saved to SD) or desktop **LinkCheck 5s
 | LinkADR apply / Ans | `LwMacCommands::processDownlinkCommands`; session `chMask` |
 | NS LinkADR + FOpts merge | `LwNetworkServer` (`needLinkAdr`, `pendingFOpts`, `pollDownlinkTx_`) |
 | NS Ans + `link_probe_ul` | `LwNetworkServer::handleDataUp_` |
-| Probe interval | `SettingsStore::linkCheckIntervalMs()` |
+| Probe interval / lost | `SettingsStore::linkCheckIntervalMs()` / `linkLostMs()` |
 | Operating channel | `SettingsStore::ulChannel()`; Master listen / LinkADR mask bit |
 
 ---
@@ -250,8 +268,9 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 |---------|-----------|--------|
 | `help` / `?` | — | List commands (JSON `help`) |
 | `lw join` | — | Slave: start OTAA JoinRequest |
-| `lw join interval` | — | Print auto-join interval |
-| `lw join interval <ms>` | `0` = off | Save interval; Slave retries join when not joined |
+| `lw auto join` | — | Print `lw_auto_join` (`0`/`1`) |
+| `lw auto join <0\|1>` | `0` = off, non-zero → `1` | Save auto-join enable; Slave retries join via Ch.7 back-off when not joined |
+| `lw join interval` / `lw join interval <n>` | legacy alias | Same as `lw auto join` (any non-zero → on) |
 | `lw abp` | — | Slave: ABP from settings |
 | `lw set appeui <16hex>` | — | Save shared AppEUI / JoinEUI |
 | `lw set appkey <32hex>` | — | Save OTAA AppKey |
@@ -271,6 +290,9 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `lw band [AS923\|EU868]` | omit = print | Set band + radio re-init |
 | `lw linkcheck` | — | Print probe interval |
 | `lw linkcheck <ms>` | `0` = off | Set/save interval; reset probe session |
+| `lw linklost` | — | Print link-lost timeout |
+| `lw linklost <ms>` | `0` = off | Set/save ms without Ans before leave + re-OTAA |
+| `status` | — | Emit `status` snapshot (`step` / `hint`, `link_ok`, …) |
 | `time` / `time set Y M D h m s` | — | Soft wall clock |
 | `radio` / `radio init` | — | Queue radio re-init |
 | `role` / `role master\|slave` | — | Print / save role |
@@ -283,7 +305,7 @@ Commands that touch the radio are queued via `RadioCommands` and drained on the 
 
 ### 5.2 Role / device settings
 
-Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `initialized()`, `bandName()`, `linkCheckIntervalMs()`, `joinIntervalMs()`, `ulHop()`, `ulChannel()`, LoRaWAN key getters.
+Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `initialized()`, `bandName()`, `linkCheckIntervalMs()`, `linkLostMs()`, `autoJoin()`, `ulHop()`, `ulChannel()`, LoRaWAN key getters.
 
 ### 5.3 Clock (`LapTimerClock`)
 
@@ -294,7 +316,7 @@ Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `
 
 ### 5.4 Auto-join (Slave)
 
-When `lw_join_interval_ms` > 0 and ED is **not joined**, firmware calls `lw join` every N ms (ED state must be `Ready`). Stops after successful JoinAccept. Default **30000** ms.
+When `lw_auto_join` = `1` and ED is **not joined**, `LwJoinRetry` schedules JoinRequests with **LoRaWAN Ch.7** back-off (`LwRetransmitBackoff`): DevEUI-seeded random delay **1000–3000 ms**, plus aggregate airtime caps (first hour / next 10 h / rolling 24 h). Emits `lw_join_ch7_defer` when deferred for duty-cycle. When `lw_auto_join` = `0`, join only on demand (`lw join`).
 
 ---
 
@@ -307,8 +329,10 @@ NDJSON, one object per line (`evt` field). Selection:
 | `lw_begin` | both | Stack started (`master_ns` / `slave_ed`) |
 | `lw_band` | both | Active regional plan name |
 | `lw_join` / `lw_join_ok` / `lw_abp` / `lw_uplink` | slave | Join status / successful join (`dev_addr`, `join_eui`, `dev_eui`) |
-| `lw_join_interval_cfg` | slave | Auto-join interval (`interval_ms`) |
+| `lw_auto_join_cfg` | slave | Auto-join enable (`lw_auto_join` / `auto_join` = 0\|1) |
+| `lw_join_ch7_defer` | slave | Join deferred for Ch.7 airtime budget (`ms` until retry) |
 | `lw_provision_otaa` | master | Provision status |
+| `status` | both | Periodic/on-demand health: `sd_ok`, `radio_ok`, `joined`, `link_ok`, `auto_join`, `step`, `hint`, … |
 | `device` | both | `uid64`, `join_eui`, `dev_eui`, `joined`, `dev_addr`, intervals, `lw_ul_hop`, `lw_ul_channel` |
 | `settings` | both | Full `/settings.json` mirror (role, keys, counters, intervals, uplink channel) |
 | `lw_ul_hop` / `lw_ul_channel` | both | Boot / set ack (`hop` / `ch` via `eventMsgInt`) |
@@ -317,6 +341,8 @@ NDJSON, one object per line (`evt` field). Selection:
 | `link_probe_cfg` | either | Interval applied (`interval_ms`) |
 | `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `dev_eui`, `margin` |
 | `link_probe_dl` | **slave** | Ans window metrics (USB debug): `seq`, `rssi`, `snr`, `margin`, `ans_ok` |
+| `lw_link_lost` | **slave** | Link-lost fired (`elapsed` / limit); session cleared, rejoin scheduled |
+| `lw_link_lost_cfg` | either | Link-lost timeout applied (`lw_link_lost_ms`) |
 | `lw_rx_watchdog` | **slave** | Missed RX Timeout IRQ; detail `join`/`data`; forced Ready/Idle; then SPI probe (fault only if chip gone) |
 | `lw_tx_watchdog` | both | Missed TxDone IRQ; detail `join`/`data` (ED) or `ns` (Master re-listen); then SPI probe |
 | `radio_spi_lost` | both | Post-init SPI presence fail; `code` (RadioLib), `trigger` (`watchdog` / `idle_ping`) |
@@ -338,7 +364,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | `probeLost` / `lastProbeSeq` | Seq-gap accounting on slave `link_probe_ul` |
 | **LinkCheck 5s** (slave only) | `lw linkcheck 5000` on selected slave serial |
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
-| **OTAA** (slave detail) | AppEUI / AppKey / join interval; provisions Master + `lw join` |
+| **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
 
 ### 7.1 Network settings (`appSettings.json`)
@@ -347,14 +373,14 @@ Desktop Settings UI categories:
 
 | Category | Fields |
 |----------|--------|
-| **General** | Default auto-join; default LinkCheck interval (ms, `0` = off) |
+| **General** | Default auto-join (`0`\|`1`); default LinkCheck interval (ms, `0` = off) |
 | **Region** | Regional Parameter (§2.1); operating frequency (923.2 / 923.4) |
 | **Radio** | Data Rate + TXPower (RP002-1.0.3 §2.10.3); NbTrans (1–15) |
 | **OTAA** | AppEUI, AppKey |
 
 | Field | Meaning |
 |-------|---------|
-| `appEui` / `appKey` / `autoJoin` | Shared OTAA defaults |
+| `appEui` / `appKey` / `autoJoin` | Shared OTAA defaults; `autoJoin` is **0\|1** (enable), not a millisecond period |
 | `region` | RP002-1.0.3 §2.1 common name; only **`AS923`** implemented (others listed as not implemented in UI) |
 | `ulChannel` | `0` = 923.2 MHz, `1` = 923.4 MHz (AS923 single-select) |
 | `dataRate` | AS923 DR0–DR5 (default `5`) |
@@ -403,9 +429,10 @@ Reserved ideas (not implemented):
 |------|--------|
 | Lap / split event | FPort 1; needs `srcId`, `gateId`, binary time |
 | Dual SX1262 Master listen | Hear both AS923 defaults; then ED can rotate among multi-bit `chMask`; move toward strict AS923 (keep both defaults, RX2=923.2) |
+| Per-device Class A DL queue | Today one global `dlArmed_` slot; queue Join-Accept / LinkCheckAns per DevAddr without overwrite |
 | Other RP002 regions | UI already lists §2.1 names as not implemented |
 | DeviceTime (`0x0D`) | Sync `LapTimerClock` from NS GPS/Unix time |
-| Confirmed uplink retransmission | TS001 §4.3.1.3 |
+| Confirmed uplink retransmission | TS001 §4.3.1.3 (Join path already uses Ch.7 back-off) |
 | Class C | Continuous RX on ED for low-latency downlinks |
 | CFList on Join-accept | Optional; not used in private single-radio flow |
 
@@ -425,3 +452,4 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-07-31 | Private single-radio + LinkADR ChMask; Master listen/RX2 on `lw_ul_channel`; Desktop region/freq (AS923 only) Master-only push; ED TX via `chMask` |
 | 2026-07-31 | Desktop Cursor-style Settings (General/Region/Radio/OTAA); AS923 §2.10.3 DR/TXPower + NbTrans + LinkCheck default; LinkADR encodes DR/TX/NbTrans; settings v8 |
 | 2026-08-21 | Post-init SX1262 SPI health: `probeSpi` on MAC watchdogs + 10 s idle ping; `radio_spi_lost` → reinit; §3.5 |
+| 2026-08-21 | Multi-slave notes (§1 / §3.6); `lw_auto_join` + Ch.7 join back-off; `lw_link_lost_ms`; `status` / link-lost events; console + desktop field sync |
