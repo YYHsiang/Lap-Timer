@@ -3,8 +3,10 @@
 #include "RadioCommands.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
+#include "SyncGpioLab.h"
 #include "lorawan/LwStack.h"
 #include "lorawan/mac/LwLinkProbe.h"
+#include "lorawan/mac/LwTimeSync.h"
 #include <LapTimer.h>
 #include <stdlib.h>
 #include <string.h>
@@ -425,6 +427,87 @@ void LapTimerConsole::tryLwBand_(char* args) {
     }
 }
 
+void LapTimerConsole::trySync_(char* args) {
+    args = skipSpaces_(args);
+    if (lineStartsWith_(args, "gpio")) {
+        args = skipSpaces_(args + 4);
+        if (lineStartsWith_(args, "arm")) {
+            args = skipSpaces_(args + 3);
+            if (lineStartsWith_(args, "test")) {
+                SyncGpioLab::armTest();
+            } else {
+                SyncGpioLab::arm();
+            }
+            return;
+        }
+        if (lineStartsWith_(args, "fire")) {
+            args = skipSpaces_(args + 4);
+            if (lineStartsWith_(args, "once")) {
+                if (!SyncGpioLab::fireMasterOnce()) {
+                    SerialLog::eventMsg("sync_gpio_fire", "master_only");
+                }
+            } else if (!SyncGpioLab::fireMaster()) {
+                SerialLog::eventMsg("sync_gpio_fire", "master_only");
+            }
+            return;
+        }
+        if (lineStartsWith_(args, "disarm")) {
+            SyncGpioLab::disarm();
+            return;
+        }
+        SerialLog::eventSerialUnknown();
+        return;
+    }
+    if (lineStartsWith_(args, "arm")) {
+        args = skipSpaces_(args + 3);
+        uint32_t windowMs = LwTimeSync::kDefaultWindowMs;
+        uint32_t listenDelayMs = LwTimeSync::kDefaultListenDelayMs;
+        uint32_t armDeadlineMs = 120000;
+        if (*args != '\0') {
+            windowMs = static_cast<uint32_t>(strtoul(args, &args, 10));
+            args = skipSpaces_(args);
+        }
+        if (*args != '\0') {
+            listenDelayMs = static_cast<uint32_t>(strtoul(args, &args, 10));
+            args = skipSpaces_(args);
+        }
+        if (*args != '\0') {
+            armDeadlineMs = static_cast<uint32_t>(strtoul(args, &args, 10));
+        }
+        if (!LwTimeSync::masterStartArm(windowMs, listenDelayMs, armDeadlineMs)) {
+            SerialLog::eventMsg("sync_arm", "master_only");
+        }
+        return;
+    }
+    if (lineStartsWith_(args, "trigger")) {
+        if (!LwTimeSync::masterTriggerNow()) {
+            SerialLog::eventMsg("sync_trigger", "not_ready");
+        } else {
+            SerialLog::eventMsg("sync_trigger", "pending");
+        }
+        return;
+    }
+    if (lineStartsWith_(args, "cancel")) {
+        LwTimeSync::masterCancel();
+        return;
+    }
+    if (lineStartsWith_(args, "pathdelay")) {
+        args = skipSpaces_(args + 9);
+        if (*args == '\0') {
+            SerialLog::eventMsgInt("sync_path_delay", "us", static_cast<int32_t>(LwTimeSync::pathDelayUs()));
+            return;
+        }
+        long us = strtol(args, &args, 10);
+        if (us < 0) {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        LwTimeSync::setPathDelayUs(static_cast<uint32_t>(us));
+        return;
+    }
+    SerialLog::eventSerialUnknown();
+}
+
 void LapTimerConsole::handleLine_(char* line) {
     line = skipSpaces_(line);
     if (*line == '\0') {
@@ -433,6 +516,11 @@ void LapTimerConsole::handleLine_(char* line) {
 
     if (lineStartsWith_(line, "help") || lineStartsWith_(line, "?")) {
         printHelp();
+        return;
+    }
+
+    if (lineStartsWith_(line, "sync")) {
+        trySync_(line + 4);
         return;
     }
 

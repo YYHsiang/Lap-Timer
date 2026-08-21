@@ -39,6 +39,8 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
+**Time sync (Phase A/B):** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired (A):** GPIO pin 33 multi-edge burst + FPort-3 `SYNC_TIME` with first-edge `T0` only. **RF (B):** Class A arm → SF5 short proprietary pulse (stamp only) → deferred `SYNC_TIME` with TX-done `T_master`. See §3.7.
+
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
 Threads (firmware):
@@ -66,7 +68,7 @@ src/lorawan/
            LwMacCommands, LwClassA,         — LinkADR ChMask apply
            LwEndDevice, LwNetworkServer,    — ED TX among chMask; NS LinkADR push
            LwLinkProbe, LwJoinRetry,        — LinkCheck probe; auto-join Ch.7 back-off
-           LwRetransmitBackoff
+           LwRetransmitBackoff, LwTimeSync  — Master↔ED time sync (FPort 3)
   LwStack  Role facade (Master NS vs Slave ED)
 ```
 
@@ -189,6 +191,96 @@ Reinit on SPI fault re-runs `LwStack::reinitRadio()` / `radio_init` attempts and
 
 Operational tip: bring Master up first; keep LinkCheck interval ≥ 5 s unless testing range.
 
+### 3.7 Time sync (Master ↔ ED)
+
+Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
+
+| Phase | Method | Status |
+|-------|--------|--------|
+| **Test** | Single GPIO edge; Serial `t_us` / live `time` (`ts_us`) metrology | **Implemented** |
+| **A** | Wired GPIO pin 33: 8 pulses / 16 edges / 10 ms gap; announce first-edge `T0` only | **Implemented** |
+| **B** | Continuous RX + SF5 short RF pulse + later Class A `SYNC_TIME` | **Implemented** |
+| **C** | CAD on DIO1 to wake, then RX / stamp RxDone | Roadmap (§8) |
+| **D** | GPS PPS / NMEA absolute time into `LapTimerClock` | Roadmap (§8) |
+
+#### Test — GPIO lab (desktop)
+
+One-click **Send pulse**: USB-arm slaves, Master drives pin 33 once; both sides log `sync_gpio_edge` over Serial; desktop shows Δ and polls `time` for µs wall clocks.
+
+```mermaid
+sequenceDiagram
+  participant UI as Desktop
+  participant M as Master
+  participant S as Slave
+  UI->>S: sync gpio arm test USB
+  UI->>M: sync gpio arm test USB
+  UI->>M: sync gpio fire once USB
+  M->>S: pin33 falling edge
+  M-->>UI: sync_gpio_edge Serial
+  S-->>UI: sync_gpio_edge Serial
+  Note over UI: Show delta slave minus master
+  UI->>M: time
+  M-->>UI: evt time ts_us
+  UI->>S: time
+  S-->>UI: evt time ts_us
+```
+
+#### Phase A — wired
+
+1. Arm Master (OUT) + Slave (CHANGE IRQ) on pin 33; common GND (or desktop **Sync now** = arm then burst).
+2. Master `sync gpio fire`: non-blocking `IntervalTimer` train (immediate first edge, then 10 ms gaps). Watchdog **500 ms** after first edge → `sync_gpio_timeout` if fewer than 16 edges (bad wiring).
+3. Master keeps **only** `T0` (wall epoch µs of edge 0). Implied schedule: `T_i = T0 + i × 10000`.
+4. Slave stores local `S_0…S_15`, sends FPort-3 `SYNC_TIME_REQ` (`0x03`).
+5. Master queues FPort-3 `SYNC_TIME` (`0x04 | sync_id | T0 u64`). Slave applies mean of `(T0 + i×gap − S_i) − path_delay_us`.
+
+```mermaid
+sequenceDiagram
+  participant M as Master
+  participant ED as EndDevice
+  Note over M,ED: Arm GPIO pin 33
+  M->>ED: 8 pulses 10ms edge gap R and F
+  Note over M: Store T0 first edge only
+  Note over ED: Store S0 to S15
+  ED->>M: SYNC_TIME_REQ FPort3
+  M->>ED: SYNC_TIME sync_id T0
+  Note over ED: offset from T0 plus i times gap vs S_i
+```
+
+Constants are fixed in firmware (`SyncGpioLab::kPulses` / `kGapUs`); not sent over the air.
+
+#### Phase B — RF short trigger
+
+```mermaid
+sequenceDiagram
+  participant M as Master
+  participant ED as EndDevice
+  Note over M,ED: Arm plus confirm Class A LinkCheck
+  ED->>M: LinkCheck UL
+  M->>ED: LinkCheckAns plus SYNC_ARM
+  ED->>M: SYNC_ARMED confirm
+  Note over ED: Continuous RX at SF5
+  M->>ED: Short SF5 pulse magic plus sync_id
+  Note over M: TX-done stamp T_master_us
+  Note over ED: RX-done stamp t_ed AwaitTime Class A
+  ED->>M: SYNC_TIME_REQ UL
+  M->>ED: RX1 FPort3 SYNC_TIME T_master_us
+  Note over ED: offset apply exit
+```
+
+- SF5 / 125 kHz / implicit header (4) **only** for the sync pulse window (`LwPhy::configureSyncPulse` / `restoreNormal`). Join / LinkCheck stay on regional DR (default DR5 = SF7).
+- Path delay: `sync pathdelay <us>` on the ED (GPIO+RF lab calibration).
+
+#### FPort 3 commands
+
+| Cmd | Name | Direction | Payload |
+|-----|------|-----------|---------|
+| `0x01` | SYNC_ARM | DL | sync_id u16, window_ms u32, listen_delay_ms u32 |
+| `0x02` | SYNC_ARMED | UL | sync_id u16 |
+| `0x03` | SYNC_TIME_REQ | UL | sync_id u16 |
+| `0x04` | SYNC_TIME | DL | sync_id u16, T_master_us u64 |
+
+Console: `sync arm …`, `sync trigger`, `sync cancel`, `sync pathdelay`, `sync gpio arm|fire|disarm`.
+
 ---
 
 ## 4. LinkCheck probe (replaces ping)
@@ -294,6 +386,10 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `lw linklost <ms>` | `0` = off | Set/save ms without Ans before leave + re-OTAA |
 | `status` | — | Emit `status` snapshot (`step` / `hint`, `link_ok`, …) |
 | `time` / `time set Y M D h m s` | — | Soft wall clock |
+| `sync arm [window_ms] [listen_delay_ms] [arm_deadline_ms]` | Master | Start RF sync arm session (Phase B) |
+| `sync trigger` / `sync cancel` | Master | Force SF5 pulse / cancel session |
+| `sync pathdelay [us]` | both | Get/set ED path-delay calibration |
+| `sync gpio arm\|fire\|disarm` | both / Master fire | Phase A GPIO burst (pin 33) |
 | `radio` / `radio init` | — | Queue radio re-init |
 | `role` / `role master\|slave` | — | Print / save role |
 | `device` | — | Device info event |
@@ -312,6 +408,7 @@ Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `
 | Input | Format | Used for |
 |-------|--------|----------|
 | Soft wall time | `time set Y M D h m s` | Serial log timestamps |
+| Soft wall read | `time` → `evt:time` with `wall` (ms) + `ts_us` (µs) | Time Sync Test clocks |
 | Default anchor | 2026-01-01 00:00:00 until set | Boot |
 
 ### 5.4 Auto-join (Slave)
@@ -350,6 +447,7 @@ NDJSON, one object per line (`evt` field). Selection:
 | `radio_init` / init attempt events | both | SX1262 bring-up (boot, auto-retry, or after `radio_spi_lost`) |
 | `radio_auto_retry` / `radio_init_stopped` | both | Init retry cadence when `radioOk` is false |
 | `help` | both | Command list |
+| `sync_*` | both | Time sync: `sync_arm_*`, `sync_listen_*`, `sync_pulse` / `sync_trigger_*`, `sync_time_tx`, `sync_commit`, `sync_gpio_*`, `sync_gpio_timeout`, … |
 
 Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates route to slaves by `dev_eui` (preferred) then `dev_addr`, with a single-slave fallback (slave USB not required). `dev_eui` enables Master-only attribution after re-join when DevAddr changes.
 
@@ -367,6 +465,8 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
+| **Time Sync** view | Tesla-style **Test \| Wired \| RF** capsule; clickable slaves; Test shows µs LapTimerClock + GPIO Δ |
+| **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 
 ### 7.1 Network settings (`appSettings.json`)
 
@@ -431,7 +531,9 @@ Reserved ideas (not implemented):
 | Lap / split event | FPort 1; needs `srcId`, `gateId`, binary time |
 | Dual SX1262 Master listen | Hear both AS923 defaults; then ED can rotate among multi-bit `chMask`; move toward strict AS923 (keep both defaults, RX2=923.2) |
 | Other RP002 regions | UI already lists §2.1 names as not implemented |
-| DeviceTime (`0x0D`) | Sync `LapTimerClock` from NS GPS/Unix time |
+| DeviceTime (`0x0D`) | Optional LoRaWAN MAC DeviceTime; **not** the Phase A/B proprietary path (§3.7). May later feed GPS/Unix into `LapTimerClock` (see Phase D) |
+| Phase C — CAD wake | Map CadDone/CadDetected to DIO1; CAD loop instead of continuous RX in arm window; CadDetected → startReceive → stamp **RxDone** (not CadDetected alone). Energy win; expect worse edge jitter until GPIO-characterized |
+| Phase D — GPS | Absolute time from GPS PPS / NMEA into `LapTimerClock` on Master (optionally EDs). RF sync becomes relative alignment to Master GPS time, or PPS-wired lab for absolute cross-check |
 | Confirmed uplink retransmission | TS001 §4.3.1.3 (Join path already uses Ch.7 back-off) |
 | Class C | Continuous RX on ED for low-latency downlinks |
 | CFList on Join-accept | Optional; not used in private single-radio flow |
@@ -455,3 +557,5 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-08-21 | Post-init SX1262 SPI health: `probeSpi` on MAC watchdogs + 10 s idle ping; `radio_spi_lost` → reinit; §3.5 |
 | 2026-08-21 | Multi-slave notes (§1 / §3.6); `lw_auto_join` + Ch.7 join back-off; `lw_link_lost_ms`; `status` / link-lost events; console + desktop field sync |
 | 2026-08-21 | Dynamic ED slot list (heap); per-device Class A DL arm + Join-Accept priority; remove `kMaxDevices=4` |
+| 2026-08-21 | Time sync §3.7 Phase A (GPIO 8-pulse + T0 SYNC_TIME) + Phase B (SF5 short pulse + deferred T_master); Future Phase C CAD / Phase D GPS; Desktop Time Sync capsule UI |
+| 2026-08-22 | §3.7 mermaid flows for Test / Phase A / Phase B; LapTimerClock `ts_us`; Devices card status + Reconnect all |

@@ -5,20 +5,44 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Millisecond-resolution timestamps for Serial logs and RF payload headers.
-// Software clock: default anchor 2026-01-01 00:00:00 local until `time set` replaces it.
+// Microsecond soft wall clock for Serial logs, sync, and RF timestamp headers.
+// Software clock: default anchor 2026-01-01 00:00:00 local until `time set` / sync replaces it.
+// Monotonic base: micros() with fold-on-read (wrap ~71.6 min). Ref: https://www.pjrc.com/teensy/td_timing_millis.html
 class LapTimerClock {
   public:
     // Fixed-width ASCII field (no null): "YYYY-MM-DD HH:MM:SS.mmm"
     static constexpr size_t kTimestampFieldBytes = 23;
     // Buffer for formatNow() (includes terminating '\0')
     static constexpr size_t kTimestampStrBufMin = 24;
+    // "YYYY-MM-DD HH:MM:SS.uuuuuu" + NUL
+    static constexpr size_t kTimestampUsStrBufMin = 27;
 
     // Seed default wall time (2026-01-01) if user has not set time; call from setup.
     static void begin();
 
+    /** Fold micros into epoch and return current wall time in microseconds since Unix epoch. */
+    static uint64_t nowUs();
+
+    /**
+     * Convert a raw micros() ISR stamp to wall epoch µs using a frozen anchor pair
+     * (no fold — safe from ISR / after capturing anchors).
+     */
+    static uint64_t epochUsFromRawMicros(uint32_t rawMicros, uint64_t epochUs0, uint32_t micros0);
+
+    /** Snapshot anchors for converting a pending ISR stamp (call before fold if needed). */
+    static void snapshotAnchors(uint64_t& epochUs0, uint32_t& micros0);
+
+    /** Set absolute wall epoch µs (e.g. after sync). Refreshes micros anchor. */
+    static void setEpochUs(uint64_t epochUs);
+
+    /** Apply signed offset to wall clock (ED sync). Positive means local was behind Master. */
+    static void applyOffsetUs(int64_t offsetUs);
+
     // Writes null-terminated datetime string into out (min 24 bytes). Returns true if valid wall time.
     static bool formatNow(char* out, size_t outLen);
+
+    /** Wall clock with microseconds: YYYY-MM-DD HH:MM:SS.uuuuuu (min 27-byte buffer). */
+    static bool formatNowUs(char* out, size_t outLen);
 
     // Writes exactly kTimestampFieldBytes into dst (no NUL). Use as packet header prefix.
     // Returns kTimestampFieldBytes on success, 0 if dstCap too small.
@@ -26,7 +50,7 @@ class LapTimerClock {
 
     static void printNow();
 
-    // Set RTC/clock (libc local time). year full, month 1-12, day 1-31, hour 0-23, min/sec 0-59.
+    // Set wall clock (libc local time). year full, month 1-12, day 1-31, hour 0-23, min/sec 0-59.
     static bool setDateTime(int year, int month, int day, int hour, int minute, int second);
 };
 

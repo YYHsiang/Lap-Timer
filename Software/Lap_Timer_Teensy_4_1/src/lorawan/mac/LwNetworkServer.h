@@ -89,6 +89,9 @@ class LwNetworkServer {
     /** True after at least one uplink was received this boot. */
     bool hasSeenUplink() const { return lastUlLen_ > 0; }
 
+    /** Mark TX pending for external Proprietary sync TX (IRQ / soft WDT). */
+    void markExternalTxPending(uint32_t deadlineMs);
+
     /** Mark all joined devices to receive LinkADR on next Class A downlink. */
     void requestLinkAdrAll();
 

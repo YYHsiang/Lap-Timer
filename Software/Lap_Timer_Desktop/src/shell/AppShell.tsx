@@ -5,6 +5,7 @@ import { SettingsView } from '@/views/SettingsView'
 import { DevicesView } from '@/views/DevicesView'
 import { LogsView } from '@/views/LogsView'
 import { CommandView } from '@/views/CommandView'
+import { TimeSyncView } from '@/views/TimeSyncView'
 
 export function AppShell() {
   const view = useAppStore((s) => s.view)
@@ -97,6 +98,13 @@ export function AppShell() {
           </button>
           <button
             type="button"
+            className={`ghost${view === 'timesync' ? ' active' : ''}`}
+            onClick={() => setView('timesync')}
+          >
+            Time Sync
+          </button>
+          <button
+            type="button"
             className={`ghost${view === 'settings' ? ' active' : ''}`}
             onClick={() => setView('settings')}
           >
@@ -130,6 +138,8 @@ export function AppShell() {
           <DevicesView />
         ) : view === 'logs' ? (
           <LogsView />
+        ) : view === 'timesync' ? (
+          <TimeSyncView />
         ) : view === 'settings' ? (
           <SettingsView />
         ) : (

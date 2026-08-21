@@ -4,6 +4,7 @@
 #include "LwFrame.h"
 #include "LwLinkProbe.h"
 #include "LwMacCommands.h"
+#include "LwTimeSync.h"
 #include "SettingsStore.h"
 #include "SerialLog.h"
 #include "../LwStack.h"
@@ -225,6 +226,12 @@ void LwNetworkServer::startListening() {
     startListen_();
 }
 
+void LwNetworkServer::markExternalTxPending(uint32_t deadlineMs) {
+    txPending_ = true;
+    listening_ = false;
+    txDeadlineMs_ = deadlineMs;
+}
+
 void LwNetworkServer::startListen_() {
     if (phy_ == nullptr || !phy_->isReady()) {
         listening_ = false;
@@ -242,11 +249,16 @@ void LwNetworkServer::startListen_() {
 }
 
 void LwNetworkServer::onRadioIrq() {
+    LwTimeSync::onRadioIrqEdge();
     irqFlag_ = true;
 }
 
 void LwNetworkServer::handleTxDone_() {
     txPending_ = false;
+    if (LwTimeSync::masterTriggerBusy()) {
+        LwTimeSync::onMasterTxDone(*this, *phy_);
+        return;
+    }
     startListen_();
 }
 
@@ -395,6 +407,8 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
         if (df.fPort == LwLinkProbe::kFPort) {
             LwLinkProbe::onMasterUplink(*phy_, devAddr, df.frmPayload, df.frmPayloadLen, rssi, snr, linkMargin,
                                        s->devEui);
+        } else if (df.fPort == LwTimeSync::kFPort) {
+            LwTimeSync::onMasterSyncUplink(*this, devAddr, df.frmPayload, df.frmPayloadLen);
         }
     }
 
@@ -408,6 +422,11 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
             s->pendingPort = 0xFE;
             s->pendingLen = 0;
         }
+    }
+
+    // Piggyback SYNC_ARM on same Class A DL after LinkCheckAns FOpts are queued.
+    if (df.hasFPort && df.fPort == LwLinkProbe::kFPort) {
+        LwTimeSync::onMasterLinkCheckUplink(*this, devAddr);
     }
 
     // Private single-radio: pin ED to operating channel after join.
@@ -688,8 +707,10 @@ void LwNetworkServer::poll() {
             }
         }
     }
-    pollJoinAcceptTx_();
-    pollDownlinkTx_();
+    if (!LwTimeSync::masterFreezeDownlinks()) {
+        pollJoinAcceptTx_();
+        pollDownlinkTx_();
+    }
 }
 
 size_t LwNetworkServer::lastUplink(uint8_t* out, size_t cap, uint8_t& fPort, uint32_t& devAddr) const {

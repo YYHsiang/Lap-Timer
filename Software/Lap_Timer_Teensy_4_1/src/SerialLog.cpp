@@ -348,13 +348,18 @@ void SerialLog::eventClockSetFail() {
     emitDoc(doc);
 }
 
-void SerialLog::eventTime(const char* ts24) {
+void SerialLog::eventTime(const char* tsMs, const char* tsUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
     doc["evt"] = "time";
     appendTs(doc);
-    doc["wall"] = ts24;
+    if (tsMs != nullptr) {
+        doc["wall"] = tsMs;
+    }
+    if (tsUs != nullptr && tsUs[0] != '\0') {
+        doc["ts_us"] = tsUs;
+    }
     emitDoc(doc);
 }
 
@@ -364,6 +369,170 @@ void SerialLog::eventTimeError() {
     doc["src"] = "lap_timer";
     doc["evt"] = "time_error";
     appendTs(doc);
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncGpioEdge(uint32_t tUs, bool isMaster) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_gpio_edge";
+    appendTs(doc);
+    doc["t_us"] = tUs;
+    doc["role"] = isMaster ? "master" : "slave";
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_gpio_edge";
+    appendTs(doc);
+    doc["t_us"] = tUs;
+    doc["idx"] = idx;
+    doc["role"] = isMaster ? "master" : "slave";
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncGpioTimeout(uint8_t edgesGot, bool isMaster) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_gpio_timeout";
+    appendTs(doc);
+    doc["edges"] = edgesGot;
+    doc["role"] = isMaster ? "master" : "slave";
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncGpioBurstDone(uint8_t edges, bool isMaster) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_gpio_burst_done";
+    appendTs(doc);
+    doc["edges"] = edges;
+    doc["role"] = isMaster ? "master" : "slave";
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncArmStart(uint16_t syncId, uint32_t windowMs, uint32_t listenDelayMs, uint32_t armDeadlineMs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_arm_start";
+    appendTs(doc);
+    doc["sync_id"] = syncId;
+    doc["window_ms"] = windowMs;
+    doc["listen_delay_ms"] = listenDelayMs;
+    doc["arm_deadline_ms"] = armDeadlineMs;
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncArmQueued(uint32_t devAddr, uint16_t syncId) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_arm_queued";
+    appendTs(doc);
+    doc["dev_addr"] = devAddr;
+    doc["sync_id"] = syncId;
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncArmRecv(uint16_t syncId, uint32_t windowMs, uint32_t listenDelayMs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_arm_recv";
+    appendTs(doc);
+    doc["sync_id"] = syncId;
+    doc["window_ms"] = windowMs;
+    doc["listen_delay_ms"] = listenDelayMs;
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncArmedConfirm(uint32_t devAddr, uint16_t syncId, uint32_t confirmed, uint32_t total) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_armed_confirm";
+    appendTs(doc);
+    doc["dev_addr"] = devAddr;
+    doc["sync_id"] = syncId;
+    doc["confirmed"] = confirmed;
+    doc["total"] = total;
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncListenEnter(uint16_t syncId, uint32_t windowMs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_listen_enter";
+    appendTs(doc);
+    doc["sync_id"] = syncId;
+    doc["window_ms"] = windowMs;
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncListenExit(const char* reason) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_listen_exit";
+    appendTs(doc);
+    doc["reason"] = reason != nullptr ? reason : "";
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncTriggerTx(uint16_t syncId, uint64_t tMasterUs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_trigger_tx";
+    appendTs(doc);
+    doc["sync_id"] = syncId;
+    doc["T_master_us"] = static_cast<unsigned long long>(tMasterUs);
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncTimeTx(uint16_t syncId, uint64_t tMasterUs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_time_tx";
+    appendTs(doc);
+    doc["sync_id"] = syncId;
+    doc["T_master_us"] = static_cast<unsigned long long>(tMasterUs);
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncMasterTxDone(uint16_t syncId, uint32_t tUs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_master_tx_done";
+    appendTs(doc);
+    doc["sync_id"] = syncId;
+    doc["t_us"] = tUs;
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncCommit(uint16_t syncId, uint32_t tUs, uint64_t tMasterUs, uint64_t tEdUs, int64_t offsetUs,
+                                uint32_t pathDelayUs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_commit";
+    appendTs(doc);
+    doc["sync_id"] = syncId;
+    doc["t_us"] = tUs;
+    doc["T_master_us"] = static_cast<unsigned long long>(tMasterUs);
+    doc["t_ed_us"] = static_cast<unsigned long long>(tEdUs);
+    doc["offset_us"] = static_cast<long long>(offsetUs);
+    doc["path_delay_us"] = pathDelayUs;
     emitDoc(doc);
 }
 
@@ -383,6 +552,9 @@ void SerialLog::eventHelp() {
     cmds.add("lw set dr [0-5] | lw set txpower [0-7] | lw set nbtrans [1-15]");
     cmds.add("lw provision otaa <deveui16hex>");
     cmds.add("time | time set Y M D h m s");
+    cmds.add("sync arm [window_ms] [listen_delay_ms] [arm_deadline_ms]");
+    cmds.add("sync trigger | sync cancel | sync pathdelay [us]");
+    cmds.add("sync gpio arm [test] | sync gpio fire [once] | sync gpio disarm");
     cmds.add("radio init");
     cmds.add("status");
     cmds.add("role | role master | role slave");

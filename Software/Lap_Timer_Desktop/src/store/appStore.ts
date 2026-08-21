@@ -57,6 +57,12 @@ export type Device = {
   autoJoin?: 0 | 1
   joined?: boolean
   otaaConfigured?: boolean
+  /** Last polled `status` step (e.g. ok). */
+  boardStep?: string
+  /** Last polled `status` hint. */
+  boardHint?: string
+  /** Last polled link_ok. */
+  linkOk?: boolean
 }
 
 export type NdjsonEvent = Record<string, unknown>
@@ -123,7 +129,7 @@ export function displayDeviceTitle(device: Device): string {
 }
 
 type AppState = {
-  view: 'devices' | 'logs' | 'command' | 'settings'
+  view: 'devices' | 'logs' | 'command' | 'settings' | 'timesync'
   devices: Device[]
   events: NdjsonEvent[]
   appSettings: AppSettings
@@ -131,7 +137,7 @@ type AppState = {
   showAddFlow: boolean
   connectedPaths: string[]
   masterDeviceCode: string | null
-  setView: (v: 'devices' | 'logs' | 'command' | 'settings') => void
+  setView: (v: 'devices' | 'logs' | 'command' | 'settings' | 'timesync') => void
   setSelectedDeviceCode: (deviceCode: string | null) => void
   setShowAddFlow: (show: boolean) => void
   setPortStatus: (status: { connected: boolean; path: string; serialNumber?: string }) => void
@@ -247,7 +253,10 @@ function normalizeDevice(raw: Partial<Device> & { deviceCode: string }): Device 
       raw.autoJoin ?? (raw as { joinIntervalMs?: number }).joinIntervalMs ?? 1
     ),
     joined: raw.joined,
-    otaaConfigured: raw.otaaConfigured
+    otaaConfigured: raw.otaaConfigured,
+    boardStep: raw.boardStep,
+    boardHint: raw.boardHint,
+    linkOk: raw.linkOk
   }
 }
 
@@ -343,7 +352,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         devAddr: partial.devAddr,
         autoJoin: partial.autoJoin,
         joined: partial.joined,
-        otaaConfigured: partial.otaaConfigured
+        otaaConfigured: partial.otaaConfigured,
+        boardStep: partial.boardStep,
+        boardHint: partial.boardHint,
+        linkOk: partial.linkOk
       })
     }
 
@@ -382,8 +394,33 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   ingestEvent: (evt) => {
     const evtNameEarly = strField(evt, 'evt')
-    // Polled diagnostic — keep out of event log / activity flash.
+    // Polled diagnostic — keep out of event log / activity flash, but update device card fields.
     if (evtNameEarly === 'status') {
+      const comPath = strField(evt, 'comPath')
+      const eventDeviceCode = strField(evt, 'device_code')
+      let deviceCode = eventDeviceCode
+      if (!deviceCode && comPath) {
+        deviceCode = get().devices.find((d) => d.comPath === comPath)?.deviceCode
+      }
+      if (!deviceCode) {
+        return
+      }
+      const patch: Partial<Device> & { deviceCode: string } = {
+        deviceCode,
+        boardStep: strField(evt, 'step'),
+        boardHint: strField(evt, 'hint'),
+        linkOk: boolField(evt, 'link_ok'),
+        lastSeenSerialMs: Date.now()
+      }
+      const joined = boolField(evt, 'joined')
+      if (joined != null) {
+        patch.joined = joined
+      }
+      const role = strField(evt, 'role')
+      if (role === 'master' || role === 'slave') {
+        patch.role = role
+      }
+      get().upsertDevice(patch)
       return
     }
 

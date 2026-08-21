@@ -40,7 +40,6 @@ export function DeviceCard({ device, connectedPaths, selected, onClick }: Props)
     for (const c of FLASH_CLASSES) {
       el.classList.remove(c)
     }
-    // Restart CSS animation when the same kind fires again
     void el.offsetWidth
     el.classList.add(cls)
 
@@ -98,10 +97,10 @@ export function DeviceCard({ device, connectedPaths, selected, onClick }: Props)
       <div className="status-pills">
         {device.status === 'error' && <span className="status-pill error">Error</span>}
         {device.status === 'needs_init' && <span className="status-pill needs-init">New</span>}
-        {device.status === 'probing' && <span className="status-pill offline">Probing</span>}
-        {device.status === 'ready' && serialOn && <span className="status-pill serial">Serial</span>}
-        {device.status === 'ready' && loraOn && <span className="status-pill lora">LoRa</span>}
-        {device.status === 'ready' && !serialOn && !loraOn && (
+        {device.status === 'probing' && <span className="status-pill needs-init">Probing</span>}
+        {serialOn && <span className="status-pill serial">Serial</span>}
+        {loraOn && <span className="status-pill lora">LoRa</span>}
+        {!serialOn && !loraOn && device.status !== 'error' && (
           <span className="status-pill offline">Offline</span>
         )}
       </div>

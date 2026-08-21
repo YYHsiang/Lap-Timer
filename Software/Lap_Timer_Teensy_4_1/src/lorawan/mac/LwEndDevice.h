@@ -76,8 +76,8 @@ class LwEndDevice {
      */
     void poll();
 
-    /** True while TX pending or RX window open (skip idle SPI probe). */
-    bool isRadioBusy() const { return txPending_ || awaitingRx_; }
+    /** True while TX pending, RX window open, or sync continuous RX (skip idle SPI probe). */
+    bool isRadioBusy() const;
 
     bool isJoined() const { return session_.active; }
     State state() const { return state_; }

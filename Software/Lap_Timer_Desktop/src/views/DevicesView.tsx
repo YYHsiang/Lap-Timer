@@ -1,8 +1,8 @@
 import { OtaaSetupSheet } from '@/components/OtaaSetupSheet'
 import { DeviceSettingsSheet } from '@/components/DeviceSettingsSheet'
 import { useAppStore, displayDeviceTitle, provisionalDeviceCode } from '@/store/appStore'
-import { queryBoard } from '@/lib/serialQuery'
-import { useState } from 'react'
+import { queryBoard, queryStatus } from '@/lib/serialQuery'
+import { useEffect, useState } from 'react'
 import { DeviceCard } from '@/components/DeviceCard'
 import { DeviceDetailSheet } from '@/components/DeviceDetailSheet'
 import { InitializeDeviceSheet } from '@/components/InitializeDeviceSheet'
@@ -49,6 +49,7 @@ export function DevicesView() {
 
   const [showOtaa, setShowOtaa] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [reconnecting, setReconnecting] = useState(false)
 
   const selected = devices.find((d) => d.deviceCode === selectedDeviceCode)
 
@@ -56,11 +57,107 @@ export function DevicesView() {
   const slaveDevices = devices.filter((d) => d.role === 'slave')
   const otherDevices = devices.filter((d) => d.role !== 'master' && d.role !== 'slave')
 
+  // Background status poll for card badges (ingestEvent patches boardStep/hint).
+  useEffect(() => {
+    let cancelled = false
+    let inFlight = false
+
+    const tick = async () => {
+      if (cancelled || inFlight) {
+        return
+      }
+      const targets = useAppStore
+        .getState()
+        .devices.filter(
+          (d) =>
+            d.status === 'ready' &&
+            d.comPath &&
+            useAppStore.getState().connectedPaths.includes(d.comPath)
+        )
+      if (targets.length === 0) {
+        return
+      }
+      inFlight = true
+      try {
+        for (const d of targets) {
+          if (cancelled || !d.comPath) {
+            break
+          }
+          try {
+            await queryStatus(d.comPath)
+          } catch {
+            // Keep last snapshot; next interval retries.
+          }
+        }
+      } finally {
+        inFlight = false
+      }
+    }
+
+    void tick()
+    const id = window.setInterval(() => {
+      void tick()
+    }, 4000)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+    }
+  }, [])
+
   const sendCmdToSelected = async (cmd: string) => {
     if (!selected?.comPath || !connectedPaths.includes(selected.comPath)) {
       return
     }
     await window.lapTimer.serial.writeLine(selected.comPath, cmd)
+  }
+
+  const openAndProbePath = async (
+    comPath: string,
+    serialNumber?: string
+  ): Promise<'ok' | 'needs_init' | 'fail'> => {
+    const openRes = await window.lapTimer.serial.open(comPath)
+    if (!openRes.ok) {
+      return 'fail'
+    }
+    try {
+      const board = await queryBoard(comPath)
+      removeDevicesByComPath(comPath)
+      if (!board.initialized) {
+        const code = provisionalDeviceCode('needs_init', comPath)
+        upsertDevice({
+          deviceCode: code,
+          role: board.role,
+          initialized: false,
+          status: 'needs_init',
+          comPath,
+          serialNumber,
+          serialConnected: true,
+          lastSeenSerialMs: Date.now()
+        })
+        return 'needs_init'
+      }
+      upsertDevice({
+        deviceCode: board.deviceCode,
+        role: board.role,
+        initialized: board.initialized,
+        status: 'ready',
+        comPath,
+        serialNumber,
+        serialConnected: true,
+        lastSeenSerialMs: Date.now(),
+        uid64: board.uid64,
+        devEui: board.devEui,
+        appEui: board.appEui,
+        autoJoin: board.autoJoin,
+        joined: board.joined,
+        devAddr: board.devAddr
+      })
+      return 'ok'
+    } catch {
+      await window.lapTimer.serial.close(comPath)
+      return 'fail'
+    }
   }
 
   const toggleSerial = async () => {
@@ -76,49 +173,31 @@ export function DevicesView() {
     }
 
     try {
-      const openRes = await window.lapTimer.serial.open(selected.comPath)
-      if (!openRes.ok) {
-        alert(openRes.error ?? 'Reconnect failed')
-        return
-      }
-
-      const board = await queryBoard(selected.comPath)
-      removeDevicesByComPath(selected.comPath)
-      if (!board.initialized) {
-        const code = provisionalDeviceCode('needs_init', selected.comPath)
+      const result = await openAndProbePath(selected.comPath, selected.serialNumber)
+      if (result === 'fail') {
+        const code = provisionalDeviceCode('error', selected.comPath)
+        removeDevicesByComPath(selected.comPath)
         upsertDevice({
           deviceCode: code,
-          role: board.role,
-          initialized: false,
-          status: 'needs_init',
           comPath: selected.comPath,
           serialNumber: selected.serialNumber,
-          serialConnected: true,
+          status: 'error',
+          probeError: 'Not a Teensy / no response',
+          serialConnected: false,
           lastSeenSerialMs: Date.now()
         })
-        await persistDevices()
         setSelectedDeviceCode(code)
-        return
+      } else if (result === 'needs_init') {
+        setSelectedDeviceCode(provisionalDeviceCode('needs_init', selected.comPath))
+      } else {
+        const boardCode = useAppStore
+          .getState()
+          .devices.find((d) => d.comPath === selected.comPath && d.status === 'ready')?.deviceCode
+        if (boardCode) {
+          setSelectedDeviceCode(boardCode)
+        }
       }
-
-      upsertDevice({
-        deviceCode: board.deviceCode,
-        role: board.role,
-        initialized: board.initialized,
-        status: 'ready',
-        comPath: selected.comPath,
-        serialNumber: selected.serialNumber,
-        serialConnected: true,
-        lastSeenSerialMs: Date.now(),
-        uid64: board.uid64,
-        devEui: board.devEui,
-        appEui: board.appEui,
-        autoJoin: board.autoJoin,
-        joined: board.joined,
-        devAddr: board.devAddr
-      })
       await persistDevices()
-      setSelectedDeviceCode(board.deviceCode)
     } catch (error) {
       removeDevicesByComPath(selected.comPath)
       const code = provisionalDeviceCode('error', selected.comPath)
@@ -133,6 +212,40 @@ export function DevicesView() {
       })
       await persistDevices()
       setSelectedDeviceCode(code)
+    }
+  }
+
+  const reconnectAll = async () => {
+    if (reconnecting) {
+      return
+    }
+    setReconnecting(true)
+    let opened = 0
+    let failed = 0
+    try {
+      const ports = await window.lapTimer.serial.list()
+      const connected = new Set(useAppStore.getState().connectedPaths)
+      for (const port of ports) {
+        const path = port.path
+        if (!path || connected.has(path)) {
+          continue
+        }
+        const result = await openAndProbePath(path, port.serialNumber)
+        if (result === 'fail') {
+          failed += 1
+        } else {
+          opened += 1
+          connected.add(path)
+        }
+      }
+      await persistDevices()
+      if (failed > 0 && opened === 0) {
+        alert(`Reconnect all: no Teensy found (${failed} port(s) skipped).`)
+      } else if (failed > 0) {
+        alert(`Reconnect all: ${opened} connected, ${failed} skipped (non-Teensy or busy).`)
+      }
+    } finally {
+      setReconnecting(false)
     }
   }
 
@@ -197,22 +310,32 @@ export function DevicesView() {
     setSelectedDeviceCode(null)
   }
 
+  const toolbar = (
+    <div className="devices-toolbar">
+      <button type="button" className="primary" onClick={() => setShowAddFlow(true)}>
+        Add device
+      </button>
+      <button
+        type="button"
+        className="ghost"
+        disabled={reconnecting}
+        onClick={() => void reconnectAll()}
+      >
+        {reconnecting ? 'Reconnecting…' : 'Reconnect all'}
+      </button>
+    </div>
+  )
+
   return (
     <>
       {devices.length === 0 ? (
         <div className="empty-state">
           <p>No devices yet</p>
-          <button type="button" className="primary" onClick={() => setShowAddFlow(true)}>
-            Add device
-          </button>
+          {toolbar}
         </div>
       ) : (
         <>
-          <div style={{ marginBottom: 20 }}>
-            <button type="button" className="primary" onClick={() => setShowAddFlow(true)}>
-              Add device
-            </button>
-          </div>
+          {toolbar}
           <div className="device-layout">
             <div className="device-column-master">
               {masterDevices.map((d) => (

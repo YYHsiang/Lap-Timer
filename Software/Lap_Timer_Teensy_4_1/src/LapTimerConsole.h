@@ -33,6 +33,7 @@ class LapTimerConsole {
     void tryLwAutoJoin_(char* args);
     void tryLwSet_(char* args);
     void tryLwProvisionOtaa_(char* args);
+    void trySync_(char* args);
     static char* skipSpaces_(char* s);
     static bool lineStartsWith_(const char* line, const char* prefix);
     static bool parseHexByte_(const char*& p, uint8_t& out);

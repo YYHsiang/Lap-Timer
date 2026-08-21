@@ -6,6 +6,7 @@
 #include "SdLog.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
+#include "SyncGpioLab.h"
 #include "lorawan/LwStack.h"
 
 LapTimer LT;
@@ -26,16 +27,19 @@ void threadRadio(void* /*arg*/) {
                 (void)LwStack::instance().reinitRadio();
                 LwStack::instance().phy().setDio1Action(onRadioDio1);
             }
+            SyncGpioLab::begin();
         }
 
         LT.pollRadioInitAutoRetry();
 
         RadioCommands::drainAll();
         LwStack::instance().poll();
+        SyncGpioLab::poll();
         LT.pollRadioHealth();
         threads.yield();
     }
 }
+
 
 void threadSerial(void* /*arg*/) {
     for (;;) {
@@ -61,6 +65,7 @@ void setup() {
     SerialLog::begin();
     SettingsStore::emitBootEvents();
     SdLog::begin();
+    SyncGpioLab::begin();
 
     LT.init();
     LT.setDio1Action(onRadioDio1);

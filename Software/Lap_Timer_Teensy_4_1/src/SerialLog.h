@@ -56,8 +56,24 @@ class SerialLog {
 
     static void eventClockSetOk();
     static void eventClockSetFail();
-    static void eventTime(const char* ts24);
+    static void eventTime(const char* tsMs, const char* tsUs = nullptr);
     static void eventTimeError();
+
+    static void eventSyncGpioEdge(uint32_t tUs, bool isMaster);
+    static void eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster);
+    static void eventSyncGpioTimeout(uint8_t edgesGot, bool isMaster);
+    static void eventSyncGpioBurstDone(uint8_t edges, bool isMaster);
+    static void eventSyncArmStart(uint16_t syncId, uint32_t windowMs, uint32_t listenDelayMs, uint32_t armDeadlineMs);
+    static void eventSyncArmQueued(uint32_t devAddr, uint16_t syncId);
+    static void eventSyncArmRecv(uint16_t syncId, uint32_t windowMs, uint32_t listenDelayMs);
+    static void eventSyncArmedConfirm(uint32_t devAddr, uint16_t syncId, uint32_t confirmed, uint32_t total);
+    static void eventSyncListenEnter(uint16_t syncId, uint32_t windowMs);
+    static void eventSyncListenExit(const char* reason);
+    static void eventSyncTriggerTx(uint16_t syncId, uint64_t tMasterUs);
+    static void eventSyncTimeTx(uint16_t syncId, uint64_t tMasterUs);
+    static void eventSyncMasterTxDone(uint16_t syncId, uint32_t tUs);
+    static void eventSyncCommit(uint16_t syncId, uint32_t tUs, uint64_t tMasterUs, uint64_t tEdUs, int64_t offsetUs,
+                                uint32_t pathDelayUs);
 
     static void eventHelp();
 

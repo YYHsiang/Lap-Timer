@@ -74,6 +74,20 @@ class LwPhy {
      */
     uint32_t estimateAirtimeMs(size_t payloadLen, uint8_t dataRate) const;
 
+    /**
+     * Proprietary sync pulse only: SF5 / 125 kHz / implicit header (4 B) / CRC on.
+     * Keeps current frequency. Call restoreNormal() after the pulse.
+     */
+    int16_t configureSyncPulse();
+
+    /** Restore explicit header + regional DR after configureSyncPulse(). */
+    int16_t restoreNormal(uint8_t dataRate);
+
+    /** Airtime estimate for sync pulse (SF5 / 125 kHz / implicit). */
+    uint32_t estimateSyncPulseAirtimeMs(size_t payloadLen) const;
+
+    bool syncPulseMode() const { return syncPulseMode_; }
+
     LwRegion::Band band() const { return band_; }
     uint8_t currentDr() const { return currentDr_; }
     uint32_t currentFreqHz() const { return currentFreqHz_; }
@@ -81,10 +95,12 @@ class LwPhy {
   private:
     void configureExternalRfSwitch_();
     static uint32_t rxTimeoutRawFromMs_(uint16_t ms);
+    uint32_t estimateAirtimeMs_(size_t payloadLen, uint8_t sf, float bwKhz, bool implicitHeader) const;
 
     Module* module_;
     SX1262 radio_;
     bool ready_;
+    bool syncPulseMode_;
     LwRegion::Band band_;
     uint8_t currentDr_;
     uint32_t currentFreqHz_;

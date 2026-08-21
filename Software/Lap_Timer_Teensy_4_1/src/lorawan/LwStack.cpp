@@ -4,6 +4,7 @@
 #include "SerialLog.h"
 #include "mac/LwLinkProbe.h"
 #include "mac/LwJoinRetry.h"
+#include "mac/LwTimeSync.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -97,6 +98,7 @@ bool LwStack::begin() {
     ed_.begin(&phy_, plan_);
     ns_.begin(&phy_, plan_);
     applyCredentials_();
+    LwTimeSync::begin();
     if (SettingsStore::isMaster()) {
         ns_.startListening();
     }
@@ -178,8 +180,10 @@ void LwStack::poll() {
     }
     if (SettingsStore::isMaster()) {
         ns_.poll();
+        LwTimeSync::pollMaster(ns_, phy_);
     } else {
         ed_.poll();
+        LwTimeSync::pollEd(ed_, phy_);
         LwJoinRetry::pollSlave(ed_);
         LwLinkProbe::pollSlave(ed_);
         if (ed_.isJoined()) {

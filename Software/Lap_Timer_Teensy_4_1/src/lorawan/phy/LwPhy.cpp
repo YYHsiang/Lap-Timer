@@ -6,6 +6,7 @@ LwPhy::LwPhy()
     : module_(new Module(LwPhyConfig::kPinNss, LwPhyConfig::kPinDio1, LwPhyConfig::kPinNrst, LwPhyConfig::kPinBusy)),
       radio_(module_),
       ready_(false),
+      syncPulseMode_(false),
       band_(LwRegion::Band::AS923),
       currentDr_(5),
       currentFreqHz_(923200000UL),
@@ -182,24 +183,67 @@ float LwPhy::getSnr() {
  * Estimate LoRa airtime in ms for symbol-count planning of RX windows.
  * Ref: LoRaWAN TS001-1.0.3 §3 Physical layer / Semtech LoRa modem design guide
  */
+uint32_t LwPhy::estimateAirtimeMs_(size_t payloadLen, uint8_t sf, float bwKhz, bool implicitHeader) const {
+    const float bw = bwKhz * 1000.0f;
+    const float sfF = static_cast<float>(sf);
+    const float tSym = powf(2.0f, sfF) / bw;
+    const float tPreamble = (LwPhyConfig::kPreambleLength + 4.25f) * tSym;
+    const bool lowDrOptimize = (sf >= 11);
+    const float de = lowDrOptimize ? 1.0f : 0.0f;
+    const float cr = 1.0f; // 4/5 → numerator 1 in Semtech formula (CR=1)
+    const float ih = implicitHeader ? 1.0f : 0.0f;
+    float payloadSymbNb =
+        8.0f +
+        fmaxf(ceilf((8.0f * static_cast<float>(payloadLen) - 4.0f * sfF + 28.0f + 16.0f - 20.0f * ih) /
+                    (4.0f * (sfF - 2.0f * de))) *
+                  (cr + 4.0f),
+              0.0f);
+    const float tPayload = payloadSymbNb * tSym;
+    return static_cast<uint32_t>((tPreamble + tPayload) * 1000.0f + 0.5f);
+}
+
 uint32_t LwPhy::estimateAirtimeMs(size_t payloadLen, uint8_t dataRate) const {
     LwRegion::DataRate dr;
     if (!LwRegion::dataRateParams(band_, dataRate, dr)) {
         return 0;
     }
-    const float bw = dr.bwKhz * 1000.0f;
-    const float sf = static_cast<float>(dr.sf);
-    const float tSym = powf(2.0f, sf) / bw;
-    const float tPreamble = (LwPhyConfig::kPreambleLength + 4.25f) * tSym;
-    const bool lowDrOptimize = (dr.sf >= 11);
-    const float de = lowDrOptimize ? 1.0f : 0.0f;
-    const float cr = 1.0f; // 4/5 → numerator 1 in Semtech formula (CR=1)
-    float payloadSymbNb =
-        8.0f +
-        fmaxf(ceilf((8.0f * static_cast<float>(payloadLen) - 4.0f * sf + 28.0f + 16.0f - 20.0f * 0.0f) /
-                    (4.0f * (sf - 2.0f * de))) *
-                  (cr + 4.0f),
-              0.0f);
-    const float tPayload = payloadSymbNb * tSym;
-    return static_cast<uint32_t>((tPreamble + tPayload) * 1000.0f + 0.5f);
+    return estimateAirtimeMs_(payloadLen, dr.sf, dr.bwKhz, false);
+}
+
+uint32_t LwPhy::estimateSyncPulseAirtimeMs(size_t payloadLen) const {
+    return estimateAirtimeMs_(payloadLen, 5, 125.0f, true);
+}
+
+int16_t LwPhy::configureSyncPulse() {
+    if (!ready_) {
+        return RADIOLIB_ERR_WRONG_MODEM;
+    }
+    int16_t state = radio_.setFrequency(currentFreqHz_ / 1000000.0f);
+    if (state != RADIOLIB_ERR_NONE) {
+        return state;
+    }
+    state = radio_.setBandwidth(125.0f);
+    if (state != RADIOLIB_ERR_NONE) {
+        return state;
+    }
+    state = radio_.setSpreadingFactor(5);
+    if (state != RADIOLIB_ERR_NONE) {
+        return state;
+    }
+    state = radio_.implicitHeader(4);
+    if (state != RADIOLIB_ERR_NONE) {
+        return state;
+    }
+    state = radio_.setCRC(2);
+    if (state != RADIOLIB_ERR_NONE) {
+        return state;
+    }
+    syncPulseMode_ = true;
+    return RADIOLIB_ERR_NONE;
+}
+
+int16_t LwPhy::restoreNormal(uint8_t dataRate) {
+    (void)radio_.explicitHeader();
+    syncPulseMode_ = false;
+    return configureChannel(currentFreqHz_, dataRate);
 }

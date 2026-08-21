@@ -5,6 +5,7 @@
 #include "LwJoinRetry.h"
 #include "LwLinkProbe.h"
 #include "LwMacCommands.h"
+#include "LwTimeSync.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
 #include "../LwStack.h"
@@ -29,6 +30,10 @@ void LwEndDevice::begin(LwPhy* phy, const LwRegion::Plan& plan) {
     syncUlChannelIndex_();
     state_ = State::Idle;
     classA_.reset();
+}
+
+bool LwEndDevice::isRadioBusy() const {
+    return txPending_ || awaitingRx_ || LwTimeSync::edSyncListening();
 }
 
 /**
@@ -287,11 +292,18 @@ LwMac::Status LwEndDevice::sendUplinkInternal_(const uint8_t* payload, size_t le
 }
 
 void LwEndDevice::onRadioIrq() {
+    LwTimeSync::onRadioIrqEdge();
     irqFlag_ = true;
 }
 
 void LwEndDevice::handleTxDone_() {
     txPending_ = false;
+    if (LwTimeSync::edSuppressClassA()) {
+        state_ = State::Ready;
+        awaitingRx_ = false;
+        LwTimeSync::onEdTxDone(*this);
+        return;
+    }
     uint32_t now = millis();
     classA_.armAfterUplink(now, session_, plan_, lastUplinkFreq_, lastUplinkDr_, windowKind_);
     if (windowKind_ == LwClassA::WindowKind::JoinAccept) {
@@ -300,6 +312,7 @@ void LwEndDevice::handleTxDone_() {
         state_ = State::UplinkWindows;
     }
     awaitingRx_ = false;
+    LwTimeSync::onEdTxDone(*this);
 }
 
 void LwEndDevice::openCurrentWindow_() {
@@ -377,6 +390,9 @@ void LwEndDevice::processDownlinkPhy_(uint8_t* phy, size_t len) {
         }
         memcpy(lastDl_, df.frmPayload, lastDlLen_);
         lastDlPort_ = df.fPort;
+        if (df.fPort == LwTimeSync::kFPort) {
+            LwTimeSync::onEdSyncDownlink(*this, df.frmPayload, df.frmPayloadLen);
+        }
     }
 
     float rssi = phy_->getRssi();
@@ -415,6 +431,14 @@ void LwEndDevice::handleRxDone_() {
 }
 
 void LwEndDevice::poll() {
+    if (LwTimeSync::edSyncListening()) {
+        if (irqFlag_) {
+            irqFlag_ = false;
+            LwTimeSync::onEdSyncRxDone(*this, *phy_);
+        }
+        return;
+    }
+
     if (irqFlag_) {
         irqFlag_ = false;
         if (txPending_) {

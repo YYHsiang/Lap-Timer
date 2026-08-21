@@ -3,9 +3,10 @@
 #include "LwEndDevice.h"
 #include "LwJoinRetry.h"
 #include "LwMacCommands.h"
+#include "LwTimeSync.h"
 #include "../phy/LwPhy.h"
-#include "../../SerialLog.h"
-#include "../../SettingsStore.h"
+#include "SerialLog.h"
+#include "SettingsStore.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -133,6 +134,9 @@ void onDownlinkMetrics(float rssiDbm, float snr, bool linkCheckAns, uint8_t marg
  */
 void pollSlave(LwEndDevice& ed) {
     if (!ed.isJoined()) {
+        return;
+    }
+    if (LwTimeSync::edSyncListening() || LwTimeSync::edSuppressClassA()) {
         return;
     }
     if (ed.state() != LwEndDevice::State::Ready) {
