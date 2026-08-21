@@ -11,12 +11,28 @@
 #include <Arduino.h>
 #include <string.h>
 
+void LwNetworkServer::clearDevices_() {
+    while (devicesHead_ != nullptr) {
+        DeviceSlot* next = devicesHead_->next;
+        delete devicesHead_;
+        devicesHead_ = next;
+    }
+}
+
+void LwNetworkServer::clearPendingDl_(DeviceSlot& s) {
+    s.hasPendingDl = false;
+    s.pendingPort = 1;
+    s.pendingLen = 0;
+    s.pendingFOptsLen = 0;
+    s.pendingConfirmed = false;
+    s.dlArmed = false;
+    s.dlWindow = 0;
+}
+
 void LwNetworkServer::begin(LwPhy* phy, const LwRegion::Plan& plan) {
     phy_ = phy;
     plan_ = plan;
-    for (size_t i = 0; i < kMaxDevices; i++) {
-        devices_[i] = DeviceSlot{};
-    }
+    clearDevices_();
     listening_ = false;
     txPending_ = false;
 }
@@ -93,37 +109,38 @@ void LwNetworkServer::queueLinkAdrReq_(DeviceSlot& s) {
 }
 
 void LwNetworkServer::requestLinkAdrAll() {
-    for (size_t i = 0; i < kMaxDevices; i++) {
-        if (devices_[i].used && devices_[i].session.active) {
-            devices_[i].needLinkAdr = true;
+    for (DeviceSlot* s = devicesHead_; s != nullptr; s = s->next) {
+        if (s->used && s->session.active) {
+            s->needLinkAdr = true;
         }
     }
 }
 
 LwNetworkServer::DeviceSlot* LwNetworkServer::allocSlot_() {
-    for (size_t i = 0; i < kMaxDevices; i++) {
-        if (!devices_[i].used) {
-            devices_[i] = DeviceSlot{};
-            devices_[i].used = true;
-            return &devices_[i];
-        }
+    DeviceSlot* s = new DeviceSlot();
+    if (s == nullptr) {
+        SerialLog::eventMsg("lw_ns_oom", "device_slot");
+        return nullptr;
     }
-    return nullptr;
+    s->used = true;
+    s->next = devicesHead_;
+    devicesHead_ = s;
+    return s;
 }
 
 LwNetworkServer::DeviceSlot* LwNetworkServer::findByDevEui_(const uint8_t devEui[8]) {
-    for (size_t i = 0; i < kMaxDevices; i++) {
-        if (devices_[i].used && memcmp(devices_[i].devEui, devEui, 8) == 0) {
-            return &devices_[i];
+    for (DeviceSlot* s = devicesHead_; s != nullptr; s = s->next) {
+        if (s->used && memcmp(s->devEui, devEui, 8) == 0) {
+            return s;
         }
     }
     return nullptr;
 }
 
 LwNetworkServer::DeviceSlot* LwNetworkServer::findByDevAddr_(uint32_t addr) {
-    for (size_t i = 0; i < kMaxDevices; i++) {
-        if (devices_[i].used && devices_[i].session.active && devices_[i].session.devAddr == addr) {
-            return &devices_[i];
+    for (DeviceSlot* s = devicesHead_; s != nullptr; s = s->next) {
+        if (s->used && s->session.active && s->session.devAddr == addr) {
+            return s;
         }
     }
     return nullptr;
@@ -249,32 +266,33 @@ void LwNetworkServer::handleJoinRequest_(const uint8_t* phy, size_t len, uint32_
     if (s == nullptr) {
         // Private lab: auto-provision if JoinEUI+AppKey match an existing template slot.
         // Ref: LoRaWAN TS001-1.0.3 §6.2.2 OTAA
-        for (size_t i = 0; i < kMaxDevices; i++) {
-            if (!devices_[i].used) {
+        DeviceSlot* templateSlot = nullptr;
+        for (DeviceSlot* t = devicesHead_; t != nullptr; t = t->next) {
+            if (!t->used) {
                 continue;
             }
-            if (memcmp(devices_[i].joinEui, jr.joinEui, 8) != 0) {
+            if (memcmp(t->joinEui, jr.joinEui, 8) != 0) {
                 continue;
             }
             uint8_t expect[4];
-            LwCrypto::computeJoinRequestMic(devices_[i].appKey, phy, 19, expect);
+            LwCrypto::computeJoinRequestMic(t->appKey, phy, 19, expect);
             if (memcmp(expect, mic, 4) != 0) {
                 continue;
             }
-            s = allocSlot_();
-            if (s == nullptr) {
-                // Reuse template slot identity but bind this DevEUI
-                s = &devices_[i];
-            }
-            memcpy(s->joinEui, devices_[i].joinEui, 8);
-            memcpy(s->devEui, jr.devEui, 8);
-            memcpy(s->appKey, devices_[i].appKey, 16);
-            s->used = true;
+            templateSlot = t;
             break;
         }
-    }
-    if (s == nullptr) {
-        return;
+        if (templateSlot == nullptr) {
+            return;
+        }
+        s = allocSlot_();
+        if (s == nullptr) {
+            return; // OOM — do not overwrite template DevEUI
+        }
+        memcpy(s->joinEui, templateSlot->joinEui, 8);
+        memcpy(s->devEui, jr.devEui, 8);
+        memcpy(s->appKey, templateSlot->appKey, 16);
+        s->used = true;
     }
     if (memcmp(s->joinEui, jr.joinEui, 8) != 0) {
         return;
@@ -400,12 +418,12 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
     }
 
     if (s->hasPendingDl || s->pendingFOptsLen > 0 || df.mtype == LwMac::MType::ConfirmedDataUp) {
-        dlDevice_ = s;
-        dlUplinkDoneMs_ = millis();
-        dlUplinkFreq_ = phy_->currentFreqHz();
-        dlUplinkDr_ = phy_->currentDr();
-        dlArmed_ = true;
-        dlWindow_ = 0;
+        // Per-device arm — does not overwrite another device's Class A window.
+        s->dlArmed = true;
+        s->dlUplinkDoneMs = millis();
+        s->dlUplinkFreq = phy_->currentFreqHz();
+        s->dlUplinkDr = phy_->currentDr();
+        s->dlWindow = 0;
         if (!s->hasPendingDl && s->pendingFOptsLen == 0 && df.mtype == LwMac::MType::ConfirmedDataUp) {
             s->hasPendingDl = true;
             s->pendingLen = 0;
@@ -442,22 +460,98 @@ void LwNetworkServer::handleRx_() {
     }
 }
 
+bool LwNetworkServer::joinAcceptBlocksDl_(uint32_t now) const {
+    for (DeviceSlot* s = devicesHead_; s != nullptr; s = s->next) {
+        if (!s->used || !s->joinPending) {
+            continue;
+        }
+        const uint32_t delay =
+            (s->jaAttempt == 0) ? plan_.joinAcceptDelay1Ms : plan_.joinAcceptDelay2Ms;
+        const uint32_t target = s->joinRxDoneMs + delay;
+        // Due soon or already due — let pollJoinAcceptTx_ own the radio.
+        if (static_cast<int32_t>(target - now) <= kJoinAcceptBlockLeadMs) {
+            return true;
+        }
+    }
+    return false;
+}
+
+LwNetworkServer::DeviceSlot* LwNetworkServer::nextDueDownlink_(uint32_t now) {
+    DeviceSlot* best = nullptr;
+    uint32_t bestTarget = 0;
+
+    for (DeviceSlot* s = devicesHead_; s != nullptr; s = s->next) {
+        if (!s->used || !s->dlArmed) {
+            continue;
+        }
+        uint32_t delay1 = static_cast<uint32_t>(s->session.receiveDelay1Sec) * 1000UL;
+        if (delay1 == 0) {
+            delay1 = plan_.receiveDelay1Ms;
+        }
+
+        // Missed RX1 while radio served Join-accept / another DL → try RX2.
+        if (s->dlWindow == 0) {
+            const uint32_t rx1Target = s->dlUplinkDoneMs + delay1;
+            if (static_cast<int32_t>(now - rx1Target) > kDlRx1LateMs) {
+                s->dlWindow = 1;
+            }
+        }
+
+        const uint32_t target = s->dlUplinkDoneMs + ((s->dlWindow == 0) ? delay1 : (delay1 + 1000UL));
+
+        // Overdue RX2 — drop cleanly.
+        if (s->dlWindow == 1 && static_cast<int32_t>(now - target) > kDlRx1LateMs) {
+            clearPendingDl_(*s);
+            continue;
+        }
+
+        if (static_cast<int32_t>(now - target) < 0) {
+            continue; // not due yet
+        }
+
+        if (best == nullptr || static_cast<int32_t>(target - bestTarget) < 0) {
+            best = s;
+            bestTarget = target;
+        }
+    }
+    return best;
+}
+
 /**
  * Transmit Join-accept at JOIN_ACCEPT_DELAY1 then DELAY2 if needed.
  * Ref: LoRaWAN TS001-1.0.3 §6.2.5 / §3.3.1
  */
 void LwNetworkServer::pollJoinAcceptTx_() {
-    for (size_t i = 0; i < kMaxDevices; i++) {
-        DeviceSlot& s = devices_[i];
-        if (!s.used || !s.joinPending || txPending_) {
+    if (txPending_) {
+        return;
+    }
+    for (DeviceSlot* sp = devicesHead_; sp != nullptr; sp = sp->next) {
+        DeviceSlot& s = *sp;
+        if (!s.used || !s.joinPending) {
             continue;
         }
         uint32_t now = millis();
+
+        // If DELAY1 already late because radio was busy, advance to DELAY2.
+        if (s.jaAttempt == 0) {
+            const uint32_t rx1Target = s.joinRxDoneMs + plan_.joinAcceptDelay1Ms;
+            if (static_cast<int32_t>(now - rx1Target) > kJoinAcceptLateMs) {
+                s.jaAttempt = 1;
+            }
+        }
+
         uint32_t target =
             s.joinRxDoneMs + ((s.jaAttempt == 0) ? plan_.joinAcceptDelay1Ms : plan_.joinAcceptDelay2Ms);
         if (static_cast<int32_t>(now - target) < 0) {
             continue;
         }
+
+        // DELAY2 also late — give up.
+        if (s.jaAttempt == 1 && static_cast<int32_t>(now - target) > kJoinAcceptLateMs) {
+            s.joinPending = false;
+            continue;
+        }
+
         uint32_t freq = (s.jaAttempt == 0) ? s.joinUplinkFreq : operatingFreqHz_();
         uint8_t dr = (s.jaAttempt == 0) ? s.joinUplinkDr : plan_.rx2Dr;
         (void)phy_->standby();
@@ -486,23 +580,22 @@ void LwNetworkServer::pollJoinAcceptTx_() {
  * Ref: LoRaWAN TS001-1.0.3 §4.3.1 Frame header (ACK)
  */
 void LwNetworkServer::pollDownlinkTx_() {
-    if (!dlArmed_ || dlDevice_ == nullptr || txPending_) {
+    if (txPending_) {
         return;
     }
-    DeviceSlot* s = dlDevice_;
-    uint32_t delay1 = static_cast<uint32_t>(s->session.receiveDelay1Sec) * 1000UL;
-    if (delay1 == 0) {
-        delay1 = plan_.receiveDelay1Ms;
+    const uint32_t now = millis();
+    if (joinAcceptBlocksDl_(now)) {
+        return;
     }
-    uint32_t target = dlUplinkDoneMs_ + ((dlWindow_ == 0) ? delay1 : (delay1 + 1000UL));
-    uint32_t now = millis();
-    if (static_cast<int32_t>(now - target) < 0) {
+    DeviceSlot* s = nextDueDownlink_(now);
+    if (s == nullptr) {
         return;
     }
 
-    uint32_t freq = (dlWindow_ == 0) ? dlUplinkFreq_ : (s->session.rx2FreqHz ? s->session.rx2FreqHz : operatingFreqHz_());
-    uint8_t dr = (dlWindow_ == 0) ? LwRegion::rx1DataRate(s->session.band, dlUplinkDr_, s->session.rx1DrOffset)
-                                  : s->session.rx2Dr;
+    uint32_t freq =
+        (s->dlWindow == 0) ? s->dlUplinkFreq : (s->session.rx2FreqHz ? s->session.rx2FreqHz : operatingFreqHz_());
+    uint8_t dr = (s->dlWindow == 0) ? LwRegion::rx1DataRate(s->session.band, s->dlUplinkDr, s->session.rx1DrOffset)
+                                    : s->session.rx2Dr;
 
     LwFrame::DataFrame frame{};
     bool ackOnly = (s->pendingPort == 0xFF);
@@ -554,9 +647,7 @@ void LwNetworkServer::pollDownlinkTx_() {
     uint32_t fCnt = s->session.fCntDown;
     if (LwFrame::buildData(s->session.nwkSKey, s->session.appSKey, fCnt, frame, phyBuf, sizeof(phyBuf), phyLen) !=
         LwMac::Status::Ok) {
-        dlArmed_ = false;
-        s->hasPendingDl = false;
-        s->pendingFOptsLen = 0;
+        clearPendingDl_(*s);
         return;
     }
 
@@ -568,16 +659,11 @@ void LwNetworkServer::pollDownlinkTx_() {
         txPending_ = true;
         listening_ = false;
         s->session.fCntDown = fCnt + 1;
-        s->hasPendingDl = false;
-        s->pendingPort = 1;
-        s->pendingLen = 0;
-        s->pendingFOptsLen = 0;
-        dlArmed_ = false;
-        dlDevice_ = nullptr;
-    } else if (dlWindow_ == 0) {
-        dlWindow_ = 1; // try RX2
+        clearPendingDl_(*s);
+    } else if (s->dlWindow == 0) {
+        s->dlWindow = 1; // try RX2
     } else {
-        dlArmed_ = false;
+        clearPendingDl_(*s);
         startListen_();
     }
 }

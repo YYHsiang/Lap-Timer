@@ -37,7 +37,7 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Private single-radio mode (current):** One SX1262 Master is half-duplex and listens on **one** AS923 frequency selected by Settings / `lw_ul_channel` (**923.2** or **923.4** MHz). RX2 is overridden to that same frequency (not strict AS923 RX2=923.2-only). After join, Master sends **LinkADRReq** with a single-bit ChMask plus configured DataRate / TXPower / NbTrans so the ED TX stays on that channel. This intentionally may disable one AS923 default channel — lab/track use, not public-network compliance.
 
-**Multi-slave:** NS holds up to **`kMaxDevices = 4`** OTAA/ABP slots. All slaves share the same single-channel, half-duplex radio. The Master arms **one** global Class A downlink window at a time (`dlArmed_` / `dlDevice_`); a second slave’s uplink that needs Join-Accept or LinkCheckAns can overwrite or delay the first device’s pending window. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s) so concurrent JoinRequests are less likely to collide. Prefer staggering power-on / rejoin when bringing up several slaves.
+**Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
@@ -181,13 +181,13 @@ Reinit on SPI fault re-runs `LwStack::reinitRadio()` / `radio_init` attempts and
 
 | Piece | Behavior |
 |-------|----------|
-| Capacity | `LwNetworkServer::kMaxDevices = 4` device slots |
-| Provision | OTAA auto-provision if JoinEUI+AppKey MIC matches a template slot; or `lw provision otaa <deveui>` |
-| Join-accept TX | Scheduled DELAY1 then DELAY2; skipped while `txPending_` (e.g. another device’s DL still on air) |
-| Class A DL | **One** armed window globally (`dlDevice_` / `dlArmed_`). New uplink that needs Ans/ACK **replaces** the armed target |
-| LinkCheck under load | Two slaves probing every 5 s contend for the same RX1/RX2 TX opportunity; Join-Accept for a late joiner can be delayed until the radio is free |
+| Capacity | Heap linked list of `DeviceSlot` (`new` / `delete`); no compile-time max. OOM → reject join (`lw_ns_oom`) |
+| Provision | OTAA auto-provision allocates a **new** slot when JoinEUI+AppKey MIC matches a template; or `lw provision otaa <deveui>` |
+| Join-accept TX | Per-slot DELAY1/DELAY2; late DELAY1 (radio busy) → DELAY2; skipped while `txPending_` |
+| Class A DL | **Per-device** arm (`dlArmed` / window on each slot). Earliest due window TX’d; Join-Accept due soon blocks data DL |
+| LinkCheck under load | Multiple armed Ans windows coexist; still one SX1262 TX — contention delayed, not overwritten |
 
-Operational tip: bring Master up first; join slaves one at a time when possible; keep LinkCheck interval ≥ 5 s unless testing range.
+Operational tip: bring Master up first; keep LinkCheck interval ≥ 5 s unless testing range.
 
 ---
 
@@ -345,6 +345,7 @@ NDJSON, one object per line (`evt` field). Selection:
 | `lw_link_lost_cfg` | either | Link-lost timeout applied (`lw_link_lost_ms`) |
 | `lw_rx_watchdog` | **slave** | Missed RX Timeout IRQ; detail `join`/`data`; forced Ready/Idle; then SPI probe (fault only if chip gone) |
 | `lw_tx_watchdog` | both | Missed TxDone IRQ; detail `join`/`data` (ED) or `ns` (Master re-listen); then SPI probe |
+| `lw_ns_oom` | **master** | Device-slot `new` failed; Join/provision rejected |
 | `radio_spi_lost` | both | Post-init SPI presence fail; `code` (RadioLib), `trigger` (`watchdog` / `idle_ping`) |
 | `radio_init` / init attempt events | both | SX1262 bring-up (boot, auto-retry, or after `radio_spi_lost`) |
 | `radio_auto_retry` / `radio_init_stopped` | both | Init retry cadence when `radioOk` is false |
@@ -429,12 +430,12 @@ Reserved ideas (not implemented):
 |------|--------|
 | Lap / split event | FPort 1; needs `srcId`, `gateId`, binary time |
 | Dual SX1262 Master listen | Hear both AS923 defaults; then ED can rotate among multi-bit `chMask`; move toward strict AS923 (keep both defaults, RX2=923.2) |
-| Per-device Class A DL queue | Today one global `dlArmed_` slot; queue Join-Accept / LinkCheckAns per DevAddr without overwrite |
 | Other RP002 regions | UI already lists §2.1 names as not implemented |
 | DeviceTime (`0x0D`) | Sync `LapTimerClock` from NS GPS/Unix time |
 | Confirmed uplink retransmission | TS001 §4.3.1.3 (Join path already uses Ch.7 back-off) |
 | Class C | Continuous RX on ED for low-latency downlinks |
 | CFList on Join-accept | Optional; not used in private single-radio flow |
+| Idle ED slot reclaim | Slots persist for Master boot; same DevEUI reuses `findByDevEui_` |
 
 When implementing, update §§2–7 and move items out of this list.
 
@@ -453,3 +454,4 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-07-31 | Desktop Cursor-style Settings (General/Region/Radio/OTAA); AS923 §2.10.3 DR/TXPower + NbTrans + LinkCheck default; LinkADR encodes DR/TX/NbTrans; settings v8 |
 | 2026-08-21 | Post-init SX1262 SPI health: `probeSpi` on MAC watchdogs + 10 s idle ping; `radio_spi_lost` → reinit; §3.5 |
 | 2026-08-21 | Multi-slave notes (§1 / §3.6); `lw_auto_join` + Ch.7 join back-off; `lw_link_lost_ms`; `status` / link-lost events; console + desktop field sync |
+| 2026-08-21 | Dynamic ED slot list (heap); per-device Class A DL arm + Join-Accept priority; remove `kMaxDevices=4` |

@@ -16,12 +16,12 @@
  * Ref: LoRaWAN TS001-1.0.3 §3.3.1 Class A downlink timing (RX1/RX2)
  *
  * Limitation: one SX1262 = half-duplex single channel (not a multi-SF concentrator).
+ * Device slots are heap-allocated (linked list); scale limited by RAM / airtime, not a fixed table.
  */
 class LwNetworkServer {
   public:
-    static constexpr size_t kMaxDevices = 4;
-
     struct DeviceSlot {
+        DeviceSlot* next = nullptr;
         bool used = false;
         uint8_t joinEui[8]{};
         uint8_t devEui[8]{};
@@ -45,6 +45,13 @@ class LwNetworkServer {
         uint8_t jaPhy[33]{};
         size_t jaPhyLen = 0;
         uint8_t jaAttempt = 0; // 0 → DELAY1, 1 → DELAY2
+
+        /** Per-device Class A downlink arm (single-radio: TX one at a time). */
+        bool dlArmed = false;
+        uint32_t dlUplinkDoneMs = 0;
+        uint32_t dlUplinkFreq = 0;
+        uint8_t dlUplinkDr = 0;
+        uint8_t dlWindow = 0; // 0 → RX1, 1 → RX2
     };
 
     void begin(LwPhy* phy, const LwRegion::Plan& plan);
@@ -89,6 +96,10 @@ class LwNetworkServer {
     DeviceSlot* findByDevEui_(const uint8_t devEui[8]);
     DeviceSlot* findByDevAddr_(uint32_t addr);
     DeviceSlot* allocSlot_();
+    void clearDevices_();
+    void clearPendingDl_(DeviceSlot& s);
+    bool joinAcceptBlocksDl_(uint32_t now) const;
+    DeviceSlot* nextDueDownlink_(uint32_t now);
     void startListen_();
     void handleRx_();
     void handleTxDone_();
@@ -104,10 +115,13 @@ class LwNetworkServer {
     void armTxWatchdog_(size_t phyLen, uint8_t dr);
 
     static constexpr uint32_t kTxWdtMarginMs = 200;
+    static constexpr int32_t kJoinAcceptLateMs = 150;
+    static constexpr int32_t kDlRx1LateMs = 150;
+    static constexpr int32_t kJoinAcceptBlockLeadMs = 50;
 
     LwPhy* phy_ = nullptr;
     LwRegion::Plan plan_{};
-    DeviceSlot devices_[kMaxDevices]{};
+    DeviceSlot* devicesHead_ = nullptr;
     volatile bool irqFlag_ = false;
     bool listening_ = false;
     bool txPending_ = false;
@@ -120,13 +134,6 @@ class LwNetworkServer {
     size_t lastUlLen_ = 0;
     uint8_t lastUlPort_ = 0;
     uint32_t lastUlAddr_ = 0;
-
-    DeviceSlot* dlDevice_ = nullptr;
-    uint32_t dlUplinkDoneMs_ = 0;
-    uint32_t dlUplinkFreq_ = 0;
-    uint8_t dlUplinkDr_ = 0;
-    bool dlArmed_ = false;
-    uint8_t dlWindow_ = 0;
 };
 
 #endif
