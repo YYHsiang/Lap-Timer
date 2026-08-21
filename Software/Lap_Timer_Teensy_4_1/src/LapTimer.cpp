@@ -8,6 +8,19 @@ SX1262& LapTimer::radio() {
     return LwStack::instance().phy().radio();
 }
 
+void LapTimer::setDio1Action(void (*cb)(void)) {
+    dio1Cb_ = cb;
+    if (radioOk_ && dio1Cb_ != nullptr) {
+        applyDio1Action_();
+    }
+}
+
+void LapTimer::applyDio1Action_() {
+    if (dio1Cb_ != nullptr) {
+        LwStack::instance().phy().setDio1Action(dio1Cb_);
+    }
+}
+
 void LapTimer::init(void) {
     (void)initRadioWithRetries();
 }
@@ -34,6 +47,7 @@ bool LapTimer::initRadioWithRetries(void) {
         if (ok) {
             this->radioOk_ = true;
             this->nextRadioAutoRetryMs_ = 0;
+            applyDio1Action_();
             return true;
         }
     }
@@ -52,6 +66,17 @@ void LapTimer::pollRadioInitAutoRetry(void) {
     if ((int32_t)(now - this->nextRadioAutoRetryMs_) < 0) {
         return;
     }
+    SerialLog::eventRadioAutoRetry();
+    (void)initRadioWithRetries();
+}
+
+void LapTimer::pollRadioHealth(void) {
+    int16_t code = 0;
+    if (!LwStack::instance().consumeRadioFault(&code)) {
+        return;
+    }
+    this->radioOk_ = false;
+    this->nextRadioAutoRetryMs_ = 0;
     SerialLog::eventRadioAutoRetry();
     (void)initRadioWithRetries();
 }

@@ -3,7 +3,8 @@
 #include <math.h>
 
 LwPhy::LwPhy()
-    : radio_(new Module(LwPhyConfig::kPinNss, LwPhyConfig::kPinDio1, LwPhyConfig::kPinNrst, LwPhyConfig::kPinBusy)),
+    : module_(new Module(LwPhyConfig::kPinNss, LwPhyConfig::kPinDio1, LwPhyConfig::kPinNrst, LwPhyConfig::kPinBusy)),
+      radio_(module_),
       ready_(false),
       band_(LwRegion::Band::AS923),
       currentDr_(5),
@@ -149,6 +150,16 @@ int16_t LwPhy::readPacket(uint8_t* buf, size_t capacity, size_t& outLen) {
 
 int16_t LwPhy::standby() {
     return radio_.standby();
+}
+
+int16_t LwPhy::probeSpi() {
+    if (module_ == nullptr) {
+        return RADIOLIB_ERR_CHIP_NOT_FOUND;
+    }
+    // Avoid protected SX126x::getStatus()/getMod(); use Module SPI directly.
+    // verify=true uses SX126x::SPIparseStatus (0x00/0xFF -> CHIP_NOT_FOUND).
+    uint8_t data = 0;
+    return module_->SPIreadStream(RADIOLIB_SX126X_CMD_GET_STATUS, &data, 0);
 }
 
 void LwPhy::setDio1Action(void (*cb)(void)) {

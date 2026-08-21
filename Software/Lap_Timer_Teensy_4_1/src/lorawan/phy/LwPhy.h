@@ -56,6 +56,12 @@ class LwPhy {
     int16_t readPacket(uint8_t* buf, size_t capacity, size_t& outLen);
     int16_t standby();
 
+    /**
+     * Lightweight SPI presence check (GetStatus). Does not reset the chip.
+     * Returns RADIOLIB_ERR_CHIP_NOT_FOUND if status is 0x00/0xFF.
+     */
+    int16_t probeSpi();
+
     void setDio1Action(void (*cb)(void));
     void clearDio1Action();
 
@@ -76,6 +82,7 @@ class LwPhy {
     void configureExternalRfSwitch_();
     static uint32_t rxTimeoutRawFromMs_(uint16_t ms);
 
+    Module* module_;
     SX1262 radio_;
     bool ready_;
     LwRegion::Band band_;

@@ -32,6 +32,7 @@ void threadRadio(void* /*arg*/) {
 
         RadioCommands::drainAll();
         LwStack::instance().poll();
+        LT.pollRadioHealth();
         threads.yield();
     }
 }
@@ -62,6 +63,7 @@ void setup() {
     SdLog::begin();
 
     LT.init();
+    LT.setDio1Action(onRadioDio1);
     LwStack::instance().phy().setDio1Action(onRadioDio1);
 
     RadioCommands::begin(&LT, onRadioDio1);

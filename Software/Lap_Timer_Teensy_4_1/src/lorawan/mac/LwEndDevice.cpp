@@ -7,6 +7,7 @@
 #include "LwMacCommands.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
+#include "../LwStack.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -430,6 +431,12 @@ void LwEndDevice::poll() {
         SerialLog::eventMsg("lw_tx_watchdog",
                             windowKind_ == LwClassA::WindowKind::JoinAccept ? "join" : "data");
         handleTxDone_();
+        if (phy_ != nullptr) {
+            const int16_t st = phy_->probeSpi();
+            if (st != RADIOLIB_ERR_NONE) {
+                LwStack::instance().reportRadioFault(st, "watchdog");
+            }
+        }
     }
 
     if (state_ == State::JoiningWindows || state_ == State::UplinkWindows) {
@@ -446,12 +453,21 @@ void LwEndDevice::poll() {
             }
         } else if (static_cast<int32_t>(now - classA_.hardDeadlineMs()) >= 0) {
             // Soft WDT: missed RX Timeout IRQ — force Ready/Idle.
-            (void)phy_->standby();
+            int16_t st = RADIOLIB_ERR_NONE;
+            if (phy_ != nullptr) {
+                st = phy_->standby();
+                if (st == RADIOLIB_ERR_NONE) {
+                    st = phy_->probeSpi();
+                }
+            }
             awaitingRx_ = false;
             classA_.reset();
             const bool joinFailed = (state_ == State::JoiningWindows);
             state_ = joinFailed ? State::Idle : State::Ready;
             SerialLog::eventMsg("lw_rx_watchdog", joinFailed ? "join" : "data");
+            if (st != RADIOLIB_ERR_NONE) {
+                LwStack::instance().reportRadioFault(st, "watchdog");
+            }
             if (joinFailed) {
                 LwJoinRetry::onJoinAttemptFailed(*this);
             }

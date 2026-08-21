@@ -43,7 +43,7 @@ Threads (firmware):
 
 | Thread | Work |
 |--------|------|
-| Radio | Auto-retry radio init, `RadioCommands` drain, `LwStack::poll()` (ED/NS + LinkCheck probe) |
+| Radio | Auto-retry radio init, `RadioCommands` drain, `LwStack::poll()` (ED/NS + LinkCheck + idle SPI probe), `pollRadioHealth()` |
 | Serial | Flush NDJSON logs, parse console commands |
 | SD log | Flush SD log queue |
 
@@ -71,7 +71,7 @@ Public APIs cite **LoRaWAN TS001-1.0.3** / **RP002** rule references in comments
 
 | Layer | Responsibility |
 |-------|----------------|
-| PHY | Frequency / SF / BW, sync word, timed RX windows, airtime helper |
+| PHY | Frequency / SF / BW, sync word, timed RX windows, airtime helper, post-init SPI probe |
 | MAC | MHDR/FHDR/MIC, AppKey join, NwkSKey/AppSKey session, Class A RX1/RX2, LinkADR |
 | Link probe | Periodic LinkCheckReq + FPort 2 metrics payload |
 
@@ -156,8 +156,22 @@ After join/ABP, session keys: **NwkSKey** (MIC + FPort 0), **AppSKey** (FPort 1�
 | JOIN_ACCEPT_DELAY1 / 2 | 5 s / 6 s | TS001 §6.2.5 |
 | SX1262 Class A RX window | 100 ms timed `SetRx` | datasheet Table 13-9 |
 | Soft WDT (ED/NS) | Past RX2 end + 100 ms, or TX ToA + 200 ms | Missed DIO1 recovery |
+| Idle SPI probe | Every **10 s** when not TX/RX busy | Post-init SX1262 presence |
 
 If DIO1 Timeout/TxDone is missed, ED forces `Ready`/`Idle` (`lw_rx_watchdog` / `lw_tx_watchdog`) and NS forces re-listen (`lw_tx_watchdog` / `ns`). RX soft deadline tracks RECEIVE_DELAY / JOIN_ACCEPT_DELAY via `LwClassA::hardDeadlineMs()`.
+
+### 3.5 Post-init SX1262 SPI health
+
+Boot `radio_init` / `findChip` only proves wiring once. After that, firmware keeps a **lightweight SPI presence probe** (`LwPhy::probeSpi` → SX1262 `GetStatus` via `Module::SPIreadStream`). Status `0x00`/`0xFF` → `RADIOLIB_ERR_CHIP_NOT_FOUND` (same rule as RadioLib). The probe does **not** reset the chip (`findChip` is not used as a ping).
+
+| Trigger | When | On SPI fail |
+|---------|------|-------------|
+| **MAC watchdog** | After `lw_tx_watchdog` / `lw_rx_watchdog` recovery | Latch fault → `radio_spi_lost` (`trigger=watchdog`) → `LapTimer::pollRadioHealth` → `initRadioWithRetries` |
+| **Idle ping** | ~every **10 s** if `!txPending && !awaitingRx` (ED) / `!txPending` (NS) | Same path with `trigger=idle_ping` |
+
+If the probe **passes** after a MAC watchdog, behavior stays MAC-only recovery (RF miss or DIO1 glitch — **no** radio reinit). Continuous SPI polling during TX/RX is intentionally avoided.
+
+Reinit on SPI fault re-runs `LwStack::reinitRadio()` / `radio_init` attempts and re-attaches DIO1 via `LapTimer::setDio1Action`.
 
 ---
 
@@ -303,9 +317,11 @@ NDJSON, one object per line (`evt` field). Selection:
 | `link_probe_cfg` | either | Interval applied (`interval_ms`) |
 | `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `dev_eui`, `margin` |
 | `link_probe_dl` | **slave** | Ans window metrics (USB debug): `seq`, `rssi`, `snr`, `margin`, `ans_ok` |
-| `lw_rx_watchdog` | **slave** | Missed RX Timeout IRQ; detail `join`/`data`; forced Ready/Idle |
-| `lw_tx_watchdog` | both | Missed TxDone IRQ; detail `join`/`data` (ED) or `ns` (Master re-listen) |
-| `radio_init` / init attempt events | both | SX1262 bring-up |
+| `lw_rx_watchdog` | **slave** | Missed RX Timeout IRQ; detail `join`/`data`; forced Ready/Idle; then SPI probe (fault only if chip gone) |
+| `lw_tx_watchdog` | both | Missed TxDone IRQ; detail `join`/`data` (ED) or `ns` (Master re-listen); then SPI probe |
+| `radio_spi_lost` | both | Post-init SPI presence fail; `code` (RadioLib), `trigger` (`watchdog` / `idle_ping`) |
+| `radio_init` / init attempt events | both | SX1262 bring-up (boot, auto-retry, or after `radio_spi_lost`) |
+| `radio_auto_retry` / `radio_init_stopped` | both | Init retry cadence when `radioOk` is false |
 | `help` | both | Command list |
 
 Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates route to slaves by `dev_eui` (preferred) then `dev_addr`, with a single-slave fallback (slave USB not required). `dev_eui` enables Master-only attribution after re-join when DevAddr changes.
@@ -408,3 +424,4 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-07-30 | Slave `lw_ul_hop` / `lw_ul_channel` (defaults off / 0); settings v6; single-channel GW listen note; dual-SX1262 future |
 | 2026-07-31 | Private single-radio + LinkADR ChMask; Master listen/RX2 on `lw_ul_channel`; Desktop region/freq (AS923 only) Master-only push; ED TX via `chMask` |
 | 2026-07-31 | Desktop Cursor-style Settings (General/Region/Radio/OTAA); AS923 §2.10.3 DR/TXPower + NbTrans + LinkCheck default; LinkADR encodes DR/TX/NbTrans; settings v8 |
+| 2026-08-21 | Post-init SX1262 SPI health: `probeSpi` on MAC watchdogs + 10 s idle ping; `radio_spi_lost` → reinit; §3.5 |

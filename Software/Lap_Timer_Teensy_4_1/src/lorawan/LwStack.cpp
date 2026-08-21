@@ -110,6 +110,9 @@ bool LwStack::begin() {
 }
 
 bool LwStack::reinitRadio() {
+    radioFault_ = false;
+    radioFaultCode_ = 0;
+    nextIdleSpiProbeMs_ = millis() + kIdleSpiProbeIntervalMs;
     return begin();
 }
 
@@ -117,11 +120,55 @@ bool LwStack::isRadioReady() const {
     return begun_ && phy_.isReady();
 }
 
+void LwStack::reportRadioFault(int16_t code, const char* trigger) {
+    if (radioFault_) {
+        return;
+    }
+    radioFault_ = true;
+    radioFaultCode_ = code;
+    SerialLog::eventRadioSpiLost(code, trigger);
+}
+
+bool LwStack::consumeRadioFault(int16_t* outCode) {
+    if (!radioFault_) {
+        return false;
+    }
+    if (outCode != nullptr) {
+        *outCode = radioFaultCode_;
+    }
+    radioFault_ = false;
+    radioFaultCode_ = 0;
+    return true;
+}
+
 void LwStack::onRadioIrq() {
     if (SettingsStore::isMaster()) {
         ns_.onRadioIrq();
     } else {
         ed_.onRadioIrq();
+    }
+}
+
+void LwStack::pollIdleSpiProbe_() {
+    if (!begun_ || !phy_.isReady() || radioFault_) {
+        return;
+    }
+    const bool busy = SettingsStore::isMaster() ? ns_.isRadioBusy() : ed_.isRadioBusy();
+    if (busy) {
+        return;
+    }
+    const uint32_t now = millis();
+    if (nextIdleSpiProbeMs_ == 0) {
+        nextIdleSpiProbeMs_ = now + kIdleSpiProbeIntervalMs;
+        return;
+    }
+    if (static_cast<int32_t>(now - nextIdleSpiProbeMs_) < 0) {
+        return;
+    }
+    nextIdleSpiProbeMs_ = now + kIdleSpiProbeIntervalMs;
+    const int16_t st = phy_.probeSpi();
+    if (st != RADIOLIB_ERR_NONE) {
+        reportRadioFault(st, "idle_ping");
     }
 }
 
@@ -139,6 +186,7 @@ void LwStack::poll() {
             SettingsStore::setSessionCounters(ed_.session().fCntUp, ed_.session().fCntDown);
         }
     }
+    pollIdleSpiProbe_();
 }
 
 /**

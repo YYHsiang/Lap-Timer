@@ -30,6 +30,8 @@ class SerialLog {
     static void eventRadioInitStopped(uint32_t nextRetrySec);
     static void eventRadioAutoRetry();
     static void eventRadioCmdDropped();
+    /** SPI presence lost after init; trigger is "watchdog" or "idle_ping". */
+    static void eventRadioSpiLost(int16_t code, const char* trigger);
 
     static void eventLinkProbeUl(uint32_t seq, float gwRssi, float gwSnr, int8_t edRssi, int8_t edSnrX4, uint8_t ansOk,
                                  uint32_t devAddr, uint8_t margin, const uint8_t* devEui);

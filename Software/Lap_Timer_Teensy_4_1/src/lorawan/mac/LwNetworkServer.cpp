@@ -6,6 +6,7 @@
 #include "LwMacCommands.h"
 #include "SettingsStore.h"
 #include "SerialLog.h"
+#include "../LwStack.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -594,6 +595,12 @@ void LwNetworkServer::poll() {
     if (txPending_ && static_cast<int32_t>(millis() - txDeadlineMs_) >= 0) {
         SerialLog::eventMsg("lw_tx_watchdog", "ns");
         handleTxDone_();
+        if (phy_ != nullptr) {
+            const int16_t st = phy_->probeSpi();
+            if (st != RADIOLIB_ERR_NONE) {
+                LwStack::instance().reportRadioFault(st, "watchdog");
+            }
+        }
     }
     pollJoinAcceptTx_();
     pollDownlinkTx_();

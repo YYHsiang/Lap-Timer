@@ -175,6 +175,19 @@ void SerialLog::eventRadioCmdDropped() {
     emitDoc(doc);
 }
 
+void SerialLog::eventRadioSpiLost(int16_t code, const char* trigger) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "radio_spi_lost";
+    appendTs(doc);
+    doc["code"] = code;
+    if (trigger != nullptr && trigger[0] != '\0') {
+        doc["trigger"] = trigger;
+    }
+    emitDoc(doc);
+}
+
 void SerialLog::eventLinkProbeUl(uint32_t seq, float gwRssi, float gwSnr, int8_t edRssi, int8_t edSnrX4, uint8_t ansOk,
                                  uint32_t devAddr, uint8_t margin, const uint8_t* devEui) {
     JsonDocument doc;

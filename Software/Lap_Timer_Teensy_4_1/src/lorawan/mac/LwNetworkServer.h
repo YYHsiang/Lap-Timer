@@ -71,6 +71,9 @@ class LwNetworkServer {
     void onRadioIrq();
     void poll();
 
+    /** True while TX pending (skip idle SPI probe). */
+    bool isRadioBusy() const { return txPending_; }
+
     size_t lastUplink(uint8_t* out, size_t cap, uint8_t& fPort, uint32_t& devAddr) const;
 
     /** Start continuous single-channel listen (Master only). */

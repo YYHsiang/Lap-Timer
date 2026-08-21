@@ -34,6 +34,15 @@ class LwStack {
     void poll();
 
     /**
+     * Latch SPI/chip fault for LapTimer reinit; logs radio_spi_lost.
+     * trigger: "watchdog" or "idle_ping".
+     */
+    void reportRadioFault(int16_t code, const char* trigger);
+
+    /** If a fault was latched, clear it and return true (code out optional). */
+    bool consumeRadioFault(int16_t* outCode = nullptr);
+
+    /**
      * Slave: start OTAA join.
      * Ref: LoRaWAN TS001-1.0.3 §6.2.4 Join-request
      */
@@ -69,6 +78,7 @@ class LwStack {
 
     void applyCredentials_();
     void hexToBytes_(const char* hex, uint8_t* out, size_t outLen);
+    void pollIdleSpiProbe_();
 
     LwPhy phy_;
     LwRegion::Plan plan_{};
@@ -76,6 +86,12 @@ class LwStack {
     LwNetworkServer ns_;
     bool begun_ = false;
     int16_t lastBeginCode_ = 0;
+
+    bool radioFault_ = false;
+    int16_t radioFaultCode_ = 0;
+    uint32_t nextIdleSpiProbeMs_ = 0;
+
+    static constexpr uint32_t kIdleSpiProbeIntervalMs = 10000;
 };
 
 #endif
