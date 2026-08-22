@@ -372,18 +372,11 @@ void SerialLog::eventTimeError() {
     emitDoc(doc);
 }
 
-void SerialLog::eventSyncGpioEdge(uint32_t tUs, bool isMaster) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "sync_gpio_edge";
-    appendTs(doc);
-    doc["t_us"] = tUs;
-    doc["role"] = isMaster ? "master" : "slave";
-    emitDoc(doc);
+void SerialLog::eventSyncGpioEdge(uint32_t tUs, bool isMaster, uint64_t edgeEpochUs) {
+    eventSyncGpioEdgeIdx(tUs, 0, isMaster, edgeEpochUs);
 }
 
-void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster) {
+void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, uint64_t edgeEpochUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
@@ -392,6 +385,35 @@ void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster) {
     doc["t_us"] = tUs;
     doc["idx"] = idx;
     doc["role"] = isMaster ? "master" : "slave";
+    if (edgeEpochUs > 0) {
+        char tsUs[LapTimerClock::kTimestampUsStrBufMin];
+        if (LapTimerClock::formatEpochUs(edgeEpochUs, tsUs, sizeof(tsUs))) {
+            doc["ts_us"] = tsUs;
+        }
+    }
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncGpioArmAck(bool isMaster) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_gpio_arm_ack";
+    appendTs(doc);
+    doc["role"] = isMaster ? "master" : "slave";
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncGpioDisarmAck(bool isMaster, const char* reason) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_gpio_disarm_ack";
+    appendTs(doc);
+    doc["role"] = isMaster ? "master" : "slave";
+    if (reason != nullptr && reason[0] != '\0') {
+        doc["reason"] = reason;
+    }
     emitDoc(doc);
 }
 

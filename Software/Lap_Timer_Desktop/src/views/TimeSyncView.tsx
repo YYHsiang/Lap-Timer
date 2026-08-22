@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore, type NdjsonEvent } from '@/store/appStore'
+import { deltaTsUs } from '@/lib/lapTimerTime'
 
 function num(evt: NdjsonEvent, key: string): number | undefined {
   const v = evt[key]
@@ -42,6 +43,56 @@ async function runWiredBurstSync(masterPath: string, slavePath: string) {
 
 type SyncMethod = 'wired' | 'rf' | 'test'
 
+type PulsePhase = 'idle' | 'arming' | 'waiting' | 'complete' | 'partial' | 'error'
+
+type TestStepperProps = {
+  phase: PulsePhase
+  subtitle: string
+}
+
+function TestStepper({ phase, subtitle }: TestStepperProps) {
+  const steps: { id: PulsePhase; label: string }[] = [
+    { id: 'idle', label: 'Idle' },
+    { id: 'arming', label: 'Arming' },
+    { id: 'waiting', label: 'Waiting' },
+    { id: 'complete', label: 'Done' }
+  ]
+
+  const stepIndex = (() => {
+    if (phase === 'idle') return 0
+    if (phase === 'arming') return 1
+    if (phase === 'waiting') return 2
+    if (phase === 'complete') return 3
+    if (phase === 'partial' || phase === 'error') return 3
+    return 0
+  })()
+
+  const terminalClass = phase === 'partial' ? ' partial' : phase === 'error' ? ' error' : ''
+
+  return (
+    <div className="time-sync-stepper-wrap">
+      <div className={`time-sync-stepper${terminalClass}`} aria-label="Pulse progress">
+        {steps.map((s, i) => {
+          let state = 'upcoming'
+          if (i < stepIndex) state = 'done'
+          else if (i === stepIndex) state = 'active'
+          if (i === 3 && (phase === 'partial' || phase === 'error')) {
+            state = phase
+          }
+          return (
+            <div key={s.id} className={`time-sync-step time-sync-step-${state}`}>
+              <span className="time-sync-step-dot" />
+              <span className="time-sync-step-label">{s.label}</span>
+              {i < steps.length - 1 && <span className="time-sync-step-line" />}
+            </div>
+          )
+        })}
+      </div>
+      {subtitle ? <p className="time-sync-stepper-sub">{subtitle}</p> : null}
+    </div>
+  )
+}
+
 export function TimeSyncView() {
   const events = useAppStore((s) => s.events)
   const devices = useAppStore((s) => s.devices)
@@ -62,7 +113,11 @@ export function TimeSyncView() {
 
   const [method, setMethod] = useState<SyncMethod>('test')
   const [selectedSlaveCode, setSelectedSlaveCode] = useState<string | null>(null)
+  const [pulsePhase, setPulsePhase] = useState<PulsePhase>('idle')
   const [testEpoch, setTestEpoch] = useState(0)
+  const runStartRef = useRef(0)
+  const fireAtRef = useRef(0)
+  const armCapTimerRef = useRef<number | null>(null)
 
   const selectedSlave = useMemo(() => {
     if (selectedSlaveCode) {
@@ -79,63 +134,208 @@ export function TimeSyncView() {
   const [armDeadlineMs, setArmDeadlineMs] = useState(120000)
   const [pathDelayUs, setPathDelayUs] = useState(0)
 
-  // Test panel: poll LapTimerClock (`time`) every 500 ms on Master + connected slaves.
+  const expectedTestPaths = useMemo(() => {
+    const slaves = connectedSlaves.map((d) => d.comPath).filter(Boolean) as string[]
+    return masterPath ? [masterPath, ...slaves] : slaves
+  }, [masterPath, connectedSlaves])
+
+  const expectedSlavePaths = useMemo(() => {
+    return connectedSlaves.map((d) => d.comPath).filter(Boolean) as string[]
+  }, [connectedSlaves])
+
+  const testRunEvents = useMemo(() => {
+    return events.slice(runStartRef.current)
+  }, [events, testEpoch, pulsePhase])
+
+  const testResults = useMemo(() => {
+    const slice = events.slice(runStartRef.current)
+    let masterTsUs: string | undefined
+    for (let i = slice.length - 1; i >= 0; i--) {
+      const e = slice[i]
+      if (str(e, 'evt') !== 'sync_gpio_edge' || str(e, 'role') !== 'master') continue
+      const ts = str(e, 'ts_us')
+      if (ts) {
+        masterTsUs = ts
+        break
+      }
+    }
+
+    const rows = connectedSlaves.map((d) => {
+      const com = d.comPath ?? ''
+      let slaveTsUs: string | undefined
+      for (let i = slice.length - 1; i >= 0; i--) {
+        const e = slice[i]
+        if (str(e, 'evt') !== 'sync_gpio_edge' || str(e, 'role') !== 'slave') continue
+        if (str(e, 'comPath') !== com) continue
+        slaveTsUs = str(e, 'ts_us')
+        break
+      }
+      const delta =
+        masterTsUs && slaveTsUs ? (deltaTsUs(slaveTsUs, masterTsUs) ?? '—') : undefined
+      return {
+        deviceCode: d.deviceCode,
+        comPath: com,
+        slaveTsUs,
+        delta: delta ?? '—'
+      }
+    })
+
+    return { masterTsUs, rows }
+  }, [events, connectedSlaves, testEpoch])
+
+  const pulseSubtitle = useMemo(() => {
+    const slice = testRunEvents
+    const armAcks = new Set<string>()
+    let edgeSlaves = 0
+    const edgeComs = new Set<string>()
+    for (const e of slice) {
+      if (str(e, 'evt') === 'sync_gpio_arm_ack') {
+        const com = str(e, 'comPath')
+        if (com) armAcks.add(com)
+      }
+      if (str(e, 'evt') === 'sync_gpio_edge' && str(e, 'role') === 'slave') {
+        const com = str(e, 'comPath')
+        if (com && !edgeComs.has(com)) {
+          edgeComs.add(com)
+          edgeSlaves += 1
+        }
+      }
+    }
+    if (pulsePhase === 'arming') {
+      return `${armAcks.size}/${expectedTestPaths.length} arm ack`
+    }
+    if (pulsePhase === 'waiting') {
+      return `${edgeSlaves}/${expectedSlavePaths.length} edges`
+    }
+    if (pulsePhase === 'complete') return 'Complete'
+    if (pulsePhase === 'partial') return 'Partial — some slaves missing'
+    if (pulsePhase === 'error') return 'Error — check Master wiring'
+    return ''
+  }, [pulsePhase, testRunEvents, expectedTestPaths.length, expectedSlavePaths.length])
+
+  const pulseBusy = pulsePhase === 'arming' || pulsePhase === 'waiting'
+
   useEffect(() => {
-    if (method !== 'test') {
+    if (pulsePhase !== 'arming' && pulsePhase !== 'waiting') {
       return
     }
-    let cancelled = false
-    const paths = () => {
-      const list: string[] = []
-      if (masterPath) {
-        list.push(masterPath)
+
+    const slice = events.slice(runStartRef.current)
+    const armAcks = new Set<string>()
+    let hasFire = false
+    let masterTs: string | undefined
+    const slaveEdges = new Set<string>()
+
+    for (const e of slice) {
+      const evt = str(e, 'evt')
+      const com = str(e, 'comPath')
+      if (evt === 'sync_gpio_arm_ack' && com) {
+        armAcks.add(com)
       }
-      for (const s of connectedSlaves) {
-        if (s.comPath) {
-          list.push(s.comPath)
+      if (evt === 'sync_gpio_fire' && str(e, 'msg') === 'once') {
+        hasFire = true
+      }
+      if (evt === 'sync_gpio_edge') {
+        const tsUs = str(e, 'ts_us')
+        if (!tsUs) continue
+        if (str(e, 'role') === 'master') {
+          masterTs = tsUs
+        } else if (com) {
+          slaveEdges.add(com)
         }
       }
-      return list
     }
-    const tick = async () => {
-      if (cancelled) {
+
+    const allArmed =
+      expectedTestPaths.length > 0 && expectedTestPaths.every((p) => armAcks.has(p))
+
+    if (pulsePhase === 'arming' && hasFire && (allArmed || armAcks.size >= expectedSlavePaths.length)) {
+      if (armCapTimerRef.current != null) {
+        window.clearTimeout(armCapTimerRef.current)
+        armCapTimerRef.current = null
+      }
+      setPulsePhase('waiting')
+      return
+    }
+
+    if (pulsePhase === 'waiting' && hasFire) {
+      const allSlaves =
+        expectedSlavePaths.length === 0 ||
+        expectedSlavePaths.every((p) => slaveEdges.has(p))
+      if (masterTs && allSlaves) {
+        setPulsePhase('complete')
+        window.setTimeout(() => setPulsePhase('idle'), 2000)
         return
       }
-      for (const p of paths()) {
-        if (cancelled) {
-          break
-        }
-        await window.lapTimer.serial.writeLine(p, 'time')
-      }
-    }
-    void tick()
-    const id = window.setInterval(() => {
-      void tick()
-    }, 500)
-    return () => {
-      cancelled = true
-      window.clearInterval(id)
-    }
-  }, [method, masterPath, connectedSlaves])
 
-  const wallClocks = useMemo(() => {
-    const byPath = new Map<string, string>()
-    for (let i = events.length - 1; i >= 0; i--) {
-      const e = events[i]
-      if (str(e, 'evt') !== 'time') {
-        continue
-      }
-      const com = str(e, 'comPath')
-      if (!com || byPath.has(com)) {
-        continue
-      }
-      const tsUs = str(e, 'ts_us') ?? str(e, 'wall') ?? str(e, 'msg')
-      if (tsUs) {
-        byPath.set(com, tsUs)
+      const fireTime = fireAtRef.current
+      if (fireTime > 0 && Date.now() - fireTime > 3500) {
+        if (!masterTs) {
+          setPulsePhase('error')
+        } else {
+          setPulsePhase('partial')
+        }
       }
     }
-    return byPath
-  }, [events])
+  }, [events, pulsePhase, expectedTestPaths, expectedSlavePaths])
+
+  useEffect(() => {
+    if (pulsePhase !== 'waiting') {
+      return
+    }
+    const id = window.setInterval(() => {
+      const fireTime = fireAtRef.current
+      if (fireTime <= 0 || Date.now() - fireTime < 3500) {
+        return
+      }
+      const slice = events.slice(runStartRef.current)
+      let masterTs: string | undefined
+      const slaveEdges = new Set<string>()
+      for (const e of slice) {
+        if (str(e, 'evt') !== 'sync_gpio_edge') continue
+        const tsUs = str(e, 'ts_us')
+        if (!tsUs) continue
+        const com = str(e, 'comPath')
+        if (str(e, 'role') === 'master') masterTs = tsUs
+        else if (com) slaveEdges.add(com)
+      }
+      const allSlaves =
+        expectedSlavePaths.length === 0 ||
+        expectedSlavePaths.every((p) => slaveEdges.has(p))
+      if (masterTs && allSlaves) {
+        return
+      }
+      setPulsePhase(!masterTs ? 'error' : 'partial')
+    }, 250)
+    return () => window.clearInterval(id)
+  }, [pulsePhase, events, expectedSlavePaths])
+
+  useEffect(() => {
+    return () => {
+      if (armCapTimerRef.current != null) {
+        window.clearTimeout(armCapTimerRef.current)
+      }
+    }
+  }, [])
+
+  const onSendPulse = useCallback(async () => {
+    if (!masterPath || expectedSlavePaths.length === 0) {
+      return
+    }
+    runStartRef.current = events.length
+    fireAtRef.current = 0
+    setPulsePhase('arming')
+    setTestEpoch((n) => n + 1)
+    if (armCapTimerRef.current != null) {
+      window.clearTimeout(armCapTimerRef.current)
+    }
+    armCapTimerRef.current = window.setTimeout(() => {
+      setPulsePhase((p) => (p === 'arming' ? 'waiting' : p))
+      armCapTimerRef.current = null
+    }, 500)
+    await runWiredTestPulse(masterPath, expectedSlavePaths)
+    fireAtRef.current = Date.now()
+  }, [masterPath, expectedSlavePaths, events.length])
 
   const syncEvents = useMemo(() => {
     return events
@@ -171,6 +371,8 @@ export function TimeSyncView() {
       if (
         e === 'sync_gpio_edge' ||
         e === 'sync_gpio_arm' ||
+        e === 'sync_gpio_arm_ack' ||
+        e === 'sync_gpio_disarm_ack' ||
         e === 'sync_gpio_test_ok' ||
         e === 'sync_gpio_burst_done' ||
         (e === 'sync_gpio_fire' && str(events[i], 'msg') === 'once')
@@ -209,62 +411,6 @@ export function TimeSyncView() {
     if (selectedSlavePath) paths.push(selectedSlavePath)
     return paths
   }, [masterPath, selectedSlavePath])
-
-  const testArmPaths = useMemo(() => {
-    const paths = connectedSlaves.map((d) => d.comPath as string)
-    if (masterPath) paths.unshift(masterPath)
-    return paths
-  }, [masterPath, connectedSlaves])
-
-  /** Pair latest master edge with latest slave edges after last Fire once (testEpoch marker via events). */
-  const testDeltas = useMemo(() => {
-    const edges = events.filter((e) => str(e, 'evt') === 'sync_gpio_edge')
-    // Prefer edges after last sync_gpio_fire once (msg) or last master edge in window
-    let startIdx = 0
-    for (let i = events.length - 1; i >= 0; i--) {
-      if (str(events[i], 'evt') === 'sync_gpio_fire' && str(events[i], 'msg') === 'once') {
-        startIdx = i
-        break
-      }
-    }
-    const recent = events.slice(startIdx).filter((e) => str(e, 'evt') === 'sync_gpio_edge')
-    const pool = recent.length > 0 ? recent : edges.slice(-1 - connectedSlaves.length)
-
-    let masterT: number | undefined
-    let masterCom: string | undefined
-    for (let i = pool.length - 1; i >= 0; i--) {
-      if (str(pool[i], 'role') === 'master') {
-        masterT = num(pool[i], 't_us')
-        masterCom = str(pool[i], 'comPath')
-        break
-      }
-    }
-
-    const bySlave = new Map<string, { tUs: number; comPath?: string; deviceCode?: string }>()
-    for (let i = pool.length - 1; i >= 0; i--) {
-      const e = pool[i]
-      if (str(e, 'role') !== 'slave') continue
-      const com = str(e, 'comPath') ?? ''
-      if (bySlave.has(com)) continue
-      const tUs = num(e, 't_us')
-      if (tUs === undefined) continue
-      const deviceCode =
-        str(e, 'device_code') ??
-        devices.find((d) => d.comPath === com)?.deviceCode ??
-        com
-      bySlave.set(com, { tUs, comPath: com, deviceCode })
-    }
-
-    const rows = [...bySlave.values()].map((s) => ({
-      deviceCode: s.deviceCode ?? s.comPath ?? '?',
-      comPath: s.comPath,
-      slaveTUs: s.tUs,
-      masterTUs: masterT,
-      deltaUs: masterT !== undefined ? s.tUs - masterT : undefined
-    }))
-
-    return { masterTUs: masterT, masterCom, rows, testEpoch }
-  }, [events, devices, connectedSlaves.length, testEpoch])
 
   return (
     <div className="time-sync-view">
@@ -343,84 +489,58 @@ export function TimeSyncView() {
         <section className="time-sync-panel time-sync-test-panel">
           <h2>Test (single wired edge)</h2>
           <p className="muted">
-            One click: arms connected slaves, then Master drives pin 33. Slaves stamp and report{' '}
-            <code>t_us</code> over Serial. Δ = slave − master (local micros).
+            One click arms slaves and Master, then drives pin 33 once. LapTimerClock is read at the
+            edge — clocks are not adjusted.
           </p>
-          <div className="time-sync-clocks">
-            <div className="time-sync-clock">
-              <span className="time-sync-clock-label">Master</span>
-              <span className="time-sync-clock-value">
-                {masterPath ? (wallClocks.get(masterPath) ?? '—') : '—'}
-              </span>
-            </div>
-            {connectedSlaves.map((s) => (
-              <div key={s.deviceCode} className="time-sync-clock">
-                <span className="time-sync-clock-label">{s.deviceCode}</span>
-                <span className="time-sync-clock-value">
-                  {s.comPath ? (wallClocks.get(s.comPath) ?? '—') : '—'}
-                </span>
-              </div>
-            ))}
-          </div>
+
+          <TestStepper phase={pulsePhase} subtitle={pulseSubtitle} />
+
           <div className="time-sync-actions">
             <button
               type="button"
-              className="primary"
-              disabled={testArmPaths.length < 2 || !masterPath}
-              onClick={() => {
-                setTestEpoch((n) => n + 1)
-                const slaves = connectedSlaves.map((d) => d.comPath as string)
-                void runWiredTestPulse(masterPath!, slaves)
-              }}
+              className={`primary time-sync-pulse-btn${pulseBusy ? ' is-busy' : ''}${pulsePhase === 'complete' ? ' is-done' : ''}`}
+              disabled={!masterPath || expectedSlavePaths.length === 0 || pulseBusy}
+              onClick={() => void onSendPulse()}
             >
               Send pulse
             </button>
-            <button
-              type="button"
-              className="ghost"
-              disabled={testArmPaths.length === 0}
-              onClick={() => void sendToPaths('sync gpio disarm', testArmPaths)}
-            >
-              Disarm
-            </button>
           </div>
-          {gpioTimeout && str(gpioTimeout, 'role') === 'slave' && (
+
+          {(pulsePhase === 'partial' || pulsePhase === 'error') && (
             <p className="time-sync-error">
-              Slave timeout — check wiring (edges={num(gpioTimeout, 'edges')})
+              {pulsePhase === 'error'
+                ? 'Master edge missing — check wiring'
+                : 'Some slaves did not respond — check wiring'}
             </p>
           )}
+
+          <h3>Master at edge</h3>
+          <p className="time-sync-master-ts">{testResults.masterTsUs ?? '—'}</p>
+
           <h3>Time difference</h3>
-          <p className="muted">
-            Master t_us={testDeltas.masterTUs ?? '—'}
-            {testDeltas.masterCom ? ` (${testDeltas.masterCom})` : ''}
-          </p>
           <table className="time-sync-delta-table">
             <thead>
               <tr>
                 <th>Slave</th>
                 <th>COM</th>
-                <th>t_us</th>
+                <th>Slave at edge</th>
                 <th>Δ (slave − master)</th>
               </tr>
             </thead>
             <tbody>
-              {testDeltas.rows.length === 0 ? (
+              {testResults.rows.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="muted">
-                    Arm → Send pulse → edges appear here
+                    Send pulse to capture LapTimerClock at edge
                   </td>
                 </tr>
               ) : (
-                testDeltas.rows.map((r) => (
+                testResults.rows.map((r) => (
                   <tr key={r.comPath ?? r.deviceCode}>
                     <td>{r.deviceCode}</td>
                     <td>{r.comPath}</td>
-                    <td>{r.slaveTUs}</td>
-                    <td>
-                      {r.deltaUs === undefined
-                        ? '—'
-                        : `${r.deltaUs >= 0 ? '+' : ''}${r.deltaUs} µs`}
-                    </td>
+                    <td>{r.slaveTsUs ?? (pulseBusy ? '…' : '—')}</td>
+                    <td>{r.delta}</td>
                   </tr>
                 ))
               )}

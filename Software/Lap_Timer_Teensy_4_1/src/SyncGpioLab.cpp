@@ -27,6 +27,9 @@ bool burstRunning_ = false;
 bool completePending_ = false;
 bool timedOut_ = false;
 bool testMode_ = false;
+uint64_t armEpochUs0_ = 0;
+uint32_t armMicros0_ = 0;
+uint32_t testArmMs_ = 0;
 uint64_t masterT0EpochUs_ = 0;
 bool masterT0Valid_ = false;
 uint32_t completedStampsUs_[kEdgeCount]{};
@@ -117,6 +120,25 @@ void resetCapture_() {
     masterT0Valid_ = false;
     masterT0EpochUs_ = 0;
     completedCount_ = 0;
+    testArmMs_ = 0;
+    armEpochUs0_ = 0;
+    armMicros0_ = 0;
+}
+
+uint64_t edgeEpochFromRaw_(uint32_t rawUs, uint64_t epochUs0, uint32_t micros0) {
+    return LapTimerClock::epochUsFromRawMicros(rawUs, epochUs0, micros0);
+}
+
+void logEdgeIdx_(uint32_t tUs, uint8_t idx, bool isMaster, uint64_t epochUs0, uint32_t micros0) {
+    const uint64_t edgeEpoch = edgeEpochFromRaw_(tUs, epochUs0, micros0);
+    SerialLog::eventSyncGpioEdgeIdx(tUs, idx, isMaster, edgeEpoch);
+}
+
+void disarmTestSlave_(const char* reason) {
+    detachInterrupt(digitalPinToInterrupt(kPin));
+    armed_ = false;
+    testEdgePending_ = false;
+    SerialLog::eventSyncGpioDisarmAck(false, reason);
 }
 
 } // namespace
@@ -167,16 +189,17 @@ void armTest() {
         levelHigh_ = true;
         armed_ = true;
         SerialLog::eventMsg("sync_gpio_arm", "master_test");
+        SerialLog::eventSyncGpioArmAck(true);
         return;
     }
 
     pinMode(kPin, INPUT_PULLUP);
     attachInterrupt(digitalPinToInterrupt(kPin), isrFallingTest_, FALLING);
     armed_ = true;
-    // Do not start the timeout at arm — user may wait before Fire once.
-    // Safety timeout (if any) begins only after an edge is expected; wait until disarm or edge.
-    burstStartMs_ = 0;
+    LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
+    testArmMs_ = millis();
     SerialLog::eventMsg("sync_gpio_arm", "slave_test");
+    SerialLog::eventSyncGpioArmAck(false);
 }
 
 void disarm() {
@@ -262,6 +285,9 @@ bool fireMasterOnce() {
     delay(15);
     digitalWrite(kPin, HIGH);
     delayMicroseconds(20);
+    uint64_t epoch0 = 0;
+    uint32_t micros0 = 0;
+    LapTimerClock::snapshotAnchors(epoch0, micros0);
     noInterrupts();
     digitalWrite(kPin, LOW);
     uint32_t t = micros();
@@ -269,7 +295,10 @@ bool fireMasterOnce() {
     delayMicroseconds(50);
     digitalWrite(kPin, HIGH);
     levelHigh_ = true;
-    SerialLog::eventSyncGpioEdgeIdx(t, 0, true);
+    logEdgeIdx_(t, 0, true, epoch0, micros0);
+    armed_ = false;
+    testMode_ = false;
+    SerialLog::eventSyncGpioDisarmAck(true, "master_done");
     SerialLog::eventMsg("sync_gpio_fire", "once");
     return true;
 }
@@ -304,18 +333,21 @@ bool takeSlaveBurst(uint32_t* outStampsUs, uint8_t& outCount) {
 
 void poll() {
     // Test mode: slave logs one falling edge via Serial, then disarms.
-    // No arm-window timeout — stay armed until edge or explicit disarm (avoids false edges=0).
     if (testMode_ && !SettingsStore::isMaster() && armed_) {
         if (testEdgePending_) {
             noInterrupts();
             uint32_t t = testEdgeUs_;
             testEdgePending_ = false;
             interrupts();
-            SerialLog::eventSyncGpioEdgeIdx(t, 0, false);
-            detachInterrupt(digitalPinToInterrupt(kPin));
-            armed_ = false;
-            SerialLog::eventMsg("sync_gpio_test_ok", "slave");
+            logEdgeIdx_(t, 0, false, armEpochUs0_, armMicros0_);
+            disarmTestSlave_("edge");
             return;
+        }
+        const uint32_t now = millis();
+        if (testArmMs_ != 0 &&
+            static_cast<int32_t>(now - testArmMs_) >= static_cast<int32_t>(kTestEdgeTimeoutMs)) {
+            SerialLog::eventSyncGpioTimeout(0, false);
+            disarmTestSlave_("timeout");
         }
         return;
     }
@@ -327,13 +359,13 @@ void poll() {
     // Master: finish success path after timer ended in ISR.
     if (SettingsStore::isMaster() && armed_ && !burstRunning_ && stampCount_ >= kEdgeCount && !completePending_ &&
         !timedOut_) {
-        for (uint8_t i = 0; i < kEdgeCount; i++) {
-            SerialLog::eventSyncGpioEdgeIdx(stampsUs_[i], i, true);
-        }
         uint64_t epoch0 = 0;
         uint32_t micros0 = 0;
         LapTimerClock::snapshotAnchors(epoch0, micros0);
-        masterT0EpochUs_ = LapTimerClock::epochUsFromRawMicros(stampsUs_[0], epoch0, micros0);
+        for (uint8_t i = 0; i < kEdgeCount; i++) {
+            logEdgeIdx_(stampsUs_[i], i, true, epoch0, micros0);
+        }
+        masterT0EpochUs_ = edgeEpochFromRaw_(stampsUs_[0], epoch0, micros0);
         masterT0Valid_ = true;
         finishBurstSuccess_();
         return;
@@ -346,8 +378,11 @@ void poll() {
             logged_ = 0;
         }
         uint8_t n = stampCount_;
+        uint64_t epoch0 = 0;
+        uint32_t micros0 = 0;
+        LapTimerClock::snapshotAnchors(epoch0, micros0);
         while (logged_ < n && logged_ < kEdgeCount) {
-            SerialLog::eventSyncGpioEdgeIdx(stampsUs_[logged_], logged_, false);
+            logEdgeIdx_(stampsUs_[logged_], logged_, false, epoch0, micros0);
             logged_++;
         }
         if (n >= kEdgeCount && !completePending_) {

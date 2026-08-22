@@ -197,7 +197,7 @@ Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
 
 | Phase | Method | Status |
 |-------|--------|--------|
-| **Test** | Single GPIO edge; Serial `t_us` / live `time` (`ts_us`) metrology | **Implemented** |
+| **Test** | Single GPIO edge; edge-stamped `ts_us`; desktop duration Δ (metrology only) | **Implemented** |
 | **A** | Wired GPIO pin 33: 8 pulses / 16 edges / 10 ms gap; announce first-edge `T0` only | **Implemented** |
 | **B** | Continuous RX + SF5 short RF pulse + later Class A `SYNC_TIME` | **Implemented** |
 | **C** | CAD on DIO1 to wake, then RX / stamp RxDone | Roadmap (§8) |
@@ -205,25 +205,34 @@ Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
 
 #### Test — GPIO lab (desktop)
 
-One-click **Send pulse**: USB-arm slaves, Master drives pin 33 once; both sides log `sync_gpio_edge` over Serial; desktop shows Δ and polls `time` for µs wall clocks.
+One-click **Send pulse**: USB-arm slaves + Master, fire pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at edge). Test does **not** apply `applyOffsetUs` — measure-only. Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper (Idle → Arming → Waiting → Complete) and signed duration Δ = slave − master.
+
+**Post-fire flow (firmware)**
 
 ```mermaid
 sequenceDiagram
   participant UI as Desktop
   participant M as Master
   participant S as Slave
-  UI->>S: sync gpio arm test USB
-  UI->>M: sync gpio arm test USB
-  UI->>M: sync gpio fire once USB
-  M->>S: pin33 falling edge
-  M-->>UI: sync_gpio_edge Serial
-  S-->>UI: sync_gpio_edge Serial
-  Note over UI: Show delta slave minus master
-  UI->>M: time
-  M-->>UI: evt time ts_us
-  UI->>S: time
-  S-->>UI: evt time ts_us
+
+  UI->>S: sync gpio arm test
+  S-->>UI: sync_gpio_arm_ack slave
+  UI->>M: sync gpio arm test
+  M-->>UI: sync_gpio_arm_ack master
+  UI->>M: sync gpio fire once
+  M->>M: edge ts_us
+  M-->>UI: sync_gpio_edge master
+  M-->>UI: sync_gpio_disarm_ack master_done
+  M->>S: pin33 edge
+  S->>S: edge ts_us
+  S-->>UI: sync_gpio_edge slave
+  S-->>UI: sync_gpio_disarm_ack edge
+
+  Note over S: If no edge within 3s of arm
+  S-->>UI: sync_gpio_disarm_ack timeout
 ```
+
+CLI split `arm` / `fire` still exists; Test UI uses one-button sequence only.
 
 #### Phase A — wired
 
@@ -465,7 +474,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
-| **Time Sync** view | Tesla-style **Test \| Wired \| RF** capsule; clickable slaves; Test shows µs LapTimerClock + GPIO Δ |
+| **Time Sync** view | **Test \| Wired \| RF** capsule; Test = stepper + edge `ts_us` + signed duration Δ (no live `time` poll) |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 
 ### 7.1 Network settings (`appSettings.json`)
@@ -559,3 +568,5 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-08-21 | Dynamic ED slot list (heap); per-device Class A DL arm + Join-Accept priority; remove `kMaxDevices=4` |
 | 2026-08-21 | Time sync §3.7 Phase A (GPIO 8-pulse + T0 SYNC_TIME) + Phase B (SF5 short pulse + deferred T_master); Future Phase C CAD / Phase D GPS; Desktop Time Sync capsule UI |
 | 2026-08-22 | §3.7 mermaid flows for Test / Phase A / Phase B; LapTimerClock `ts_us`; Devices card status + Reconnect all |
+| 2026-08-22 | Test panel edge `ts_us`, arm/disarm acks, 3 s test timeout, stepper UI, duration Δ |
+| 2026-08-22 | §3.7 Test post-fire firmware sequence diagram (arm acks, edge `ts_us`, timeout path) |

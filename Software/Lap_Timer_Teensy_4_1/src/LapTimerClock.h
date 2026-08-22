@@ -44,6 +44,9 @@ class LapTimerClock {
     /** Wall clock with microseconds: YYYY-MM-DD HH:MM:SS.uuuuuu (min 27-byte buffer). */
     static bool formatNowUs(char* out, size_t outLen);
 
+    /** Format absolute epoch µs as YYYY-MM-DD HH:MM:SS.uuuuuu (min 27-byte buffer). */
+    static bool formatEpochUs(uint64_t epochUs, char* out, size_t outLen);
+
     // Writes exactly kTimestampFieldBytes into dst (no NUL). Use as packet header prefix.
     // Returns kTimestampFieldBytes on success, 0 if dstCap too small.
     static size_t writeTimestampField(uint8_t* dst, size_t dstCap);

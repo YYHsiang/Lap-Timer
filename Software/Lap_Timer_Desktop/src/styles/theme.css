@@ -1017,6 +1017,126 @@ button.ghost.active {
   grid-column: 1 / -1;
 }
 
+.time-sync-stepper-wrap {
+  margin: 0 0 16px;
+}
+
+.time-sync-stepper {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  max-width: 36rem;
+}
+
+.time-sync-step {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  min-width: 4.5rem;
+}
+
+.time-sync-step-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #333;
+  border: 2px solid #444;
+  z-index: 1;
+}
+
+.time-sync-step-line {
+  position: absolute;
+  top: 5px;
+  left: calc(50% + 8px);
+  right: calc(-50% + 8px);
+  height: 2px;
+  background: #333;
+  z-index: 0;
+}
+
+.time-sync-step:last-child .time-sync-step-line {
+  display: none;
+}
+
+.time-sync-step-label {
+  margin-top: 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.time-sync-step-active .time-sync-step-dot {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+}
+
+.time-sync-step-active .time-sync-step-label {
+  color: var(--text);
+}
+
+.time-sync-step-done .time-sync-step-dot {
+  background: #22c55e;
+  border-color: #22c55e;
+}
+
+.time-sync-step-done .time-sync-step-line {
+  background: #22c55e;
+}
+
+.time-sync-stepper.partial .time-sync-step-error .time-sync-step-dot,
+.time-sync-stepper.error .time-sync-step-error .time-sync-step-dot,
+.time-sync-step-partial .time-sync-step-dot,
+.time-sync-step-error .time-sync-step-dot {
+  background: #e85d5d;
+  border-color: #e85d5d;
+}
+
+.time-sync-stepper-sub {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.time-sync-master-ts {
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+  margin: 0 0 16px;
+}
+
+.time-sync-pulse-btn.is-busy {
+  opacity: 0.75;
+  cursor: wait;
+}
+
+.time-sync-pulse-btn.is-busy::after {
+  content: '';
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-left: 8px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  vertical-align: -0.15em;
+  animation: time-sync-spin 0.7s linear infinite;
+}
+
+.time-sync-pulse-btn.is-done {
+  background: #16a34a;
+}
+
+@keyframes time-sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .time-sync-error {
   color: #e85d5d;
   font-size: 0.9rem;

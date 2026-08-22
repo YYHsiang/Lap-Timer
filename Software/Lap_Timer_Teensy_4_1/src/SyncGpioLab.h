@@ -16,7 +16,7 @@ constexpr uint8_t kEdgeCount = 16; // 8 pulses × rising+falling
 constexpr uint32_t kGapUs = 10000;
 constexpr uint32_t kBurstTimeoutMs = 500;
 constexpr uint32_t kEarlyAbortGapMs = 30; // 3× gap
-constexpr uint32_t kTestTimeoutMs = 500;
+constexpr uint32_t kTestEdgeTimeoutMs = 3000; // test: no edge after arm (one-button arm+fire ~200 ms)
 
 void begin();
 void poll();

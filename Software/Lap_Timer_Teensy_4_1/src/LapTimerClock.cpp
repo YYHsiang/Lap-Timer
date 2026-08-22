@@ -130,6 +130,30 @@ bool LapTimerClock::formatNow(char* out, size_t outLen) {
     return true;
 }
 
+bool LapTimerClock::formatEpochUs(uint64_t epochUs, char* out, size_t outLen) {
+    if (out == nullptr || outLen < kTimestampUsStrBufMin) {
+        return false;
+    }
+
+    time_t sec = (time_t)(epochUs / 1000000ULL);
+    int us = (int)(epochUs % 1000000ULL);
+
+    struct tm tmBuf;
+    struct tm* tm = localtime_r(&sec, &tmBuf);
+    if (tm == nullptr) {
+        return false;
+    }
+
+    int y = tm->tm_year + 1900;
+    if (y < 2000) {
+        return false;
+    }
+
+    snprintf(out, outLen, "%04d-%02d-%02d %02d:%02d:%02d.%06d", y, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min,
+             tm->tm_sec, us);
+    return true;
+}
+
 bool LapTimerClock::formatNowUs(char* out, size_t outLen) {
     if (out == nullptr || outLen < kTimestampUsStrBufMin) {
         return false;
