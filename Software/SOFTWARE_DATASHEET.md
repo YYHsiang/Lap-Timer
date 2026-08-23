@@ -236,7 +236,7 @@ CLI split `arm` / `fire` still exists; Test UI uses one-button sequence only.
 
 #### Phase A — wired
 
-1. Arm Master (OUT) + Slave (CHANGE IRQ) on pin 33; common GND (or desktop **Sync now** = arm then burst).
+1. Arm Master (OUT) + Slave (CHANGE IRQ) on pin 33; common GND. Desktop **Sync now** (Wired tab): one-button USB arm of **selected slave** + Master, then `sync gpio fire` burst; horizontal stepper (Idle → Arming → Waiting → Done); T0 `ts_us` table + signed duration Δ; `sync_commit` when LoRa offset applied. No path-delay control on Wired (RF tab / CLI `sync pathdelay` unchanged).
 2. Master `sync gpio fire`: non-blocking `IntervalTimer` train (immediate first edge, then 10 ms gaps). Watchdog **500 ms** after first edge → `sync_gpio_timeout` if fewer than 16 edges (bad wiring).
 3. Master keeps **only** `T0` (wall epoch µs of edge 0). Implied schedule: `T_i = T0 + i × 10000`.
 4. Slave stores local `S_0…S_15`, sends FPort-3 `SYNC_TIME_REQ` (`0x03`).
@@ -256,6 +256,30 @@ sequenceDiagram
 ```
 
 Constants are fixed in firmware (`SyncGpioLab::kPulses` / `kGapUs`); not sent over the air.
+
+**Desktop Wired flow**
+
+```mermaid
+sequenceDiagram
+  participant UI as Desktop
+  participant M as Master
+  participant S as SelectedSlave
+
+  UI->>S: sync gpio arm
+  S-->>UI: sync_gpio_arm slave
+  UI->>M: sync gpio arm
+  M-->>UI: sync_gpio_arm master
+  UI->>M: sync gpio fire
+  M-->>UI: sync_gpio_fire burst
+  M->>S: pin33 8-pulse burst
+  M-->>UI: sync_gpio_edge T0 idx0
+  S-->>UI: sync_gpio_edge T0 idx0
+  M-->>UI: sync_gpio_burst_done
+  S-->>UI: sync_gpio_burst_done
+  S->>M: SYNC_TIME_REQ FPort3
+  M->>S: SYNC_TIME T0
+  S-->>UI: sync_commit offset_us
+```
 
 #### Phase B — RF short trigger
 
@@ -474,7 +498,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
-| **Time Sync** view | **Test \| Wired \| RF** capsule; Test = stepper + edge `ts_us` + signed duration Δ (no live `time` poll) |
+| **Time Sync** view | **Test \| Wired \| RF** capsule; Test/Wired = stepper + T0 `ts_us` + signed duration Δ; Wired adds LoRa `sync_commit`; RF = arm/trigger |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 
 ### 7.1 Network settings (`appSettings.json`)
@@ -570,3 +594,4 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-08-22 | §3.7 mermaid flows for Test / Phase A / Phase B; LapTimerClock `ts_us`; Devices card status + Reconnect all |
 | 2026-08-22 | Test panel edge `ts_us`, arm/disarm acks, 3 s test timeout, stepper UI, duration Δ |
 | 2026-08-22 | §3.7 Test post-fire firmware sequence diagram (arm acks, edge `ts_us`, timeout path) |
+| 2026-08-23 | Wired tab Test-style stepper, T0 Δ table, one-button Sync now; path_delay removed from Wired UI |

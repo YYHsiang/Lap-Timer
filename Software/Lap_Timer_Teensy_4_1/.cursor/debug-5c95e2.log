@@ -223,3 +223,4 @@
 {"sessionId":"5c95e2","hypothesisId":"H1-fix","location":"TimeSyncView:testResults","message":"computed","data":{"runStart":68,"sliceLen":30,"masterTsUs":"2026-01-01 00:06:47.646251","slaveTsCount":1},"timestamp":1787388716860}
 {"sessionId":"5c95e2","hypothesisId":"H1-fix","location":"TimeSyncView:testResults","message":"computed","data":{"runStart":68,"sliceLen":31,"masterTsUs":"2026-01-01 00:06:47.646251","slaveTsCount":1},"timestamp":1787388717916}
 {"sessionId":"5c95e2","hypothesisId":"H1-fix","location":"TimeSyncView:testResults","message":"computed","data":{"runStart":68,"sliceLen":31,"masterTsUs":"2026-01-01 00:06:47.646251","slaveTsCount":1},"timestamp":1787388717917}
+{"sessionId":"5c95e2","location":"TimeSyncView.tsx:onWiredSyncNow","message":"wired sync start","data":{"runStart":16,"masterPath":"COM3","selectedSlavePath":"COM4"},"hypothesisId":"D","timestamp":1787470726705}
