@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DriftChart } from '@/components/DriftChart'
+import { deltaTsUs, deltaUsNumber } from '@/lib/lapTimerTime'
 import { useAppStore, type NdjsonEvent } from '@/store/appStore'
-import { deltaTsUs } from '@/lib/lapTimerTime'
 
 function num(evt: NdjsonEvent, key: string): number | undefined {
   const v = evt[key]
@@ -26,6 +27,17 @@ function findEdgeTsUs(
     if (ts) return ts
   }
   return undefined
+}
+
+function runEventSlice(
+  events: NdjsonEvent[],
+  runStart: number,
+  droppedAtRunStart: number,
+  eventsDroppedTotal: number
+): NdjsonEvent[] {
+  const droppedSince = eventsDroppedTotal - droppedAtRunStart
+  const effectiveStart = Math.max(0, runStart - droppedSince)
+  return events.slice(effectiveStart)
 }
 
 async function sendLine(path: string | undefined, cmd: string) {
@@ -54,6 +66,16 @@ async function runWiredBurstSync(masterPath: string, slavePath: string) {
 type SyncMethod = 'wired' | 'rf' | 'test'
 
 type PulsePhase = 'idle' | 'arming' | 'waiting' | 'complete' | 'partial' | 'error'
+
+function settlePulsePhase(setPhase: (p: PulsePhase) => void, phase: 'complete' | 'partial' | 'error') {
+  setPhase(phase)
+  window.setTimeout(() => setPhase('idle'), 2000)
+}
+
+type DriftSample = { tSec: number; deltaUs: number }
+
+const DRIFT_MAX_POINTS = 500
+const DRIFT_COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#a855f7', '#06b6d4']
 
 type SyncStepperProps = {
   phase: PulsePhase
@@ -98,13 +120,14 @@ function SyncStepper({ phase, subtitle }: SyncStepperProps) {
           )
         })}
       </div>
-      {subtitle ? <p className="time-sync-stepper-sub">{subtitle}</p> : null}
+      <p className="time-sync-stepper-sub">{subtitle || '\u00a0'}</p>
     </div>
   )
 }
 
 export function TimeSyncView() {
   const events = useAppStore((s) => s.events)
+  const eventsDroppedTotal = useAppStore((s) => s.eventsDroppedTotal)
   const devices = useAppStore((s) => s.devices)
   const connectedPaths = useAppStore((s) => s.connectedPaths)
   const masterDeviceCode = useAppStore((s) => s.masterDeviceCode)
@@ -126,14 +149,27 @@ export function TimeSyncView() {
   const [pulsePhase, setPulsePhase] = useState<PulsePhase>('idle')
   const [testEpoch, setTestEpoch] = useState(0)
   const runStartRef = useRef(0)
+  const runStartDroppedRef = useRef(0)
   const fireAtRef = useRef(0)
   const armCapTimerRef = useRef<number | null>(null)
 
   const [wiredPhase, setWiredPhase] = useState<PulsePhase>('idle')
   const [wiredEpoch, setWiredEpoch] = useState(0)
   const wiredRunStartRef = useRef(0)
+  const wiredRunStartDroppedRef = useRef(0)
   const wiredFireAtRef = useRef(0)
   const wiredArmCapTimerRef = useRef<number | null>(null)
+
+  const [continuousOn, setContinuousOn] = useState(false)
+  const [intervalSec, setIntervalSec] = useState(3)
+  const [driftSeriesBySlave, setDriftSeriesBySlave] = useState<Record<string, DriftSample[]>>({})
+  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set())
+  const continuousStartMsRef = useRef(0)
+  const nextPulseTimerRef = useRef<number | null>(null)
+  const continuousOnRef = useRef(false)
+  const continuousKickRef = useRef(false)
+  const prevPulsePhaseRef = useRef<PulsePhase>('idle')
+  const onSendPulseRef = useRef<() => Promise<void>>(async () => {})
 
   const selectedSlave = useMemo(() => {
     if (selectedSlaveCode) {
@@ -167,11 +203,21 @@ export function TimeSyncView() {
   }, [selectedSlavePath, masterPath])
 
   const testRunEvents = useMemo(() => {
-    return events.slice(runStartRef.current)
-  }, [events, testEpoch, pulsePhase])
+    return runEventSlice(
+      events,
+      runStartRef.current,
+      runStartDroppedRef.current,
+      eventsDroppedTotal
+    )
+  }, [events, testEpoch, pulsePhase, eventsDroppedTotal])
 
   const testResults = useMemo(() => {
-    const slice = events.slice(runStartRef.current)
+    const slice = runEventSlice(
+      events,
+      runStartRef.current,
+      runStartDroppedRef.current,
+      eventsDroppedTotal
+    )
     const masterTsUs = findEdgeTsUs(slice, 'master')
 
     const rows = connectedSlaves.map((d) => {
@@ -188,7 +234,7 @@ export function TimeSyncView() {
     })
 
     return { masterTsUs, rows }
-  }, [events, connectedSlaves, testEpoch])
+  }, [events, connectedSlaves, testEpoch, eventsDroppedTotal])
 
   const pulseSubtitle = useMemo(() => {
     const slice = testRunEvents
@@ -222,12 +268,67 @@ export function TimeSyncView() {
 
   const pulseBusy = pulsePhase === 'arming' || pulsePhase === 'waiting'
 
+  const driftChartSeries = useMemo(() => {
+    return connectedSlaves.map((d, i) => ({
+      deviceCode: d.deviceCode,
+      points: driftSeriesBySlave[d.deviceCode] ?? [],
+      color: DRIFT_COLORS[i % DRIFT_COLORS.length]
+    }))
+  }, [connectedSlaves, driftSeriesBySlave])
+
+  const canRunTest = Boolean(masterPath && expectedSlavePaths.length > 0)
+
+  const handleContinuousToggle = useCallback(() => {
+    setContinuousOn((wasOn) => {
+      const next = !wasOn
+      continuousOnRef.current = next
+      if (next) {
+        continuousStartMsRef.current = Date.now()
+        continuousKickRef.current = true
+      } else if (nextPulseTimerRef.current != null) {
+        window.clearTimeout(nextPulseTimerRef.current)
+        nextPulseTimerRef.current = null
+      }
+      return next
+    })
+  }, [])
+
+  const handleToggleSeries = useCallback((deviceCode: string) => {
+    setHiddenSeries((prev) => {
+      const next = new Set(prev)
+      if (next.has(deviceCode)) {
+        next.delete(deviceCode)
+      } else {
+        next.add(deviceCode)
+      }
+      return next
+    })
+  }, [])
+
+  const clearDriftSeries = useCallback(() => {
+    setDriftSeriesBySlave({})
+    setHiddenSeries(new Set())
+    if (continuousOnRef.current) {
+      continuousStartMsRef.current = Date.now()
+    }
+  }, [])
+
   const wiredRunEvents = useMemo(() => {
-    return events.slice(wiredRunStartRef.current)
-  }, [events, wiredEpoch, wiredPhase])
+    return runEventSlice(
+      events,
+      wiredRunStartRef.current,
+      wiredRunStartDroppedRef.current,
+      eventsDroppedTotal
+    )
+  }, [events, wiredEpoch, wiredPhase, eventsDroppedTotal])
 
   const wiredResults = useMemo(() => {
-    const slice = events.slice(wiredRunStartRef.current)
+    const slice = runEventSlice(
+      events,
+      wiredRunStartRef.current,
+      wiredRunStartDroppedRef.current,
+      eventsDroppedTotal
+    )
     const masterTsUs =
       findEdgeTsUs(slice, 'master', { idx: 0 }) ?? findEdgeTsUs(slice, 'master')
     const com = selectedSlavePath ?? ''
@@ -246,7 +347,7 @@ export function TimeSyncView() {
         }
       : null
     return { masterTsUs, row }
-  }, [events, selectedSlave, selectedSlavePath, wiredEpoch])
+  }, [events, selectedSlave, selectedSlavePath, wiredEpoch, eventsDroppedTotal])
 
   const wiredSubtitle = useMemo(() => {
     const slice = wiredRunEvents
@@ -295,7 +396,8 @@ export function TimeSyncView() {
   const wiredBusy = wiredPhase === 'arming' || wiredPhase === 'waiting'
 
   const wiredCommit = useMemo(() => {
-    const start = wiredRunStartRef.current
+    const droppedSince = eventsDroppedTotal - wiredRunStartDroppedRef.current
+    const start = Math.max(0, wiredRunStartRef.current - droppedSince)
     for (let i = events.length - 1; i >= start; i--) {
       const e = events[i]
       if (str(e, 'evt') !== 'sync_commit') continue
@@ -303,14 +405,19 @@ export function TimeSyncView() {
       return e
     }
     return undefined
-  }, [events, wiredEpoch, selectedSlavePath])
+  }, [events, wiredEpoch, selectedSlavePath, eventsDroppedTotal])
 
   useEffect(() => {
     if (pulsePhase !== 'arming' && pulsePhase !== 'waiting') {
       return
     }
 
-    const slice = events.slice(runStartRef.current)
+    const slice = runEventSlice(
+      events,
+      runStartRef.current,
+      runStartDroppedRef.current,
+      eventsDroppedTotal
+    )
     const armAcks = new Set<string>()
     let hasFire = false
     let masterTs: string | undefined
@@ -353,21 +460,16 @@ export function TimeSyncView() {
         expectedSlavePaths.length === 0 ||
         expectedSlavePaths.every((p) => slaveEdges.has(p))
       if (masterTs && allSlaves) {
-        setPulsePhase('complete')
-        window.setTimeout(() => setPulsePhase('idle'), 2000)
+        settlePulsePhase(setPulsePhase, 'complete')
         return
       }
 
       const fireTime = fireAtRef.current
       if (fireTime > 0 && Date.now() - fireTime > 3500) {
-        if (!masterTs) {
-          setPulsePhase('error')
-        } else {
-          setPulsePhase('partial')
-        }
+        settlePulsePhase(setPulsePhase, !masterTs ? 'error' : 'partial')
       }
     }
-  }, [events, pulsePhase, expectedTestPaths, expectedSlavePaths])
+  }, [events, pulsePhase, expectedTestPaths, expectedSlavePaths, eventsDroppedTotal])
 
   useEffect(() => {
     if (pulsePhase !== 'waiting') {
@@ -378,7 +480,12 @@ export function TimeSyncView() {
       if (fireTime <= 0 || Date.now() - fireTime < 3500) {
         return
       }
-      const slice = events.slice(runStartRef.current)
+      const slice = runEventSlice(
+        events,
+        runStartRef.current,
+        runStartDroppedRef.current,
+        eventsDroppedTotal
+      )
       let masterTs: string | undefined
       const slaveEdges = new Set<string>()
       for (const e of slice) {
@@ -395,10 +502,10 @@ export function TimeSyncView() {
       if (masterTs && allSlaves) {
         return
       }
-      setPulsePhase(!masterTs ? 'error' : 'partial')
+      settlePulsePhase(setPulsePhase, !masterTs ? 'error' : 'partial')
     }, 250)
     return () => window.clearInterval(id)
-  }, [pulsePhase, events, expectedSlavePaths])
+  }, [pulsePhase, events, expectedSlavePaths, eventsDroppedTotal])
 
   useEffect(() => {
     return () => {
@@ -408,14 +515,22 @@ export function TimeSyncView() {
       if (wiredArmCapTimerRef.current != null) {
         window.clearTimeout(wiredArmCapTimerRef.current)
       }
+      if (nextPulseTimerRef.current != null) {
+        window.clearTimeout(nextPulseTimerRef.current)
+      }
     }
   }, [])
+
+  useEffect(() => {
+    continuousOnRef.current = continuousOn
+  }, [continuousOn])
 
   const onWiredSyncNow = useCallback(async () => {
     if (!masterPath || !selectedSlavePath) {
       return
     }
     wiredRunStartRef.current = events.length
+    wiredRunStartDroppedRef.current = eventsDroppedTotal
     wiredFireAtRef.current = 0
     setWiredPhase('arming')
     setWiredEpoch((n) => n + 1)
@@ -428,14 +543,19 @@ export function TimeSyncView() {
     }, 500)
     await runWiredBurstSync(masterPath, selectedSlavePath)
     wiredFireAtRef.current = Date.now()
-  }, [masterPath, selectedSlavePath, events.length])
+  }, [masterPath, selectedSlavePath, events.length, eventsDroppedTotal])
 
   useEffect(() => {
     if (wiredPhase !== 'arming' && wiredPhase !== 'waiting') {
       return
     }
 
-    const slice = events.slice(wiredRunStartRef.current)
+    const slice = runEventSlice(
+      events,
+      wiredRunStartRef.current,
+      wiredRunStartDroppedRef.current,
+      eventsDroppedTotal
+    )
     const armed = new Set<string>()
     let hasFire = false
     let hasTimeout = false
@@ -468,11 +588,7 @@ export function TimeSyncView() {
 
     if (hasTimeout) {
       // Slave timeout is common when wiring is bad; don't report "master missing" if T0 arrived.
-      if (masterT0) {
-        setWiredPhase('partial')
-      } else {
-        setWiredPhase('error')
-      }
+      settlePulsePhase(setWiredPhase, masterT0 ? 'partial' : 'error')
       return
     }
 
@@ -490,17 +606,16 @@ export function TimeSyncView() {
 
     if (wiredPhase === 'waiting' && hasFire) {
       if (masterT0 && slaveT0) {
-        setWiredPhase('complete')
-        window.setTimeout(() => setWiredPhase('idle'), 2000)
+        settlePulsePhase(setWiredPhase, 'complete')
         return
       }
 
       const fireTime = wiredFireAtRef.current
       if (fireTime > 0 && Date.now() - fireTime > 3500) {
-        setWiredPhase(!masterT0 ? 'error' : 'partial')
+        settlePulsePhase(setWiredPhase, !masterT0 ? 'error' : 'partial')
       }
     }
-  }, [events, wiredPhase, expectedWiredPaths, selectedSlavePath, masterPath])
+  }, [events, wiredPhase, expectedWiredPaths, selectedSlavePath, masterPath, eventsDroppedTotal])
 
   useEffect(() => {
     if (wiredPhase !== 'waiting') {
@@ -511,7 +626,12 @@ export function TimeSyncView() {
       if (fireTime <= 0 || Date.now() - fireTime < 3500) {
         return
       }
-      const slice = events.slice(wiredRunStartRef.current)
+      const slice = runEventSlice(
+        events,
+        wiredRunStartRef.current,
+        wiredRunStartDroppedRef.current,
+        eventsDroppedTotal
+      )
       let masterT0 = findEdgeTsUs(slice, 'master', { idx: 0 })
       if (!masterT0) {
         masterT0 = findEdgeTsUs(slice, 'master')
@@ -525,16 +645,17 @@ export function TimeSyncView() {
       if (masterT0 && slaveT0) {
         return
       }
-      setWiredPhase(!masterT0 ? 'error' : 'partial')
+      settlePulsePhase(setWiredPhase, !masterT0 ? 'error' : 'partial')
     }, 250)
     return () => window.clearInterval(id)
-  }, [wiredPhase, events, selectedSlavePath])
+  }, [wiredPhase, events, selectedSlavePath, eventsDroppedTotal])
 
   const onSendPulse = useCallback(async () => {
     if (!masterPath || expectedSlavePaths.length === 0) {
       return
     }
     runStartRef.current = events.length
+    runStartDroppedRef.current = eventsDroppedTotal
     fireAtRef.current = 0
     setPulsePhase('arming')
     setTestEpoch((n) => n + 1)
@@ -547,7 +668,73 @@ export function TimeSyncView() {
     }, 500)
     await runWiredTestPulse(masterPath, expectedSlavePaths)
     fireAtRef.current = Date.now()
-  }, [masterPath, expectedSlavePaths, events.length])
+  }, [masterPath, expectedSlavePaths, events.length, eventsDroppedTotal])
+
+  onSendPulseRef.current = onSendPulse
+
+  useEffect(() => {
+    if (!continuousKickRef.current) {
+      return
+    }
+    if (!continuousOn || pulseBusy || pulsePhase !== 'idle') {
+      return
+    }
+    continuousKickRef.current = false
+    void onSendPulseRef.current()
+  }, [continuousOn, pulseBusy, pulsePhase])
+
+  useEffect(() => {
+    const prev = prevPulsePhaseRef.current
+    if (prev === pulsePhase) {
+      return
+    }
+    prevPulsePhaseRef.current = pulsePhase
+
+    // Sample once on transition into complete (not on every testResults update while Done).
+    if (
+      pulsePhase === 'complete' &&
+      prev !== 'complete' &&
+      continuousOnRef.current &&
+      continuousStartMsRef.current > 0
+    ) {
+      const tSec = (Date.now() - continuousStartMsRef.current) / 1000
+      const masterTs = testResults.masterTsUs
+      if (masterTs) {
+        setDriftSeriesBySlave((prevSeries) => {
+          const next = { ...prevSeries }
+          for (const row of testResults.rows) {
+            if (!row.slaveTsUs) {
+              continue
+            }
+            const delta = deltaUsNumber(row.slaveTsUs, masterTs)
+            if (delta == null) {
+              continue
+            }
+            const arr = [...(next[row.deviceCode] ?? []), { tSec, deltaUs: delta }]
+            next[row.deviceCode] =
+              arr.length > DRIFT_MAX_POINTS ? arr.slice(-DRIFT_MAX_POINTS) : arr
+          }
+          return next
+        })
+      }
+    }
+
+    if (
+      continuousOnRef.current &&
+      pulsePhase === 'idle' &&
+      (prev === 'complete' || prev === 'partial' || prev === 'error')
+    ) {
+      if (nextPulseTimerRef.current != null) {
+        window.clearTimeout(nextPulseTimerRef.current)
+      }
+      nextPulseTimerRef.current = window.setTimeout(() => {
+        nextPulseTimerRef.current = null
+        if (continuousOnRef.current && prevPulsePhaseRef.current === 'idle') {
+          void onSendPulseRef.current()
+        }
+      }, intervalSec * 1000)
+    }
+  }, [pulsePhase, intervalSec, testResults])
 
   const syncEvents = useMemo(() => {
     return events
@@ -655,15 +842,40 @@ export function TimeSyncView() {
 
           <SyncStepper phase={pulsePhase} subtitle={pulseSubtitle} />
 
-          <div className="time-sync-actions">
+          <div className="time-sync-actions time-sync-actions-row">
             <button
               type="button"
               className={`primary time-sync-pulse-btn${pulseBusy ? ' is-busy' : ''}${pulsePhase === 'complete' ? ' is-done' : ''}`}
-              disabled={!masterPath || expectedSlavePaths.length === 0 || pulseBusy}
+              disabled={!canRunTest || pulseBusy || continuousOn}
               onClick={() => void onSendPulse()}
             >
               Send pulse
             </button>
+            <label className="time-sync-switch-wrap">
+              <span className="time-sync-switch-label">Continuous</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={continuousOn}
+                className={`time-sync-switch${continuousOn ? ' is-on' : ''}`}
+                disabled={!canRunTest}
+                onClick={handleContinuousToggle}
+              >
+                <span className="time-sync-switch-knob" />
+              </button>
+            </label>
+            {continuousOn ? (
+              <label className="time-sync-interval">
+                Interval
+                <input
+                  type="number"
+                  min={1}
+                  value={intervalSec}
+                  onChange={(e) => setIntervalSec(Math.max(1, Number(e.target.value) || 3))}
+                />
+                s
+              </label>
+            ) : null}
           </div>
 
           {(pulsePhase === 'partial' || pulsePhase === 'error') && (
@@ -706,6 +918,18 @@ export function TimeSyncView() {
               )}
             </tbody>
           </table>
+
+          <DriftChart
+            series={driftChartSeries}
+            hiddenSeries={hiddenSeries}
+            onToggleSeries={handleToggleSeries}
+          />
+
+          <div className="time-sync-actions">
+            <button type="button" className="ghost" onClick={clearDriftSeries}>
+              Clear series
+            </button>
+          </div>
         </section>
       ) : method === 'wired' ? (
         <section className="time-sync-panel time-sync-wired-panel">

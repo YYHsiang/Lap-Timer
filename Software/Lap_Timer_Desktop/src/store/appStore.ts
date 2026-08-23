@@ -132,6 +132,8 @@ type AppState = {
   view: 'devices' | 'logs' | 'command' | 'settings' | 'timesync'
   devices: Device[]
   events: NdjsonEvent[]
+  /** Cumulative count of events dropped by the ring buffer (slice -500). */
+  eventsDroppedTotal: number
   appSettings: AppSettings
   selectedDeviceCode: string | null
   showAddFlow: boolean
@@ -264,6 +266,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   view: 'devices',
   devices: [],
   events: [],
+  eventsDroppedTotal: 0,
   appSettings: {
     appEui: '0000000000000000',
     appKey: '2B7E151628AED2A6ABF7158809CF4F3C',
@@ -424,8 +427,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
 
-    const events = [...get().events, evt].slice(-500)
-    set({ events })
+    const prev = get().events
+    const combined = [...prev, evt]
+    const overflow = combined.length - 500
+    const dropped = overflow > 0 ? overflow : 0
+    const events = combined.slice(-500)
+    set({
+      events,
+      eventsDroppedTotal: get().eventsDroppedTotal + dropped
+    })
 
     const evtName = evtNameEarly
     const ts = strField(evt, 'ts')

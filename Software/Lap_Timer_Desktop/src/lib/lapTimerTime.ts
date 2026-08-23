@@ -38,3 +38,15 @@ export function deltaTsUs(slaveTs: string, masterTs: string): string | null {
   }
   return formatDurationUs(s - m)
 }
+
+/** Numeric slave − master delta in µs (for charts / RANSAC). */
+export function deltaUsNumber(slaveTs: string, masterTs: string): number | null {
+  const s = parseTsUs(slaveTs)
+  const m = parseTsUs(masterTs)
+  if (s == null || m == null) {
+    return null
+  }
+  const delta = s - m
+  const n = Number(delta)
+  return Number.isFinite(n) ? n : null
+}

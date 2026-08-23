@@ -197,7 +197,7 @@ Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
 
 | Phase | Method | Status |
 |-------|--------|--------|
-| **Test** | Single GPIO edge; edge-stamped `ts_us`; desktop duration Δ (metrology only) | **Implemented** |
+| **Test** | Single GPIO edge; edge-stamped `ts_us`; desktop duration Δ (metrology only); optional **continuous drift monitor** (§3.7.1) | **Implemented** |
 | **A** | Wired GPIO pin 33: 8 pulses / 16 edges / 10 ms gap; announce first-edge `T0` only | **Implemented** |
 | **B** | Continuous RX + SF5 short RF pulse + later Class A `SYNC_TIME` | **Implemented** |
 | **C** | CAD on DIO1 to wake, then RX / stamp RxDone | Roadmap (§8) |
@@ -206,6 +206,16 @@ Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
 #### Test — GPIO lab (desktop)
 
 One-click **Send pulse**: USB-arm slaves + Master, fire pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at edge). Test does **not** apply `applyOffsetUs` — measure-only. Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper (Idle → Arming → Waiting → Complete) and signed duration Δ = slave − master.
+
+#### 3.7.1 Continuous drift monitor (Test tab)
+
+**Purpose:** Monitor **clock drift** between Master and each connected slave after a wired sync (or any time clocks are free-running). Wired Phase A applies a **one-time** offset via `applyOffsetUs`; it does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so slave − master Δ grows slowly over time (typically ppm-scale). Repeated Test pulses sample that Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before/after sync or across temperature.
+
+**Continuous mode:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**), cycling Idle → … → Complete for each sample. Measure-only — no offset applied. Typical use: run after **Wired** sync, leave Continuous ON for minutes, watch whether Δ trends linearly.
+
+**Drift chart:** After each successful pulse, the desktop appends one point per connected slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). All connected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line.
+
+**RANSAC fit:** Per-slave **RANSAC linear regression** (`ransacLinear.ts`) on (t, Δ) — robust to occasional bad samples (GPIO/IRQ jitter, USB serial backlog). Random two-point hypotheses (≤100 iterations); inlier if |residual| ≤ **50 µs**; best inlier set refit by least squares. Reported KPI and dashed overlay: **slope** = drift **µs/s** (needs ≥ **3** points); **n** = sample count. Slope ≈ 0 → clocks track; non-zero slope → relative drift rate (sign = slave fast/slow vs master).
 
 **Post-fire flow (firmware)**
 
@@ -498,7 +508,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
-| **Time Sync** view | **Test \| Wired \| RF** capsule; Test/Wired = stepper + T0 `ts_us` + signed duration Δ; Wired adds LoRa `sync_commit`; RF = arm/trigger |
+| **Time Sync** view | **Test \| Wired \| RF** capsule; Test/Wired = stepper + T0 `ts_us` + signed duration Δ; Test **Continuous** drift chart (RANSAC µs/s); Wired adds LoRa `sync_commit`; RF = arm/trigger |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 
 ### 7.1 Network settings (`appSettings.json`)
@@ -595,3 +605,5 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-08-22 | Test panel edge `ts_us`, arm/disarm acks, 3 s test timeout, stepper UI, duration Δ |
 | 2026-08-22 | §3.7 Test post-fire firmware sequence diagram (arm acks, edge `ts_us`, timeout path) |
 | 2026-08-23 | Wired tab Test-style stepper, T0 Δ table, one-button Sync now; path_delay removed from Wired UI |
+| 2026-08-23 | Test continuous drift mode: switch + interval, multi-slave Δ chart, RANSAC drift µs/s |
+| 2026-08-23 | §3.7.1 continuous drift monitor — purpose (clock drift after sync), chart axes, RANSAC fit parameters |
