@@ -198,7 +198,7 @@ Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
 | Phase | Method | Status |
 |-------|--------|--------|
 | **Test** | Single GPIO edge; edge-stamped `ts_us`; desktop duration Δ (metrology only); optional **continuous drift monitor** (§3.7.1) | **Implemented** |
-| **A** | Wired GPIO pin 33: 8 pulses / 16 edges / 10 ms gap; announce first-edge `T0` only | **Implemented** |
+| **A** | Wired GPIO pin 33: 8 pulses / 16 edges / 10 ms gap; `SYNC_TIME` with T0; optional **drift compensate** mode (§3.7.2) | **Implemented** |
 | **B** | Continuous RX + SF5 short RF pulse + later Class A `SYNC_TIME` | **Implemented** |
 | **C** | CAD on DIO1 to wake, then RX / stamp RxDone | Roadmap (§8) |
 | **D** | GPS PPS / NMEA absolute time into `LapTimerClock` | Roadmap (§8) |
@@ -211,11 +211,53 @@ One-click **Send pulse**: USB-arm slaves + Master, fire pin 33 once. Each board 
 
 **Purpose:** Monitor **clock drift** between Master and each connected slave after a wired sync (or any time clocks are free-running). Wired Phase A applies a **one-time** offset via `applyOffsetUs`; it does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so slave − master Δ grows slowly over time (typically ppm-scale). Repeated Test pulses sample that Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before/after sync or across temperature.
 
-**Continuous mode:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**), cycling Idle → … → Complete for each sample. Measure-only — no offset applied. Typical use: run after **Wired** sync, leave Continuous ON for minutes, watch whether Δ trends linearly.
+**Continuous mode:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**; editable on Test for ad-hoc metrology). Free-running — **no** countdown modal and **no** navigation lock (unlike Wired Mode 2 timed sampling). Measure-only — no offset applied.
 
-**Drift chart:** After each successful pulse, the desktop appends one point per connected slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). All connected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line.
+**Drift chart:** After each successful pulse, the desktop appends one point per connected slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). All connected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. The **same chart** is reused on Wired Mode 2 (§3.7.2).
 
-**RANSAC fit:** Per-slave **RANSAC linear regression** (`ransacLinear.ts`) on (t, Δ) — robust to occasional bad samples (GPIO/IRQ jitter, USB serial backlog). Random two-point hypotheses (≤100 iterations); inlier if |residual| ≤ **50 µs**; best inlier set refit by least squares. Reported KPI and dashed overlay: **slope** = drift **µs/s** (needs ≥ **3** points); **n** = sample count. Slope ≈ 0 → clocks track; non-zero slope → relative drift rate (sign = slave fast/slow vs master).
+**RANSAC fit:** Per-slave **RANSAC linear regression** (`ransacLinear.ts` / `driftFitStats.ts`) on (t, Δ) — robust to occasional bad samples (GPIO/IRQ jitter, USB serial backlog). Random two-point hypotheses (≤100 iterations); inlier if |residual| ≤ **50 µs**; best inlier set refit by least squares. Reported KPI: **slope** = drift **µs/s** at **3 decimals** (e.g. `+1.500 µs/s`), **n**, and approximate **SE(slope)**.
+
+**Time difference table:** Columns include Slave / COM / Slave at edge / Δ / **Compensation** — the stored slave drift rate from SD (`drift_rate_1000`), shown as `±X.XXX µs/s` or `—`.
+
+**Why 3 decimal places (`1.500` µs/s, step 0.001):**
+
+- Over a **12 h** event day (`T = 43 200 s`), half-LSB rate error (`0.0005` µs/s) leaves at most **~21.6 µs** residual — enough for lap-timer metrology without over-fitting pulse noise.
+- **5 decimals** (`0.00001` µs/s) would need ~45–90 min of continuous sampling for a trustworthy RANSAC slope; too long for pit-lane workflow.
+- **2 decimals** (`0.01` µs/s) → half-LSB residual **~216 µs** over 12 h — too loose once Wired offset is already µs-class.
+- On-device storage: `drift_rate_1000` = µs/s × 10³ (int32) in `/settings.json`; soft clock applies `corr_us = rate1000 × (now − anchor) / 10⁹` in `LapTimerClock::nowUs()`.
+
+**Why 3 s sample interval (compensate / timed presets):**
+
+- For fixed wall time W, `SE(slope) ∝ √Δt` — shorter Δt helps slightly (more points), but **sub-3 s** (e.g. 1 s) triples USB/GPIO traffic and pulse-failure risk for little SE gain.
+- Longer intervals (5–10 s) need more wall time for the same SE; **3 s** balances Quick (~60 points / 3 min) and Precise (~300 points / 15 min).
+- Test tab may still allow a user-editable interval for ad-hoc metrology; Wired Mode 2 / timed presets lock **3 s**.
+
+**Sampling presets (Wired Mode 2 only):**
+
+| Preset | Duration | Interval | Quality |
+|--------|----------|----------|---------|
+| **Quick** (default) | **3 min** auto-stop | **3 s** fixed | Best-effort (~1–2 dp effective); **Low confidence** if SE > 0.0005 |
+| **Precise** | **10 / 15 / 20 min** (default 15) | **3 s** fixed | **Precise ready** when SE(slope) ≤ **0.0005** µs/s |
+
+Timed presets open a **countdown modal** that embeds the live **DriftChart** (same series as the page). Sidebar navigation and method tabs are blocked until Cancel or completion so the session is not lost.
+
+#### 3.7.2 Wired modes + drift compensation
+
+Desktop Wired tab offers two modes:
+
+| Mode | Behavior |
+|------|----------|
+| **Sync clocks only** | GPIO burst → `SYNC_TIME` **11 bytes** (T0 only) → `applyOffsetUs`. Existing drift on SD is left unchanged. |
+| **Sync + drift compensate** | One button **Sync + drift**: clear stale slave drift → offset-only wired sync → timed Continuous (Quick/Precise) with countdown + chart (first post-sync pulse discarded). **Cancel** discards points (no apply prompt). When the timer ends, modal **review**: **Apply compensation** (T0 + rate → slave ACK → success animation) or **Discard**. |
+
+**SYNC_TIME payload (FPort 3, cmd `0x04`):**
+
+| Length | Fields |
+|--------|--------|
+| **11** | `cmd` \| `sync_id` u16 LE \| `T_master_us` u64 LE |
+| **15** | above + `drift_rate_1000` i32 LE |
+
+**Console:** `sync drift` (query), `sync drift pending <rate_1000>` (Master), `sync drift set <rate_1000> [anchor_us]` (Slave), `sync drift clear`. Events: `sync_commit` may include `drift_rate_1000` / `drift_anchor_us`; `sync_drift_applied` for USB set/clear/query.
 
 **Post-fire flow (firmware)**
 
@@ -250,7 +292,7 @@ CLI split `arm` / `fire` still exists; Test UI uses one-button sequence only.
 2. Master `sync gpio fire`: non-blocking `IntervalTimer` train (immediate first edge, then 10 ms gaps). Watchdog **500 ms** after first edge → `sync_gpio_timeout` if fewer than 16 edges (bad wiring).
 3. Master keeps **only** `T0` (wall epoch µs of edge 0). Implied schedule: `T_i = T0 + i × 10000`.
 4. Slave stores local `S_0…S_15`, sends FPort-3 `SYNC_TIME_REQ` (`0x03`).
-5. Master queues FPort-3 `SYNC_TIME` (`0x04 | sync_id | T0 u64`). Slave applies mean of `(T0 + i×gap − S_i) − path_delay_us`.
+5. Master queues FPort-3 `SYNC_TIME` (`0x04 | sync_id | T0 u64` [, `drift_rate_1000` i32]). Slave applies mean of `(T0 + i×gap − S_i) − path_delay_us`. If drift field present, slave also stores rate on SD and applies frequency compensation in `LapTimerClock::nowUs()`.
 
 ```mermaid
 sequenceDiagram
@@ -320,9 +362,9 @@ sequenceDiagram
 | `0x01` | SYNC_ARM | DL | sync_id u16, window_ms u32, listen_delay_ms u32 |
 | `0x02` | SYNC_ARMED | UL | sync_id u16 |
 | `0x03` | SYNC_TIME_REQ | UL | sync_id u16 |
-| `0x04` | SYNC_TIME | DL | sync_id u16, T_master_us u64 |
+| `0x04` | SYNC_TIME | DL | sync_id u16, T_master_us u64 [, drift_rate_1000 i32] — 11 or 15 bytes |
 
-Console: `sync arm …`, `sync trigger`, `sync cancel`, `sync pathdelay`, `sync gpio arm|fire|disarm`.
+Console: `sync arm …`, `sync trigger`, `sync cancel`, `sync pathdelay`, `sync drift …`, `sync gpio arm|fire|disarm`.
 
 ---
 
@@ -508,7 +550,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
-| **Time Sync** view | **Test \| Wired \| RF** capsule; Test/Wired = stepper + T0 `ts_us` + signed duration Δ; Test **Continuous** drift chart (RANSAC µs/s); Wired adds LoRa `sync_commit`; RF = arm/trigger |
+| **Time Sync** view | **Test \| Wired \| RF**; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot); RF = arm/trigger |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 
 ### 7.1 Network settings (`appSettings.json`)
@@ -607,3 +649,9 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-08-23 | Wired tab Test-style stepper, T0 Δ table, one-button Sync now; path_delay removed from Wired UI |
 | 2026-08-23 | Test continuous drift mode: switch + interval, multi-slave Δ chart, RANSAC drift µs/s |
 | 2026-08-23 | §3.7.1 continuous drift monitor — purpose (clock drift after sync), chart axes, RANSAC fit parameters |
+| 2026-08-23 | §3.7.1–3.7.2 wired drift compensation: 3 dp rate on SD, SYNC_TIME +4 B, Quick/Precise presets, why 3 dp + 3 s interval |
+| 2026-08-24 | Countdown modal Wired Mode 2 only (embedded DriftChart); Test Continuous free-running |
+| 2026-08-24 | Wired Sync+drift auto-starts sampling (no Continuous switch); once-per-connect sync drift query |
+| 2026-08-24 | Wired Sync+drift: Start sampling button (no auto-start on mode select) |
+| 2026-08-24 | Wired Sync+drift: single Sync + drift button (sync time, then start Continuous) |
+| 2026-08-24 | Sync+drift: measure→review Apply/Discard; cancel discards; clear stale drift before measure |

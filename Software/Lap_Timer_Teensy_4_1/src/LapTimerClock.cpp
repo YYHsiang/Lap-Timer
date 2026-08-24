@@ -1,6 +1,7 @@
 #include "LapTimerClock.h"
 
 #include "SerialLog.h"
+#include "SettingsStore.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +13,10 @@ bool g_softClockValid = false;
 bool g_userWallTimeSet = false;
 uint64_t g_epochUs0 = 0;
 uint32_t g_micros0 = 0;
+
+bool g_driftValid = false;
+int32_t g_driftRate1000 = 0;
+uint64_t g_driftAnchorUs = 0;
 
 void padToFieldWidth(char* out) {
     size_t L = strlen(out);
@@ -44,11 +49,33 @@ void ensureSoftClock_(void) {
     }
 }
 
+/** corr_us = rate1000 * (epoch − anchor) / 1e9  (rate1000 = µs/s × 1000). */
+uint64_t applyDriftCorr_(uint64_t epochUs) {
+    if (!g_driftValid || g_driftRate1000 == 0) {
+        return epochUs;
+    }
+    int64_t elapsed = static_cast<int64_t>(epochUs) - static_cast<int64_t>(g_driftAnchorUs);
+    int64_t corr = (elapsed * static_cast<int64_t>(g_driftRate1000)) / 1000000000LL;
+    if (corr >= 0) {
+        return epochUs + static_cast<uint64_t>(corr);
+    }
+    uint64_t mag = static_cast<uint64_t>(-corr);
+    if (mag >= epochUs) {
+        return 0;
+    }
+    return epochUs - mag;
+}
+
 } // namespace
 
 void LapTimerClock::begin() {
     if (!g_userWallTimeSet) {
         seedDefault2026_();
+    }
+    if (SettingsStore::driftValid()) {
+        g_driftRate1000 = SettingsStore::driftRate1000();
+        g_driftAnchorUs = SettingsStore::driftAnchorUs();
+        g_driftValid = true;
     }
 }
 
@@ -61,10 +88,13 @@ uint64_t LapTimerClock::nowUs() {
     uint32_t delta = (uint32_t)(m - g_micros0);
     g_epochUs0 += (uint64_t)delta;
     g_micros0 = m;
-    return g_epochUs0;
+    return applyDriftCorr_(g_epochUs0);
 }
 
 uint64_t LapTimerClock::epochUsFromRawMicros(uint32_t rawMicros, uint64_t epochUs0, uint32_t micros0) {
+    // RAW soft-clock only — do not apply drift here.
+    // GPIO sync offset is computed from these stamps and applied to g_epochUs0 (raw).
+    // Applying drift in both domains left a multi-ms residual after wired sync.
     uint32_t delta = (uint32_t)(rawMicros - micros0);
     return epochUs0 + (uint64_t)delta;
 }
@@ -83,7 +113,8 @@ void LapTimerClock::setEpochUs(uint64_t epochUs) {
 }
 
 void LapTimerClock::applyOffsetUs(int64_t offsetUs) {
-    (void)nowUs(); // fold first
+    (void)nowUs(); // fold first (returns drift-corrected; fold still updates g_epochUs0)
+    // Re-fold raw without double-counting: nowUs already folded. Adjust raw anchor.
     if (offsetUs >= 0) {
         g_epochUs0 += (uint64_t)offsetUs;
     } else {
@@ -97,6 +128,36 @@ void LapTimerClock::applyOffsetUs(int64_t offsetUs) {
     g_micros0 = micros();
     g_userWallTimeSet = true;
     g_softClockValid = true;
+}
+
+void LapTimerClock::setDriftCompensation(int32_t rate1000, uint64_t anchorEpochUs, bool save) {
+    g_driftRate1000 = rate1000;
+    g_driftAnchorUs = anchorEpochUs;
+    g_driftValid = true;
+    if (save) {
+        (void)SettingsStore::setDriftAndSave(rate1000, anchorEpochUs, true);
+    }
+}
+
+void LapTimerClock::clearDriftCompensation(bool save) {
+    g_driftValid = false;
+    g_driftRate1000 = 0;
+    g_driftAnchorUs = 0;
+    if (save) {
+        (void)SettingsStore::setDriftAndSave(0, 0, false);
+    }
+}
+
+bool LapTimerClock::driftCompensationValid() {
+    return g_driftValid;
+}
+
+int32_t LapTimerClock::driftRate1000() {
+    return g_driftValid ? g_driftRate1000 : 0;
+}
+
+uint64_t LapTimerClock::driftAnchorEpochUs() {
+    return g_driftValid ? g_driftAnchorUs : 0;
 }
 
 bool LapTimerClock::formatNow(char* out, size_t outLen) {

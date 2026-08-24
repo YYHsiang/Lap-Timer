@@ -61,6 +61,8 @@ uint8_t masterRestoreDr_ = 5;
 bool pendingTMasterValid_ = false;
 uint64_t pendingTMasterUs_ = 0;
 uint16_t pendingSyncId_ = 0;
+int32_t pendingDrift1000_ = 0;
+bool pendingDriftValid_ = false;
 
 void clearTracked_() {
     trackedCount_ = 0;
@@ -131,6 +133,10 @@ void writeU64Le_(uint8_t* p, uint64_t v) {
     }
 }
 
+void writeI32Le_(uint8_t* p, int32_t v) {
+    writeU32Le_(p, static_cast<uint32_t>(v));
+}
+
 uint16_t readU16Le_(const uint8_t* p) {
     return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
 }
@@ -138,6 +144,10 @@ uint16_t readU16Le_(const uint8_t* p) {
 uint32_t readU32Le_(const uint8_t* p) {
     return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
            (static_cast<uint32_t>(p[3]) << 24);
+}
+
+int32_t readI32Le_(const uint8_t* p) {
+    return static_cast<int32_t>(readU32Le_(p));
 }
 
 uint64_t readU64Le_(const uint8_t* p) {
@@ -185,7 +195,12 @@ void buildSyncTimePayload_(uint8_t* out, size_t& len, uint16_t id, uint64_t tMas
     out[0] = kCmdSyncTime;
     writeU16Le_(out + 1, id);
     writeU64Le_(out + 3, tMaster);
-    len = 11;
+    if (pendingDriftValid_) {
+        writeI32Le_(out + 11, pendingDrift1000_);
+        len = 15;
+    } else {
+        len = 11;
+    }
 }
 
 void setPendingTMaster_(uint16_t id, uint64_t tMaster) {
@@ -199,7 +214,7 @@ bool queueSyncTimeDl_(LwNetworkServer& ns, uint32_t devAddr) {
     if (!pendingTMasterValid_) {
         return false;
     }
-    uint8_t payload[11];
+    uint8_t payload[15];
     size_t len = 0;
     buildSyncTimePayload_(payload, len, pendingSyncId_, pendingTMasterUs_);
     if (ns.queueDownlink(devAddr, payload, len, kFPort, false) == LwMac::Status::Ok) {
@@ -252,13 +267,31 @@ void edEnterListen_(LwEndDevice& ed, LwPhy& phy) {
     SerialLog::eventSyncListenEnter(syncId_, windowMs_);
 }
 
-void applyRfOffset_(uint16_t id, uint64_t tEd, uint64_t tMaster) {
-    int64_t offset = static_cast<int64_t>(tMaster) - static_cast<int64_t>(tEd) - static_cast<int64_t>(pathDelayUs_);
-    LapTimerClock::applyOffsetUs(offset);
-    SerialLog::eventSyncCommit(id, edStampRawUs_, tMaster, tEd, offset, pathDelayUs_);
+void applyDriftAfterOffset_(bool hasDriftField, int32_t rate1000) {
+    if (!hasDriftField) {
+        return;
+    }
+    if (rate1000 == 0) {
+        LapTimerClock::clearDriftCompensation(true);
+        return;
+    }
+    // Anchor must be RAW epoch (same domain as applyDriftCorr_ input).
+    (void)LapTimerClock::nowUs();
+    uint64_t epoch0 = 0;
+    uint32_t micros0 = 0;
+    LapTimerClock::snapshotAnchors(epoch0, micros0);
+    LapTimerClock::setDriftCompensation(rate1000, epoch0, true);
 }
 
-void applyWiredOffset_(uint16_t id, uint64_t t0Master) {
+void applyRfOffset_(uint16_t id, uint64_t tEd, uint64_t tMaster, bool hasDriftField, int32_t rate1000) {
+    int64_t offset = static_cast<int64_t>(tMaster) - static_cast<int64_t>(tEd) - static_cast<int64_t>(pathDelayUs_);
+    LapTimerClock::applyOffsetUs(offset);
+    applyDriftAfterOffset_(hasDriftField, rate1000);
+    SerialLog::eventSyncCommit(id, edStampRawUs_, tMaster, tEd, offset, pathDelayUs_,
+                               hasDriftField, LapTimerClock::driftRate1000(), LapTimerClock::driftAnchorEpochUs());
+}
+
+void applyWiredOffset_(uint16_t id, uint64_t t0Master, bool hasDriftField, int32_t rate1000) {
     if (edWiredStampCount_ == 0) {
         return;
     }
@@ -276,8 +309,10 @@ void applyWiredOffset_(uint16_t id, uint64_t t0Master) {
     int64_t meanDelta = sum / static_cast<int64_t>(n);
     int64_t offset = meanDelta - static_cast<int64_t>(pathDelayUs_);
     LapTimerClock::applyOffsetUs(offset);
+    applyDriftAfterOffset_(hasDriftField, rate1000);
 
-    SerialLog::eventSyncCommit(id, 0, t0Master, edWiredEpochUs_[0], offset, pathDelayUs_);
+    SerialLog::eventSyncCommit(id, 0, t0Master, edWiredEpochUs_[0], offset, pathDelayUs_,
+                               hasDriftField, LapTimerClock::driftRate1000(), LapTimerClock::driftAnchorEpochUs());
     edWiredStampCount_ = 0;
     edWiredAwait_ = false;
 }
@@ -361,6 +396,8 @@ void begin() {
     captureIrq_ = false;
     pathDelayUs_ = 0;
     pendingTMasterValid_ = false;
+    pendingDriftValid_ = false;
+    pendingDrift1000_ = 0;
     edAwaitTime_ = false;
     edNeedTimeReq_ = false;
     edWiredAwait_ = false;
@@ -417,6 +454,17 @@ void setPathDelayUs(uint32_t us) {
 
 uint32_t pathDelayUs() {
     return pathDelayUs_;
+}
+
+void setPendingDrift1000(int32_t rate1000) {
+    pendingDrift1000_ = rate1000;
+    pendingDriftValid_ = true;
+    SerialLog::eventMsgInt("sync_drift_pending", "rate_1000", rate1000);
+}
+
+void clearPendingDrift() {
+    pendingDriftValid_ = false;
+    pendingDrift1000_ = 0;
 }
 
 bool masterStartArm(uint32_t windowMs, uint32_t listenDelayMs, uint32_t armDeadlineMs) {
@@ -520,6 +568,8 @@ void onEdSyncDownlink(LwEndDevice& ed, const uint8_t* payload, size_t len) {
     if (payload[0] == kCmdSyncTime && len >= 11) {
         uint16_t id = readU16Le_(payload + 1);
         uint64_t tMaster = readU64Le_(payload + 3);
+        bool hasDrift = len >= 15;
+        int32_t rate1000 = hasDrift ? readI32Le_(payload + 11) : 0;
         if (!edAwaitTime_) {
             return;
         }
@@ -530,9 +580,9 @@ void onEdSyncDownlink(LwEndDevice& ed, const uint8_t* payload, size_t len) {
             }
         }
         if (edWiredAwait_) {
-            applyWiredOffset_(id, tMaster);
+            applyWiredOffset_(id, tMaster, hasDrift, rate1000);
         } else {
-            applyRfOffset_(id, edStampEpochUs_, tMaster);
+            applyRfOffset_(id, edStampEpochUs_, tMaster, hasDrift, rate1000);
         }
         edAwaitTime_ = false;
         edNeedTimeReq_ = false;

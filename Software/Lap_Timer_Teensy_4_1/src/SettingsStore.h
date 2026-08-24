@@ -75,6 +75,12 @@ class SettingsStore {
     static bool setAppKeyAndSave(const char* hex32);
     static bool factoryResetAndSave();
 
+    /** Soft-clock drift compensation (µs/s × 1000). Loaded into LapTimerClock on begin. */
+    static bool driftValid() { return driftValid_; }
+    static int32_t driftRate1000() { return driftRate1000_; }
+    static uint64_t driftAnchorUs() { return driftAnchorUs_; }
+    static bool setDriftAndSave(int32_t rate1000, uint64_t anchorUs, bool valid);
+
     static void emitBootEvents();
 
   private:
@@ -105,6 +111,9 @@ class SettingsStore {
     static uint8_t txDr_;
     static uint8_t txPower_;
     static uint8_t nbTrans_;
+    static bool driftValid_;
+    static int32_t driftRate1000_;
+    static uint64_t driftAnchorUs_;
 };
 
 #endif

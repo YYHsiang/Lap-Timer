@@ -6,6 +6,7 @@
 #include <ArduinoJson.h>
 #include <RadioLib.h>
 #include <TeensyThreads.h>
+#include <stdio.h>
 #include <string.h>
 
 namespace {
@@ -543,7 +544,7 @@ void SerialLog::eventSyncMasterTxDone(uint16_t syncId, uint32_t tUs) {
 }
 
 void SerialLog::eventSyncCommit(uint16_t syncId, uint32_t tUs, uint64_t tMasterUs, uint64_t tEdUs, int64_t offsetUs,
-                                uint32_t pathDelayUs) {
+                                uint32_t pathDelayUs, bool hasDrift, int32_t driftRate1000, uint64_t driftAnchorUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
@@ -555,6 +556,26 @@ void SerialLog::eventSyncCommit(uint16_t syncId, uint32_t tUs, uint64_t tMasterU
     doc["t_ed_us"] = static_cast<unsigned long long>(tEdUs);
     doc["offset_us"] = static_cast<long long>(offsetUs);
     doc["path_delay_us"] = pathDelayUs;
+    if (hasDrift) {
+        doc["drift_rate_1000"] = driftRate1000;
+        char anchorBuf[24];
+        snprintf(anchorBuf, sizeof(anchorBuf), "%llu", static_cast<unsigned long long>(driftAnchorUs));
+        doc["drift_anchor_us"] = anchorBuf;
+    }
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncDriftApplied(int32_t driftRate1000, uint64_t driftAnchorUs, bool valid) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "sync_drift_applied";
+    appendTs(doc);
+    doc["valid"] = valid;
+    doc["drift_rate_1000"] = driftRate1000;
+    char anchorBuf[24];
+    snprintf(anchorBuf, sizeof(anchorBuf), "%llu", static_cast<unsigned long long>(driftAnchorUs));
+    doc["drift_anchor_us"] = anchorBuf;
     emitDoc(doc);
 }
 
@@ -576,6 +597,7 @@ void SerialLog::eventHelp() {
     cmds.add("time | time set Y M D h m s");
     cmds.add("sync arm [window_ms] [listen_delay_ms] [arm_deadline_ms]");
     cmds.add("sync trigger | sync cancel | sync pathdelay [us]");
+    cmds.add("sync drift | sync drift pending <rate_1000> | sync drift set <rate_1000> | sync drift clear");
     cmds.add("sync gpio arm [test] | sync gpio fire [once] | sync gpio disarm");
     cmds.add("radio init");
     cmds.add("status");

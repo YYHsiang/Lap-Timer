@@ -76,7 +76,9 @@ class SerialLog {
     static void eventSyncTimeTx(uint16_t syncId, uint64_t tMasterUs);
     static void eventSyncMasterTxDone(uint16_t syncId, uint32_t tUs);
     static void eventSyncCommit(uint16_t syncId, uint32_t tUs, uint64_t tMasterUs, uint64_t tEdUs, int64_t offsetUs,
-                                uint32_t pathDelayUs);
+                                uint32_t pathDelayUs, bool hasDrift = false, int32_t driftRate1000 = 0,
+                                uint64_t driftAnchorUs = 0);
+    static void eventSyncDriftApplied(int32_t driftRate1000, uint64_t driftAnchorUs, bool valid);
 
     static void eventHelp();
 

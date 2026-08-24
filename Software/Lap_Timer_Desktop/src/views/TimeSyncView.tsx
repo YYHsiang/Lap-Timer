@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DriftChart } from '@/components/DriftChart'
+import { SamplingCountdownModal, type SampleModalPhase } from '@/components/SamplingCountdownModal'
+import {
+  computeDriftFitStats,
+  formatDriftRate1000,
+  slopeToRate1000
+} from '@/lib/driftFitStats'
 import { deltaTsUs, deltaUsNumber } from '@/lib/lapTimerTime'
 import { useAppStore, type NdjsonEvent } from '@/store/appStore'
 
@@ -40,6 +46,32 @@ function runEventSlice(
   return events.slice(effectiveStart)
 }
 
+async function waitForSlaveEvent(
+  slavePath: string,
+  runStart: number,
+  droppedAtRunStart: number,
+  timeoutMs: number,
+  match: (e: NdjsonEvent) => boolean
+): Promise<NdjsonEvent | undefined> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const st = useAppStore.getState()
+    const slice = runEventSlice(st.events, runStart, droppedAtRunStart, st.eventsDroppedTotal)
+    const hit = slice.find((e) => {
+      const com = str(e, 'comPath')
+      if (com && com !== slavePath) {
+        return false
+      }
+      return match(e)
+    })
+    if (hit) {
+      return hit
+    }
+    await new Promise((r) => window.setTimeout(r, 50))
+  }
+  return undefined
+}
+
 async function sendLine(path: string | undefined, cmd: string) {
   if (!path) {
     alert('No serial path for this device.')
@@ -63,7 +95,25 @@ async function runWiredBurstSync(masterPath: string, slavePath: string) {
   await window.lapTimer.serial.writeLine(masterPath, 'sync gpio fire')
 }
 
+async function runWiredSyncWithDrift(
+  masterPath: string,
+  slavePath: string,
+  rate1000: number
+) {
+  await window.lapTimer.serial.writeLine(masterPath, `sync drift pending ${rate1000}`)
+  await runWiredBurstSync(masterPath, slavePath)
+}
+
 type SyncMethod = 'wired' | 'rf' | 'test'
+
+type WiredMode = 'sync_only' | 'sync_drift'
+
+type SamplingPreset = 'quick' | 'precise'
+
+type DriftComp = {
+  rate1000: number
+  from: 'sync_commit' | 'sync_drift_applied' | 'query'
+}
 
 type PulsePhase = 'idle' | 'arming' | 'waiting' | 'complete' | 'partial' | 'error'
 
@@ -131,6 +181,8 @@ export function TimeSyncView() {
   const devices = useAppStore((s) => s.devices)
   const connectedPaths = useAppStore((s) => s.connectedPaths)
   const masterDeviceCode = useAppStore((s) => s.masterDeviceCode)
+  const setSamplingSessionActive = useAppStore((s) => s.setSamplingSessionActive)
+  const samplingSessionActive = useAppStore((s) => s.samplingSessionActive)
 
   const masterDevice = devices.find((d) => d.deviceCode === masterDeviceCode)
   const masterPath =
@@ -145,6 +197,23 @@ export function TimeSyncView() {
   }, [devices, connectedPaths])
 
   const [method, setMethod] = useState<SyncMethod>('test')
+  const [wiredMode, setWiredMode] = useState<WiredMode>('sync_only')
+  const [samplingPreset, setSamplingPreset] = useState<SamplingPreset>('quick')
+  const [preciseMinutes, setPreciseMinutes] = useState<10 | 15 | 20>(15)
+  const [driftCompensationByDevice, setDriftCompensationByDevice] = useState<
+    Record<string, DriftComp>
+  >({})
+  const [sampleModalOpen, setSampleModalOpen] = useState(false)
+  const [sampleModalPhase, setSampleModalPhase] = useState<SampleModalPhase>('measuring')
+  const [sampleRemainingMs, setSampleRemainingMs] = useState(0)
+  const sampleDeadlineRef = useRef(0)
+  const sampleTickRef = useRef<number | null>(null)
+  const driftEventCursorRef = useRef(0)
+  const driftQueryPendingRef = useRef<Set<string>>(new Set())
+  const driftQueriedPathsRef = useRef<Set<string>>(new Set())
+  const wiredDriftActiveRef = useRef(false)
+  const methodRef = useRef(method)
+  const wiredModeRef = useRef(wiredMode)
   const [selectedSlaveCode, setSelectedSlaveCode] = useState<string | null>(null)
   const [pulsePhase, setPulsePhase] = useState<PulsePhase>('idle')
   const [testEpoch, setTestEpoch] = useState(0)
@@ -168,6 +237,7 @@ export function TimeSyncView() {
   const nextPulseTimerRef = useRef<number | null>(null)
   const continuousOnRef = useRef(false)
   const continuousKickRef = useRef(false)
+  const skipFirstDriftSampleRef = useRef(false)
   const prevPulsePhaseRef = useRef<PulsePhase>('idle')
   const onSendPulseRef = useRef<() => Promise<void>>(async () => {})
 
@@ -180,6 +250,32 @@ export function TimeSyncView() {
   }, [connectedSlaves, selectedSlaveCode])
 
   const selectedSlavePath = selectedSlave?.comPath
+
+  const samplingDurationMs = useMemo(
+    () => (samplingPreset === 'quick' ? 180000 : preciseMinutes * 60000),
+    [samplingPreset, preciseMinutes]
+  )
+
+  const effectiveIntervalSec = useMemo(() => {
+    if (method === 'wired' && wiredMode === 'sync_drift') {
+      return 3
+    }
+    return intervalSec
+  }, [method, wiredMode, intervalSec])
+
+  const presetLabel = useMemo(() => {
+    return samplingPreset === 'quick' ? 'Quick (3 min)' : `Precise (${preciseMinutes} min)`
+  }, [samplingPreset, preciseMinutes])
+
+  const comPathToDeviceCode = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const d of devices) {
+      if (d.comPath) {
+        map.set(d.comPath, d.deviceCode)
+      }
+    }
+    return map
+  }, [devices])
 
   const [windowMs, setWindowMs] = useState(60000)
   const [listenDelayMs, setListenDelayMs] = useState(0)
@@ -276,22 +372,119 @@ export function TimeSyncView() {
     }))
   }, [connectedSlaves, driftSeriesBySlave])
 
+  const modalStatsLine = useMemo(() => {
+    const code = selectedSlave?.deviceCode ?? connectedSlaves[0]?.deviceCode
+    if (!code) {
+      return ''
+    }
+    const points = driftSeriesBySlave[code] ?? []
+    const stats = computeDriftFitStats(points, effectiveIntervalSec)
+    if (!stats) {
+      return `${code}: collecting samples…`
+    }
+    const rate = formatDriftRate1000(slopeToRate1000(stats.slope))
+    const se = (stats.slopeSe / 1000).toFixed(3)
+    return `${code}: ${rate} ± ${se} µs/s (n=${stats.total})`
+  }, [selectedSlave, connectedSlaves, driftSeriesBySlave, effectiveIntervalSec])
+
+  const renderCompensationCell = useCallback(
+    (deviceCode: string) => {
+      const comp = driftCompensationByDevice[deviceCode]
+      if (!comp) {
+        return '—'
+      }
+      return (
+        <span className="time-sync-drift-badge-wrap">
+          <span className="time-sync-drift-badge">{formatDriftRate1000(comp.rate1000)}</span>
+          {comp.from !== 'sync_commit' ? (
+            <span className="time-sync-drift-badge-sub"> (SD)</span>
+          ) : null}
+        </span>
+      )
+    },
+    [driftCompensationByDevice]
+  )
+
   const canRunTest = Boolean(masterPath && expectedSlavePaths.length > 0)
 
-  const handleContinuousToggle = useCallback(() => {
-    setContinuousOn((wasOn) => {
-      const next = !wasOn
-      continuousOnRef.current = next
-      if (next) {
-        continuousStartMsRef.current = Date.now()
-        continuousKickRef.current = true
-      } else if (nextPulseTimerRef.current != null) {
-        window.clearTimeout(nextPulseTimerRef.current)
-        nextPulseTimerRef.current = null
-      }
-      return next
-    })
+  const endSamplingSession = useCallback(() => {
+    setSampleModalOpen(false)
+    setSampleModalPhase('measuring')
+    setSamplingSessionActive(false)
+    sampleDeadlineRef.current = 0
+    skipFirstDriftSampleRef.current = false
+    if (sampleTickRef.current != null) {
+      window.clearInterval(sampleTickRef.current)
+      sampleTickRef.current = null
+    }
+  }, [setSamplingSessionActive])
+
+  const stopContinuousPulses = useCallback(() => {
+    continuousOnRef.current = false
+    setContinuousOn(false)
+    if (nextPulseTimerRef.current != null) {
+      window.clearTimeout(nextPulseTimerRef.current)
+      nextPulseTimerRef.current = null
+    }
   }, [])
+
+  const startContinuousSampling = useCallback(() => {
+    const alreadyOn = continuousOnRef.current
+    continuousOnRef.current = true
+    setContinuousOn(true)
+    if (!alreadyOn) {
+      continuousStartMsRef.current = Date.now()
+      continuousKickRef.current = true
+    }
+    if (methodRef.current === 'wired' && wiredModeRef.current === 'sync_drift') {
+      skipFirstDriftSampleRef.current = true
+      const deadline = Date.now() + samplingDurationMs
+      sampleDeadlineRef.current = deadline
+      setSampleRemainingMs(samplingDurationMs)
+      setSampleModalPhase('measuring')
+      setSampleModalOpen(true)
+      setSamplingSessionActive(true)
+      wiredDriftActiveRef.current = true
+    }
+  }, [samplingDurationMs, setSamplingSessionActive])
+
+  const stopContinuousSampling = useCallback(() => {
+    stopContinuousPulses()
+    wiredDriftActiveRef.current = false
+    endSamplingSession()
+  }, [stopContinuousPulses, endSamplingSession])
+
+  const finishMeasuringToReview = useCallback(() => {
+    stopContinuousPulses()
+    sampleDeadlineRef.current = 0
+    if (sampleTickRef.current != null) {
+      window.clearInterval(sampleTickRef.current)
+      sampleTickRef.current = null
+    }
+    setSampleModalPhase('review')
+    setSamplingSessionActive(true)
+  }, [stopContinuousPulses, setSamplingSessionActive])
+
+  const cancelSamplingSession = useCallback(() => {
+    setDriftSeriesBySlave({})
+    setHiddenSeries(new Set())
+    stopContinuousSampling()
+  }, [stopContinuousSampling])
+
+  const discardReviewSession = useCallback(() => {
+    setDriftSeriesBySlave({})
+    setHiddenSeries(new Set())
+    wiredDriftActiveRef.current = false
+    endSamplingSession()
+  }, [endSamplingSession])
+
+  const handleContinuousToggle = useCallback(() => {
+    if (continuousOnRef.current) {
+      stopContinuousSampling()
+    } else {
+      startContinuousSampling()
+    }
+  }, [startContinuousSampling, stopContinuousSampling])
 
   const handleToggleSeries = useCallback((deviceCode: string) => {
     setHiddenSeries((prev) => {
@@ -518,12 +711,123 @@ export function TimeSyncView() {
       if (nextPulseTimerRef.current != null) {
         window.clearTimeout(nextPulseTimerRef.current)
       }
+      if (sampleTickRef.current != null) {
+        window.clearInterval(sampleTickRef.current)
+      }
+      setSamplingSessionActive(false)
     }
-  }, [])
+  }, [setSamplingSessionActive])
 
   useEffect(() => {
     continuousOnRef.current = continuousOn
   }, [continuousOn])
+
+  useEffect(() => {
+    methodRef.current = method
+  }, [method])
+
+  useEffect(() => {
+    wiredModeRef.current = wiredMode
+  }, [wiredMode])
+
+  useEffect(() => {
+    const inWiredDrift = method === 'wired' && wiredMode === 'sync_drift'
+    // Only stop when leaving Mode 2 — sampling starts from Sync + drift button
+    if (!inWiredDrift && wiredDriftActiveRef.current) {
+      stopContinuousSampling()
+    }
+  }, [method, wiredMode, stopContinuousSampling])
+
+  useEffect(() => {
+    if (!sampleModalOpen || sampleModalPhase !== 'measuring' || sampleDeadlineRef.current <= 0) {
+      return
+    }
+    const tick = () => {
+      const rem = Math.max(0, sampleDeadlineRef.current - Date.now())
+      setSampleRemainingMs(rem)
+      if (rem <= 0) {
+        finishMeasuringToReview()
+      }
+    }
+    tick()
+    sampleTickRef.current = window.setInterval(tick, 250)
+    return () => {
+      if (sampleTickRef.current != null) {
+        window.clearInterval(sampleTickRef.current)
+        sampleTickRef.current = null
+      }
+    }
+  }, [sampleModalOpen, sampleModalPhase, finishMeasuringToReview])
+
+  const connectedSlavePathKey = useMemo(() => {
+    return expectedSlavePaths.slice().sort().join('|')
+  }, [expectedSlavePaths])
+
+  useEffect(() => {
+    const live = new Set(expectedSlavePaths)
+    for (const path of [...driftQueriedPathsRef.current]) {
+      if (!live.has(path)) {
+        driftQueriedPathsRef.current.delete(path)
+        driftQueryPendingRef.current.delete(path)
+      }
+    }
+    for (const path of live) {
+      if (driftQueriedPathsRef.current.has(path)) {
+        continue
+      }
+      driftQueriedPathsRef.current.add(path)
+      driftQueryPendingRef.current.add(path)
+      void window.lapTimer.serial.writeLine(path, 'sync drift')
+    }
+  }, [connectedSlavePathKey, expectedSlavePaths])
+
+  useEffect(() => {
+    const start = driftEventCursorRef.current
+    if (start >= events.length) {
+      return
+    }
+    for (let i = start; i < events.length; i++) {
+      const e = events[i]
+      const evt = str(e, 'evt')
+      const com = str(e, 'comPath')
+      const code = com ? comPathToDeviceCode.get(com) : undefined
+      if (!code) {
+        continue
+      }
+      if (evt === 'sync_commit') {
+        const rate = num(e, 'drift_rate_1000')
+        if (rate != null) {
+          setDriftCompensationByDevice((prev) => ({
+            ...prev,
+            [code]: { rate1000: rate, from: 'sync_commit' }
+          }))
+        }
+      }
+      if (evt === 'sync_drift_applied') {
+        const valid = e.valid
+        if (valid === false) {
+          setDriftCompensationByDevice((prev) => {
+            const next = { ...prev }
+            delete next[code]
+            return next
+          })
+        } else {
+          const rate = num(e, 'drift_rate_1000')
+          if (rate != null) {
+            const fromQuery = com != null && driftQueryPendingRef.current.has(com)
+            if (fromQuery && com) {
+              driftQueryPendingRef.current.delete(com)
+            }
+            setDriftCompensationByDevice((prev) => ({
+              ...prev,
+              [code]: { rate1000: rate, from: fromQuery ? 'query' : 'sync_drift_applied' }
+            }))
+          }
+        }
+      }
+    }
+    driftEventCursorRef.current = events.length
+  }, [events, comPathToDeviceCode])
 
   const onWiredSyncNow = useCallback(async () => {
     if (!masterPath || !selectedSlavePath) {
@@ -531,6 +835,8 @@ export function TimeSyncView() {
     }
     wiredRunStartRef.current = events.length
     wiredRunStartDroppedRef.current = eventsDroppedTotal
+    const watchStart = events.length
+    const watchDropped = eventsDroppedTotal
     wiredFireAtRef.current = 0
     setWiredPhase('arming')
     setWiredEpoch((n) => n + 1)
@@ -543,7 +849,151 @@ export function TimeSyncView() {
     }, 500)
     await runWiredBurstSync(masterPath, selectedSlavePath)
     wiredFireAtRef.current = Date.now()
+    await waitForSlaveEvent(
+      selectedSlavePath,
+      watchStart,
+      watchDropped,
+      8000,
+      (e) => str(e, 'evt') === 'sync_commit'
+    )
   }, [masterPath, selectedSlavePath, events.length, eventsDroppedTotal])
+
+  const onWiredSyncWithDrift = useCallback(async () => {
+    if (!masterPath || !selectedSlavePath || !selectedSlave) {
+      return
+    }
+
+    // Clear stale compensation before offset sync — leftover drift rates can leave ~ms residuals.
+    await window.lapTimer.serial.writeLine(selectedSlavePath, 'sync drift clear')
+    const clearStart = useAppStore.getState().events.length
+    const clearDropped = useAppStore.getState().eventsDroppedTotal
+    await waitForSlaveEvent(selectedSlavePath, clearStart, clearDropped, 1500, (e) => {
+      return str(e, 'evt') === 'sync_drift_applied' && e.valid === false
+    })
+
+    wiredRunStartRef.current = events.length
+    wiredRunStartDroppedRef.current = eventsDroppedTotal
+    const burstWatchStart = useAppStore.getState().events.length
+    const burstDropped = useAppStore.getState().eventsDroppedTotal
+    wiredFireAtRef.current = 0
+    setWiredPhase('arming')
+    setWiredEpoch((n) => n + 1)
+    if (wiredArmCapTimerRef.current != null) {
+      window.clearTimeout(wiredArmCapTimerRef.current)
+    }
+    wiredArmCapTimerRef.current = window.setTimeout(() => {
+      setWiredPhase((p) => (p === 'arming' ? 'waiting' : p))
+      wiredArmCapTimerRef.current = null
+    }, 500)
+
+    await runWiredBurstSync(masterPath, selectedSlavePath)
+    wiredFireAtRef.current = Date.now()
+
+    await waitForSlaveEvent(
+      selectedSlavePath,
+      burstWatchStart,
+      burstDropped,
+      8000,
+      (e) => str(e, 'evt') === 'sync_commit'
+    )
+    await new Promise((r) => window.setTimeout(r, 150))
+
+    setDriftSeriesBySlave({})
+    setHiddenSeries(new Set())
+    startContinuousSampling()
+  }, [
+    masterPath,
+    selectedSlavePath,
+    selectedSlave,
+    events.length,
+    eventsDroppedTotal,
+    startContinuousSampling
+  ])
+
+  const applyCompensationFromReview = useCallback(async () => {
+    if (!masterPath || !selectedSlavePath || !selectedSlave) {
+      return
+    }
+    const points = driftSeriesBySlave[selectedSlave.deviceCode] ?? []
+    const stats = computeDriftFitStats(points, effectiveIntervalSec)
+    if (!stats) {
+      window.alert('No drift samples to apply.')
+      return
+    }
+    if (samplingPreset === 'precise' && !stats.ready3dp) {
+      const ok = window.confirm(
+        `Precise quality not met (n=${stats.total}, SE=${stats.slopeSe.toFixed(4)} µs/s). Apply anyway?`
+      )
+      if (!ok) {
+        return
+      }
+    } else if (samplingPreset === 'quick' && !stats.readyQuick && stats.total < 50) {
+      const ok = window.confirm(
+        `Only ${stats.total} samples (n≥50 recommended). Apply anyway?`
+      )
+      if (!ok) {
+        return
+      }
+    }
+
+    const rate1000 = slopeToRate1000(stats.slope)
+
+    setSampleModalPhase('applying')
+    const commitWatchStart = events.length
+    const droppedAtWatchStart = eventsDroppedTotal
+    wiredRunStartRef.current = events.length
+    wiredRunStartDroppedRef.current = eventsDroppedTotal
+    wiredFireAtRef.current = 0
+    setWiredPhase('arming')
+    setWiredEpoch((n) => n + 1)
+    if (wiredArmCapTimerRef.current != null) {
+      window.clearTimeout(wiredArmCapTimerRef.current)
+    }
+    wiredArmCapTimerRef.current = window.setTimeout(() => {
+      setWiredPhase((p) => (p === 'arming' ? 'waiting' : p))
+      wiredArmCapTimerRef.current = null
+    }, 500)
+
+    await runWiredSyncWithDrift(masterPath, selectedSlavePath, rate1000)
+    wiredFireAtRef.current = Date.now()
+
+    const commit = await waitForSlaveEvent(
+      selectedSlavePath,
+      commitWatchStart,
+      droppedAtWatchStart,
+      8000,
+      (e) => str(e, 'evt') === 'sync_commit'
+    )
+
+    if (!commit || num(commit, 'drift_rate_1000') == null) {
+      await window.lapTimer.serial.writeLine(selectedSlavePath, `sync drift set ${rate1000}`)
+      await waitForSlaveEvent(
+        selectedSlavePath,
+        commitWatchStart,
+        droppedAtWatchStart,
+        2000,
+        (e) => str(e, 'evt') === 'sync_drift_applied' && e.valid !== false
+      )
+    }
+
+    const acked = Boolean(commit)
+    if (acked) {
+      setSampleModalPhase('success')
+      wiredDriftActiveRef.current = false
+    } else {
+      window.alert('No slave ACK for drift apply — check wiring / LoRa join.')
+      setSampleModalPhase('review')
+    }
+  }, [
+    masterPath,
+    selectedSlavePath,
+    selectedSlave,
+    driftSeriesBySlave,
+    effectiveIntervalSec,
+    samplingPreset,
+    events.length,
+    eventsDroppedTotal
+  ])
 
   useEffect(() => {
     if (wiredPhase !== 'arming' && wiredPhase !== 'waiting') {
@@ -697,25 +1147,31 @@ export function TimeSyncView() {
       continuousOnRef.current &&
       continuousStartMsRef.current > 0
     ) {
-      const tSec = (Date.now() - continuousStartMsRef.current) / 1000
-      const masterTs = testResults.masterTsUs
-      if (masterTs) {
-        setDriftSeriesBySlave((prevSeries) => {
-          const next = { ...prevSeries }
-          for (const row of testResults.rows) {
-            if (!row.slaveTsUs) {
-              continue
+      if (skipFirstDriftSampleRef.current) {
+        skipFirstDriftSampleRef.current = false
+        // Re-anchor t=0 so the first kept point is not shifted by the discarded pulse.
+        continuousStartMsRef.current = Date.now()
+      } else {
+        const tSec = (Date.now() - continuousStartMsRef.current) / 1000
+        const masterTs = testResults.masterTsUs
+        if (masterTs) {
+          setDriftSeriesBySlave((prevSeries) => {
+            const next = { ...prevSeries }
+            for (const row of testResults.rows) {
+              if (!row.slaveTsUs) {
+                continue
+              }
+              const delta = deltaUsNumber(row.slaveTsUs, masterTs)
+              if (delta == null) {
+                continue
+              }
+              const arr = [...(next[row.deviceCode] ?? []), { tSec, deltaUs: delta }]
+              next[row.deviceCode] =
+                arr.length > DRIFT_MAX_POINTS ? arr.slice(-DRIFT_MAX_POINTS) : arr
             }
-            const delta = deltaUsNumber(row.slaveTsUs, masterTs)
-            if (delta == null) {
-              continue
-            }
-            const arr = [...(next[row.deviceCode] ?? []), { tSec, deltaUs: delta }]
-            next[row.deviceCode] =
-              arr.length > DRIFT_MAX_POINTS ? arr.slice(-DRIFT_MAX_POINTS) : arr
-          }
-          return next
-        })
+            return next
+          })
+        }
       }
     }
 
@@ -732,9 +1188,9 @@ export function TimeSyncView() {
         if (continuousOnRef.current && prevPulsePhaseRef.current === 'idle') {
           void onSendPulseRef.current()
         }
-      }, intervalSec * 1000)
+      }, effectiveIntervalSec * 1000)
     }
-  }, [pulsePhase, intervalSec, testResults])
+  }, [pulsePhase, effectiveIntervalSec, testResults])
 
   const syncEvents = useMemo(() => {
     return events
@@ -773,6 +1229,7 @@ export function TimeSyncView() {
             role="tab"
             aria-selected={method === 'test'}
             className={method === 'test' ? 'active' : ''}
+            disabled={samplingSessionActive}
             onClick={() => setMethod('test')}
           >
             Test
@@ -782,6 +1239,7 @@ export function TimeSyncView() {
             role="tab"
             aria-selected={method === 'wired'}
             className={method === 'wired' ? 'active' : ''}
+            disabled={samplingSessionActive}
             onClick={() => setMethod('wired')}
           >
             Wired
@@ -791,6 +1249,7 @@ export function TimeSyncView() {
             role="tab"
             aria-selected={method === 'rf'}
             className={method === 'rf' ? 'active' : ''}
+            disabled={samplingSessionActive}
             onClick={() => setMethod('rf')}
           >
             RF
@@ -827,6 +1286,13 @@ export function TimeSyncView() {
             <div>
               sync_id={num(lastCommit, 'sync_id')} offset_us={num(lastCommit, 'offset_us')}{' '}
               path_delay_us={num(lastCommit, 'path_delay_us')}
+              {num(lastCommit, 'drift_rate_1000') != null ? (
+                <>
+                  {' '}
+                  drift_rate_1000={num(lastCommit, 'drift_rate_1000')}{' '}
+                  drift_anchor_us={str(lastCommit, 'drift_anchor_us')}
+                </>
+              ) : null}
             </div>
           </div>
         )}
@@ -897,12 +1363,13 @@ export function TimeSyncView() {
                 <th>COM</th>
                 <th>Slave at edge</th>
                 <th>Δ (slave − master)</th>
+                <th>Compensation</th>
               </tr>
             </thead>
             <tbody>
               {testResults.rows.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="muted">
+                  <td colSpan={5} className="muted">
                     Send pulse to capture LapTimerClock at edge
                   </td>
                 </tr>
@@ -913,6 +1380,7 @@ export function TimeSyncView() {
                     <td>{r.comPath}</td>
                     <td>{r.slaveTsUs ?? (pulseBusy ? '…' : '—')}</td>
                     <td>{r.delta}</td>
+                    <td>{renderCompensationCell(r.deviceCode)}</td>
                   </tr>
                 ))
               )}
@@ -923,6 +1391,7 @@ export function TimeSyncView() {
             series={driftChartSeries}
             hiddenSeries={hiddenSeries}
             onToggleSeries={handleToggleSeries}
+            intervalSec={effectiveIntervalSec}
           />
 
           <div className="time-sync-actions">
@@ -932,27 +1401,111 @@ export function TimeSyncView() {
           </div>
         </section>
       ) : method === 'wired' ? (
-        <section className="time-sync-panel time-sync-wired-panel">
+        <section
+          className={`time-sync-panel time-sync-wired-panel${wiredMode === 'sync_drift' ? ' time-sync-test-panel' : ''}`}
+        >
           <h2>Wired (GPIO pin 33)</h2>
           <p className="muted">
             One click: arm selected slave + Master, then 8-pulse burst. Master announces first-edge{' '}
             <code>T0</code>; slave fits <code>T0 + i×gap</code> over LoRa.
           </p>
           <p className="muted">
-            Target: {selectedSlave ? `${selectedSlave.deviceCode} (${selectedSlavePath})` : 'select a slave'}
+            Target:{' '}
+            {selectedSlave ? `${selectedSlave.deviceCode} (${selectedSlavePath})` : 'select a slave'}
           </p>
+
+          <div className="time-sync-mode-seg" role="tablist" aria-label="Wired sync mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={wiredMode === 'sync_only'}
+              className={wiredMode === 'sync_only' ? 'active' : ''}
+              disabled={samplingSessionActive}
+              onClick={() => setWiredMode('sync_only')}
+            >
+              Sync clocks only
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={wiredMode === 'sync_drift'}
+              className={wiredMode === 'sync_drift' ? 'active' : ''}
+              disabled={samplingSessionActive}
+              onClick={() => setWiredMode('sync_drift')}
+            >
+              Sync + drift compensate
+            </button>
+          </div>
+
+          {wiredMode === 'sync_drift' ? (
+            <div className="time-sync-row time-sync-preset-row">
+              <span className="time-sync-preset-label">Sampling</span>
+              <div className="time-sync-mode-seg time-sync-preset-seg">
+                <button
+                  type="button"
+                  className={samplingPreset === 'quick' ? 'active' : ''}
+                  disabled={samplingSessionActive || continuousOn}
+                  onClick={() => setSamplingPreset('quick')}
+                >
+                  Quick (3 min)
+                </button>
+                <button
+                  type="button"
+                  className={samplingPreset === 'precise' ? 'active' : ''}
+                  disabled={samplingSessionActive || continuousOn}
+                  onClick={() => setSamplingPreset('precise')}
+                >
+                  Precise
+                </button>
+              </div>
+              {samplingPreset === 'precise' ? (
+                <label className="time-sync-precise-duration">
+                  Duration
+                  <select
+                    value={preciseMinutes}
+                    disabled={samplingSessionActive || continuousOn}
+                    onChange={(e) =>
+                      setPreciseMinutes(Number(e.target.value) as 10 | 15 | 20)
+                    }
+                  >
+                    <option value={10}>10 min</option>
+                    <option value={15}>15 min</option>
+                    <option value={20}>20 min</option>
+                  </select>
+                </label>
+              ) : null}
+              <span className="muted time-sync-interval-fixed">Interval: 3 s</span>
+            </div>
+          ) : null}
 
           <SyncStepper phase={wiredPhase} subtitle={wiredSubtitle} />
 
-          <div className="time-sync-actions">
-            <button
-              type="button"
-              className={`primary time-sync-pulse-btn${wiredBusy ? ' is-busy' : ''}${wiredPhase === 'complete' ? ' is-done' : ''}`}
-              disabled={!masterPath || !selectedSlavePath || wiredBusy}
-              onClick={() => void onWiredSyncNow()}
-            >
-              Sync now
-            </button>
+          <div className="time-sync-actions time-sync-actions-row">
+            {wiredMode === 'sync_only' ? (
+              <button
+                type="button"
+                className={`primary time-sync-pulse-btn${wiredBusy ? ' is-busy' : ''}${wiredPhase === 'complete' ? ' is-done' : ''}`}
+                disabled={!masterPath || !selectedSlavePath || wiredBusy}
+                onClick={() => void onWiredSyncNow()}
+              >
+                Sync now
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`primary time-sync-pulse-btn${wiredBusy ? ' is-busy' : ''}${wiredPhase === 'complete' ? ' is-done' : ''}`}
+                disabled={
+                  !masterPath ||
+                  !selectedSlavePath ||
+                  wiredBusy ||
+                  continuousOn ||
+                  samplingSessionActive
+                }
+                onClick={() => void onWiredSyncWithDrift()}
+              >
+                Sync + drift
+              </button>
+            )}
           </div>
 
           {(wiredPhase === 'partial' || wiredPhase === 'error') && (
@@ -974,12 +1527,13 @@ export function TimeSyncView() {
                 <th>COM</th>
                 <th>Slave at edge (T0)</th>
                 <th>Δ (slave − master)</th>
+                <th>Compensation</th>
               </tr>
             </thead>
             <tbody>
               {!wiredResults.row ? (
                 <tr>
-                  <td colSpan={4} className="muted">
+                  <td colSpan={5} className="muted">
                     Select a slave and press Sync now
                   </td>
                 </tr>
@@ -989,16 +1543,40 @@ export function TimeSyncView() {
                   <td>{wiredResults.row.comPath}</td>
                   <td>{wiredResults.row.slaveTsUs ?? (wiredBusy ? '…' : '—')}</td>
                   <td>{wiredResults.row.delta}</td>
+                  <td>{renderCompensationCell(wiredResults.row.deviceCode)}</td>
                 </tr>
               )}
             </tbody>
           </table>
+
+          {wiredMode === 'sync_drift' ? (
+            <>
+              <DriftChart
+                series={driftChartSeries}
+                hiddenSeries={hiddenSeries}
+                onToggleSeries={handleToggleSeries}
+                intervalSec={effectiveIntervalSec}
+              />
+              <div className="time-sync-actions">
+                <button type="button" className="ghost" onClick={clearDriftSeries}>
+                  Clear series
+                </button>
+              </div>
+            </>
+          ) : null}
 
           {wiredCommit && (
             <div className="time-sync-commit">
               <strong>Clock adjusted (selected slave)</strong>
               <div>
                 sync_id={num(wiredCommit, 'sync_id')} offset_us={num(wiredCommit, 'offset_us')}
+                {num(wiredCommit, 'drift_rate_1000') != null ? (
+                  <>
+                    {' '}
+                    drift_rate_1000={num(wiredCommit, 'drift_rate_1000')}{' '}
+                    drift_anchor_us={str(wiredCommit, 'drift_anchor_us')}
+                  </>
+                ) : null}
               </div>
             </div>
           )}
@@ -1116,6 +1694,25 @@ export function TimeSyncView() {
           )}
         </ul>
       </section>
+
+      <SamplingCountdownModal
+        open={sampleModalOpen}
+        phase={sampleModalPhase}
+        presetLabel={presetLabel}
+        remainingMs={sampleRemainingMs}
+        statsLine={modalStatsLine}
+        series={driftChartSeries}
+        hiddenSeries={hiddenSeries}
+        onToggleSeries={handleToggleSeries}
+        intervalSec={effectiveIntervalSec}
+        onCancel={cancelSamplingSession}
+        onApply={() => void applyCompensationFromReview()}
+        onDiscard={discardReviewSession}
+        onSuccessDone={() => {
+          wiredDriftActiveRef.current = false
+          endSamplingSession()
+        }}
+      />
     </div>
   )
 }

@@ -505,6 +505,50 @@ void LapTimerConsole::trySync_(char* args) {
         LwTimeSync::setPathDelayUs(static_cast<uint32_t>(us));
         return;
     }
+    if (lineStartsWith_(args, "drift")) {
+        args = skipSpaces_(args + 5);
+        if (lineStartsWith_(args, "pending")) {
+            args = skipSpaces_(args + 7);
+            if (*args == '\0') {
+                SerialLog::eventSerialUnknown();
+                return;
+            }
+            long rate = strtol(args, &args, 10);
+            LwTimeSync::setPendingDrift1000(static_cast<int32_t>(rate));
+            return;
+        }
+        if (lineStartsWith_(args, "set")) {
+            args = skipSpaces_(args + 3);
+            if (*args == '\0') {
+                SerialLog::eventSerialUnknown();
+                return;
+            }
+            long rate = strtol(args, &args, 10);
+            args = skipSpaces_(args);
+            uint64_t anchor = 0;
+            if (*args != '\0') {
+                anchor = strtoull(args, &args, 10);
+            } else {
+                (void)LapTimerClock::nowUs();
+                uint32_t micros0 = 0;
+                LapTimerClock::snapshotAnchors(anchor, micros0);
+                (void)micros0;
+            }
+            LapTimerClock::setDriftCompensation(static_cast<int32_t>(rate), anchor, true);
+            SerialLog::eventSyncDriftApplied(LapTimerClock::driftRate1000(), LapTimerClock::driftAnchorEpochUs(), true);
+            return;
+        }
+        if (lineStartsWith_(args, "clear")) {
+            LapTimerClock::clearDriftCompensation(true);
+            LwTimeSync::clearPendingDrift();
+            SerialLog::eventSyncDriftApplied(0, 0, false);
+            return;
+        }
+        // Query current compensation
+        SerialLog::eventSyncDriftApplied(LapTimerClock::driftRate1000(), LapTimerClock::driftAnchorEpochUs(),
+                                         LapTimerClock::driftCompensationValid());
+        return;
+    }
     SerialLog::eventSerialUnknown();
 }
 

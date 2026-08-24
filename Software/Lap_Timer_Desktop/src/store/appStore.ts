@@ -134,6 +134,9 @@ type AppState = {
   events: NdjsonEvent[]
   /** Cumulative count of events dropped by the ring buffer (slice -500). */
   eventsDroppedTotal: number
+  /** True while Time Sync drift sampling countdown is active — blocks leaving the view. */
+  samplingSessionActive: boolean
+  setSamplingSessionActive: (active: boolean) => void
   appSettings: AppSettings
   selectedDeviceCode: string | null
   showAddFlow: boolean
@@ -267,6 +270,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   devices: [],
   events: [],
   eventsDroppedTotal: 0,
+  samplingSessionActive: false,
+  setSamplingSessionActive: (samplingSessionActive) => set({ samplingSessionActive }),
   appSettings: {
     appEui: '0000000000000000',
     appKey: '2B7E151628AED2A6ABF7158809CF4F3C',

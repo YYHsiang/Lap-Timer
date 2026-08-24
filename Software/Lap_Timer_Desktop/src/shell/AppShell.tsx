@@ -13,6 +13,7 @@ export function AppShell() {
   const connectedPaths = useAppStore((s) => s.connectedPaths)
   const masterDeviceCode = useAppStore((s) => s.masterDeviceCode)
   const setView = useAppStore((s) => s.setView)
+  const samplingSessionActive = useAppStore((s) => s.samplingSessionActive)
   const setPortStatus = useAppStore((s) => s.setPortStatus)
   const ingestEvent = useAppStore((s) => s.ingestEvent)
   const loadDevices = useAppStore((s) => s.loadDevices)
@@ -77,6 +78,13 @@ export function AppShell() {
     }
   }
 
+  const trySetView = (next: typeof view) => {
+    if (samplingSessionActive && next !== 'timesync') {
+      return
+    }
+    setView(next)
+  }
+
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -85,35 +93,59 @@ export function AppShell() {
           <button
             type="button"
             className={`ghost${view === 'devices' ? ' active' : ''}`}
-            onClick={() => setView('devices')}
+            disabled={samplingSessionActive && view === 'timesync'}
+            title={
+              samplingSessionActive && view === 'timesync'
+                ? 'Sampling in progress — cancel first'
+                : undefined
+            }
+            onClick={() => trySetView('devices')}
           >
             Devices
           </button>
           <button
             type="button"
             className={`ghost${view === 'logs' ? ' active' : ''}`}
-            onClick={() => setView('logs')}
+            disabled={samplingSessionActive && view === 'timesync'}
+            title={
+              samplingSessionActive && view === 'timesync'
+                ? 'Sampling in progress — cancel first'
+                : undefined
+            }
+            onClick={() => trySetView('logs')}
           >
             Logs
           </button>
           <button
             type="button"
             className={`ghost${view === 'timesync' ? ' active' : ''}`}
-            onClick={() => setView('timesync')}
+            onClick={() => trySetView('timesync')}
           >
             Time Sync
           </button>
           <button
             type="button"
             className={`ghost${view === 'settings' ? ' active' : ''}`}
-            onClick={() => setView('settings')}
+            disabled={samplingSessionActive && view === 'timesync'}
+            title={
+              samplingSessionActive && view === 'timesync'
+                ? 'Sampling in progress — cancel first'
+                : undefined
+            }
+            onClick={() => trySetView('settings')}
           >
             Settings
           </button>
           <button
             type="button"
             className={`ghost${view === 'command' ? ' active' : ''}`}
-            onClick={() => setView('command')}
+            disabled={samplingSessionActive && view === 'timesync'}
+            title={
+              samplingSessionActive && view === 'timesync'
+                ? 'Sampling in progress — cancel first'
+                : undefined
+            }
+            onClick={() => trySetView('command')}
           >
             Command
           </button>

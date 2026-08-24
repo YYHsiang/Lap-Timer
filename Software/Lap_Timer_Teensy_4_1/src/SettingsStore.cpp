@@ -5,6 +5,8 @@
 
 #include <ArduinoJson.h>
 #include <SD.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 bool SettingsStore::sdOk_ = false;
@@ -32,10 +34,13 @@ uint8_t SettingsStore::ulChannel_ = 0;
 uint8_t SettingsStore::txDr_ = 5;
 uint8_t SettingsStore::txPower_ = 0;
 uint8_t SettingsStore::nbTrans_ = 1;
+bool SettingsStore::driftValid_ = false;
+int32_t SettingsStore::driftRate1000_ = 0;
+uint64_t SettingsStore::driftAnchorUs_ = 0;
 
 namespace {
 constexpr const char* kSettingsPath = "/settings.json";
-constexpr int kSettingsVersion = 8;
+constexpr int kSettingsVersion = 9;
 
 uint8_t coerceAutoJoin(uint32_t v) {
     return (v != 0) ? 1u : 0u;
@@ -103,6 +108,9 @@ bool SettingsStore::loadOrCreate_() {
     txDr_ = 5;
     txPower_ = 0;
     nbTrans_ = 1;
+    driftValid_ = false;
+    driftRate1000_ = 0;
+    driftAnchorUs_ = 0;
 
     if (!SD.exists(kSettingsPath)) {
         usedDefault_ = true;
@@ -200,6 +208,21 @@ bool SettingsStore::loadOrCreate_() {
         nbTrans_ = static_cast<uint8_t>(n);
     }
 
+    driftValid_ = doc["drift_valid"] | false;
+    driftRate1000_ = doc["drift_rate_1000"] | 0;
+    {
+        // ArduinoJson may return double for large numbers; prefer string if present.
+        if (doc["drift_anchor_us"].is<const char*>()) {
+            driftAnchorUs_ = strtoull(doc["drift_anchor_us"] | "0", nullptr, 10);
+        } else {
+            driftAnchorUs_ = static_cast<uint64_t>(doc["drift_anchor_us"] | 0ULL);
+        }
+    }
+    if (!driftValid_) {
+        driftRate1000_ = 0;
+        driftAnchorUs_ = 0;
+    }
+
     copyStr(uid64_, sizeof(uid64_), DeviceIdentity::uid64());
     if (initialized_ && !isHexLen(deviceCode_, 8)) {
         copyStr(deviceCode_, sizeof(deviceCode_), DeviceIdentity::deviceCode());
@@ -241,6 +264,13 @@ bool SettingsStore::save_() {
     doc["lw_tx_dr"] = txDr_;
     doc["lw_tx_power"] = txPower_;
     doc["lw_nb_trans"] = nbTrans_;
+    doc["drift_valid"] = driftValid_;
+    doc["drift_rate_1000"] = driftRate1000_;
+    {
+        char anchorBuf[24];
+        snprintf(anchorBuf, sizeof(anchorBuf), "%llu", static_cast<unsigned long long>(driftAnchorUs_));
+        doc["drift_anchor_us"] = anchorBuf;
+    }
     serializeJson(doc, f);
     f.close();
     return true;
@@ -445,6 +475,16 @@ bool SettingsStore::setSessionAndSave(uint32_t devAddr, const uint8_t nwkSKey[16
     return save_();
 }
 
+bool SettingsStore::setDriftAndSave(int32_t rate1000, uint64_t anchorUs, bool valid) {
+    driftValid_ = valid;
+    driftRate1000_ = valid ? rate1000 : 0;
+    driftAnchorUs_ = valid ? anchorUs : 0;
+    if (!sdOk_) {
+        return false;
+    }
+    return save_();
+}
+
 bool SettingsStore::factoryResetAndSave() {
     Role keep = role_;
     role_ = keep;
@@ -468,6 +508,9 @@ bool SettingsStore::factoryResetAndSave() {
     txDr_ = 5;
     txPower_ = 0;
     nbTrans_ = 1;
+    driftValid_ = false;
+    driftRate1000_ = 0;
+    driftAnchorUs_ = 0;
     if (!sdOk_) {
         return false;
     }

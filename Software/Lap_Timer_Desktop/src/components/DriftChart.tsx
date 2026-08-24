@@ -9,7 +9,8 @@ import {
   XAxis,
   YAxis
 } from 'recharts'
-import { fitLineEndpoints, ransacLinear } from '@/lib/ransacLinear'
+import { computeDriftFitStats, type DriftFitStats } from '@/lib/driftFitStats'
+import { fitLineEndpoints } from '@/lib/ransacLinear'
 
 export type DriftPoint = { tSec: number; deltaUs: number }
 
@@ -23,36 +24,48 @@ type DriftChartProps = {
   series: DriftSeriesInput[]
   hiddenSeries: ReadonlySet<string>
   onToggleSeries: (deviceCode: string) => void
+  intervalSec?: number
+  /** Optional map of deviceCode → ready badge override label */
+  badgeByDevice?: Record<string, string>
 }
 
-export function DriftChart({ series, hiddenSeries, onToggleSeries }: DriftChartProps) {
-  const fits = useMemo(() => {
-    const out: Record<string, ReturnType<typeof ransacLinear>> = {}
+export function DriftChart({
+  series,
+  hiddenSeries,
+  onToggleSeries,
+  intervalSec = 3,
+  badgeByDevice
+}: DriftChartProps) {
+  const stats = useMemo(() => {
+    const out: Record<string, DriftFitStats | null> = {}
     for (const s of series) {
-      const pts = s.points.map((p) => ({ x: p.tSec, y: p.deltaUs }))
-      out[s.deviceCode] = ransacLinear(pts)
+      out[s.deviceCode] = computeDriftFitStats(s.points, intervalSec)
     }
     return out
-  }, [series])
+  }, [series, intervalSec])
 
   const fitLines = useMemo(() => {
     const out: Record<string, { tSec: number; deltaUs: number }[]> = {}
     for (const s of series) {
-      const fit = fits[s.deviceCode]
-      if (!fit || s.points.length === 0) {
+      const st = stats[s.deviceCode]
+      if (!st || s.points.length === 0) {
         out[s.deviceCode] = []
         continue
       }
       const xs = s.points.map((p) => p.tSec)
       const xMin = Math.min(...xs)
       const xMax = Math.max(...xs)
-      out[s.deviceCode] = fitLineEndpoints(fit, xMin, xMax).map((p) => ({
+      out[s.deviceCode] = fitLineEndpoints(
+        { slope: st.slope, intercept: st.intercept, inlierCount: st.inlierCount, total: st.total },
+        xMin,
+        xMax
+      ).map((p) => ({
         tSec: p.x,
         deltaUs: p.y
       }))
     }
     return out
-  }, [series, fits])
+  }, [series, stats])
 
   const visibleSeries = series.filter((s) => !hiddenSeries.has(s.deviceCode))
   const hasPoints = series.some((s) => s.points.length > 0)
@@ -70,11 +83,14 @@ export function DriftChart({ series, hiddenSeries, onToggleSeries }: DriftChartP
       <div className="time-sync-drift-kpi">
         {series.map((s) => {
           const hidden = hiddenSeries.has(s.deviceCode)
-          const fit = fits[s.deviceCode]
+          const st = stats[s.deviceCode]
           const drift =
-            fit && s.points.length >= 3
-              ? `${fit.slope >= 0 ? '+' : ''}${fit.slope.toFixed(1)} µs/s`
+            st && s.points.length >= 3
+              ? `${st.slope >= 0 ? '+' : ''}${st.slope.toFixed(3)} µs/s`
               : '—'
+          const badge =
+            badgeByDevice?.[s.deviceCode] ??
+            (st?.ready3dp ? 'Precise ready' : st?.readyQuick ? 'Quick' : '')
           return (
             <span
               key={s.deviceCode}
@@ -82,7 +98,10 @@ export function DriftChart({ series, hiddenSeries, onToggleSeries }: DriftChartP
             >
               <span className="time-sync-drift-kpi-swatch" style={{ background: s.color }} />
               <strong>{s.deviceCode}</strong> {drift}
-              {fit ? ` (n=${fit.total})` : ''}
+              {st ? ` (n=${st.total}` : ''}
+              {st && Number.isFinite(st.slopeSe) ? `, SE ${st.slopeSe.toFixed(4)}` : ''}
+              {st ? ')' : ''}
+              {badge ? <span className="time-sync-drift-badge"> {badge}</span> : null}
             </span>
           )
         })}

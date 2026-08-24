@@ -38,6 +38,16 @@ class LapTimerClock {
     /** Apply signed offset to wall clock (ED sync). Positive means local was behind Master. */
     static void applyOffsetUs(int64_t offsetUs);
 
+    /**
+     * Frequency drift compensation (slave). rate1000 = µs/s × 1000 (3 decimal places).
+     * Soft clock advances by rate relative to anchorEpochUs. Persists via SettingsStore when save=true.
+     */
+    static void setDriftCompensation(int32_t rate1000, uint64_t anchorEpochUs, bool save = true);
+    static void clearDriftCompensation(bool save = true);
+    static bool driftCompensationValid();
+    static int32_t driftRate1000();
+    static uint64_t driftAnchorEpochUs();
+
     // Writes null-terminated datetime string into out (min 24 bytes). Returns true if valid wall time.
     static bool formatNow(char* out, size_t outLen);
 
