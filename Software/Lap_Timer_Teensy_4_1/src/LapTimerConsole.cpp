@@ -513,8 +513,9 @@ void LapTimerConsole::trySync_(char* args) {
                 SerialLog::eventSerialUnknown();
                 return;
             }
-            long rate = strtol(args, &args, 10);
-            LwTimeSync::setPendingDrift1000(static_cast<int32_t>(rate));
+            // Host sends measured Δ(slave−master) slope×1000 (signed). Soft-clock correction = −slope.
+            long measured = strtol(args, &args, 10);
+            LwTimeSync::setPendingDrift1000(static_cast<int32_t>(-measured));
             return;
         }
         if (lineStartsWith_(args, "set")) {
@@ -523,7 +524,8 @@ void LapTimerConsole::trySync_(char* args) {
                 SerialLog::eventSerialUnknown();
                 return;
             }
-            long rate = strtol(args, &args, 10);
+            // Host sends measured Δ slope×1000 (signed). Store soft-clock correction = −slope.
+            long measured = strtol(args, &args, 10);
             args = skipSpaces_(args);
             uint64_t anchor = 0;
             if (*args != '\0') {
@@ -534,7 +536,7 @@ void LapTimerConsole::trySync_(char* args) {
                 LapTimerClock::snapshotAnchors(anchor, micros0);
                 (void)micros0;
             }
-            LapTimerClock::setDriftCompensation(static_cast<int32_t>(rate), anchor, true);
+            LapTimerClock::setDriftCompensation(static_cast<int32_t>(-measured), anchor, true);
             SerialLog::eventSyncDriftApplied(LapTimerClock::driftRate1000(), LapTimerClock::driftAnchorEpochUs(), true);
             return;
         }

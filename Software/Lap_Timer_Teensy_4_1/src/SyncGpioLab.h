@@ -50,9 +50,10 @@ bool burstCompletePending();
 bool takeMasterBurst(uint64_t& t0EpochUs, uint32_t* outStampsUs);
 
 /**
- * Slave: consume completed burst local stamps (raw micros, 16). Returns false if none.
+ * Slave: consume completed burst. outStampsUs = raw micros; outEpochUs = wall epoch at each
+ * edge (arm-anchor converted). Either pointer may be null. Returns false if none.
  */
-bool takeSlaveBurst(uint32_t* outStampsUs, uint8_t& outCount);
+bool takeSlaveBurst(uint32_t* outStampsUs, uint8_t& outCount, uint64_t* outEpochUs = nullptr);
 
 uint8_t edgesCaptured();
 

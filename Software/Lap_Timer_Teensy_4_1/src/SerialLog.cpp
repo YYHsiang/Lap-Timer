@@ -373,11 +373,13 @@ void SerialLog::eventTimeError() {
     emitDoc(doc);
 }
 
-void SerialLog::eventSyncGpioEdge(uint32_t tUs, bool isMaster, uint64_t edgeEpochUs) {
-    eventSyncGpioEdgeIdx(tUs, 0, isMaster, edgeEpochUs);
+void SerialLog::eventSyncGpioEdge(uint32_t tUs, bool isMaster, uint64_t edgeEpochRawUs,
+                                  uint64_t edgeEpochCompUs) {
+    eventSyncGpioEdgeIdx(tUs, 0, isMaster, edgeEpochRawUs, edgeEpochCompUs);
 }
 
-void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, uint64_t edgeEpochUs) {
+void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, uint64_t edgeEpochRawUs,
+                                    uint64_t edgeEpochCompUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
@@ -386,12 +388,16 @@ void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, u
     doc["t_us"] = tUs;
     doc["idx"] = idx;
     doc["role"] = isMaster ? "master" : "slave";
-    if (edgeEpochUs > 0) {
-        char tsUs[LapTimerClock::kTimestampUsStrBufMin];
-        if (LapTimerClock::formatEpochUs(edgeEpochUs, tsUs, sizeof(tsUs))) {
-            doc["ts_us"] = tsUs;
-        }
+    char tsBuf[LapTimerClock::kTimestampUsStrBufMin];
+    if (edgeEpochRawUs > 0 && LapTimerClock::formatEpochUs(edgeEpochRawUs, tsBuf, sizeof(tsBuf))) {
+        doc["ts_us_raw"] = tsBuf;
     }
+    const uint64_t comp = edgeEpochCompUs > 0 ? edgeEpochCompUs : edgeEpochRawUs;
+    if (comp > 0 && LapTimerClock::formatEpochUs(comp, tsBuf, sizeof(tsBuf))) {
+        doc["ts_us"] = tsBuf;
+    }
+    // Primary ts_us is always the compensated domain (equals raw when no drift stored).
+    doc["ts_domain"] = "compensated";
     emitDoc(doc);
 }
 
@@ -597,7 +603,8 @@ void SerialLog::eventHelp() {
     cmds.add("time | time set Y M D h m s");
     cmds.add("sync arm [window_ms] [listen_delay_ms] [arm_deadline_ms]");
     cmds.add("sync trigger | sync cancel | sync pathdelay [us]");
-    cmds.add("sync drift | sync drift pending <rate_1000> | sync drift set <rate_1000> | sync drift clear");
+    cmds.add("sync drift | sync drift pending <measured_slope_1000> | sync drift set <measured_slope_1000> | sync drift clear");
+    cmds.add("(drift pending/set: host sends Δ(slave-master) µs/s×1000; board stores correction=-slope)");
     cmds.add("sync gpio arm [test] | sync gpio fire [once] | sync gpio disarm");
     cmds.add("radio init");
     cmds.add("status");
@@ -665,6 +672,10 @@ void SerialLog::eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwRe
     }
     doc["step"] = step;
     doc["hint"] = hint;
+    // Soft-clock drift compensation persisted on SD (loaded at boot into LapTimerClock).
+    const bool driftOk = SettingsStore::driftValid();
+    doc["drift_valid"] = driftOk;
+    doc["drift_rate_1000"] = driftOk ? SettingsStore::driftRate1000() : 0;
     emitDoc(doc);
 }
 

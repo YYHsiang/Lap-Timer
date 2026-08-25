@@ -12,6 +12,7 @@ type SamplingCountdownModalProps = {
   hiddenSeries: ReadonlySet<string>
   onToggleSeries: (deviceCode: string) => void
   intervalSec?: number
+  stampDomain?: 'raw' | 'compensated'
   onCancel: () => void
   onApply: () => void
   onDiscard: () => void
@@ -35,6 +36,7 @@ export function SamplingCountdownModal({
   hiddenSeries,
   onToggleSeries,
   intervalSec = 3,
+  stampDomain = 'raw',
   onCancel,
   onApply,
   onDiscard,
@@ -75,7 +77,7 @@ export function SamplingCountdownModal({
         ) : null}
 
         {phase === 'applying' ? (
-          <p className="muted time-sync-sample-stats">Waiting for slave sync_commit / ACK…</p>
+          <p className="muted time-sync-sample-stats">Waiting for slave sync_drift_applied ACK…</p>
         ) : null}
 
         {phase === 'measuring' || phase === 'review' ? (
@@ -87,6 +89,7 @@ export function SamplingCountdownModal({
                 hiddenSeries={hiddenSeries}
                 onToggleSeries={onToggleSeries}
                 intervalSec={intervalSec}
+                stampDomain={stampDomain}
               />
             </div>
           </>

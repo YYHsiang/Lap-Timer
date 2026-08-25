@@ -27,7 +27,7 @@ type Props = {
 type IconState = 'ok' | 'pending' | 'fail' | 'idle'
 
 type PipelineIcon = {
-  id: 'sd' | 'init' | 'radio' | 'session' | 'link'
+  id: 'sd' | 'init' | 'radio' | 'session' | 'link' | 'drift'
   label: string
   state: IconState
   title: string
@@ -128,6 +128,23 @@ function buildPipeline(status: BoardStatus | null, serialOn: boolean, role?: str
   const linkUnlocked = sessionUnlocked && sessionOk
   const linkState = !linkUnlocked ? 'idle' : stateFor('link', linkOk, false)
 
+  const driftKnown = status != null && status.driftValid != null
+  const driftOk = Boolean(status?.driftValid)
+  const driftRate = status?.driftRate1000
+  const driftState: IconState =
+    !serialOn || status == null
+      ? 'idle'
+      : driftOk
+        ? 'ok'
+        : driftKnown
+          ? 'idle'
+          : 'idle'
+  const driftTitle = !serialOn
+    ? 'Connect serial to query drift'
+    : driftOk
+      ? `Drift on SD${driftRate != null ? ` (${(driftRate / 1000).toFixed(3)} µs/s)` : ''}`
+      : 'No drift compensation on SD'
+
   return [
     {
       id: 'sd',
@@ -166,6 +183,12 @@ function buildPipeline(status: BoardStatus | null, serialOn: boolean, role?: str
       label: 'Link',
       state: linkState,
       title: linkOk ? 'Link OK' : 'No link yet'
+    },
+    {
+      id: 'drift',
+      label: 'Drift',
+      state: driftState,
+      title: driftTitle
     }
   ]
 }
@@ -206,6 +229,16 @@ function PipelineSvg({ id }: { id: PipelineIcon['id'] }) {
       <svg viewBox="0 0 24 24" focusable="false">
         <path
           d="M12 1 3 5v6c0 5.5 3.8 10.7 9 12 5.2-1.3 9-6.5 9-12V5l-9-4Zm0 10.99h7c-.5 3.9-3.1 7.3-7 8.4v-8.4Zm-1 0V4.26L5 6.94v5.05h6Z"
+          fill="currentColor"
+        />
+      </svg>
+    )
+  }
+  if (id === 'drift') {
+    return (
+      <svg viewBox="0 0 24 24" focusable="false">
+        <path
+          d="M3 17.25 9.75 10.5l3 3L21 5.25V3h-2.25L12.75 9 9.75 6 3 12.75v4.5ZM3 21h18v-2H3v2Z"
           fill="currentColor"
         />
       </svg>
@@ -324,6 +357,18 @@ export function DeviceDetailSheet({
             : 'No device code yet'}
           {device.comPath ? ` · ${device.comPath}` : ''}
         </p>
+        {boardStatus?.driftValid ? (
+          <p style={{ color: 'var(--text-muted)', marginTop: 6, fontSize: '0.9rem' }}>
+            Drift compensation on SD
+            {boardStatus.driftRate1000 != null
+              ? `: ${(boardStatus.driftRate1000 / 1000).toFixed(3)} µs/s`
+              : ''}
+          </p>
+        ) : boardStatus != null && serialOn ? (
+          <p style={{ color: 'var(--text-muted)', marginTop: 6, fontSize: '0.9rem' }}>
+            No drift compensation on SD
+          </p>
+        ) : null}
         {statusHint && boardStatus?.step !== 'ok' && (
           <p style={{ color: 'var(--text-muted)', marginTop: 8, fontSize: '0.9rem' }}>{statusHint}</p>
         )}

@@ -78,6 +78,8 @@ export function formatDriftRate1000(rate1000: number): string {
   return `${v >= 0 ? '+' : ''}${v.toFixed(3)} µs/s`
 }
 
+/** Observed Δ(slave−master) slope → rate1000 for display / host command (same sign as the plot).
+ * Teensy firmware converts to soft-clock correction = −rate at sync drift pending/set. */
 export function slopeToRate1000(slope: number): number {
   return Math.round(slope * 1000)
 }

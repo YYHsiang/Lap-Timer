@@ -275,6 +275,8 @@ void applyDriftAfterOffset_(bool hasDriftField, int32_t rate1000) {
         LapTimerClock::clearDriftCompensation(true);
         return;
     }
+    // SYNC_TIME drift field is soft-clock correction (µs/s × 1000), already converted
+    // from measured Δ slope by Master sync drift pending (−measured). Apply as-is.
     // Anchor must be RAW epoch (same domain as applyDriftCorr_ input).
     (void)LapTimerClock::nowUs();
     uint64_t epoch0 = 0;
@@ -368,15 +370,13 @@ void consumeGpioMaster_() {
 void consumeGpioSlave_() {
     uint8_t n = 0;
     uint32_t stamps[SyncGpioLab::kEdgeCount]{};
-    if (!SyncGpioLab::takeSlaveBurst(stamps, n) || n == 0) {
+    uint64_t epochs[SyncGpioLab::kEdgeCount]{};
+    if (!SyncGpioLab::takeSlaveBurst(stamps, n, epochs) || n == 0) {
         return;
     }
-    uint64_t epoch0 = 0;
-    uint32_t micros0 = 0;
-    LapTimerClock::snapshotAnchors(epoch0, micros0);
     edWiredStampCount_ = n;
     for (uint8_t i = 0; i < n; i++) {
-        edWiredEpochUs_[i] = LapTimerClock::epochUsFromRawMicros(stamps[i], epoch0, micros0);
+        edWiredEpochUs_[i] = epochs[i];
     }
     edWiredAwait_ = true;
     edAwaitTime_ = true;

@@ -29,7 +29,10 @@ class LapTimerClock {
      */
     static uint64_t epochUsFromRawMicros(uint32_t rawMicros, uint64_t epochUs0, uint32_t micros0);
 
-    /** Snapshot anchors for converting a pending ISR stamp (call before fold if needed). */
+    /** Apply stored drift compensation to a RAW epoch (same formula as nowUs()). No-op if unset. */
+    static uint64_t applyDriftToEpochUs(uint64_t rawEpochUs);
+
+    /** Snapshot folded raw anchors for converting a later ISR micros() stamp (arm before edges). */
     static void snapshotAnchors(uint64_t& epochUs0, uint32_t& micros0);
 
     /** Set absolute wall epoch µs (e.g. after sync). Refreshes micros anchor. */

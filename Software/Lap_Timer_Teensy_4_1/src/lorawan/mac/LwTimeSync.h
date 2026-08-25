@@ -68,7 +68,10 @@ uint16_t syncId();
 void setPathDelayUs(uint32_t us);
 uint32_t pathDelayUs();
 
-/** Master: attach drift_rate_1000 (µs/s × 1000) to next SYNC_TIME downlink (Mode 2). */
+/**
+ * Master: attach soft-clock correction (µs/s × 1000) to next SYNC_TIME downlink (Mode 2).
+ * Callers that receive a measured Δ(slave−master) slope from the host must pass −slope.
+ */
 void setPendingDrift1000(int32_t rate1000);
 void clearPendingDrift();
 

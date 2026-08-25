@@ -33,7 +33,12 @@ uint32_t testArmMs_ = 0;
 uint64_t masterT0EpochUs_ = 0;
 bool masterT0Valid_ = false;
 uint32_t completedStampsUs_[kEdgeCount]{};
+uint64_t completedEpochUs_[kEdgeCount]{};
 uint8_t completedCount_ = 0;
+
+uint64_t edgeEpochFromRaw_(uint32_t rawUs, uint64_t epochUs0, uint32_t micros0) {
+    return LapTimerClock::epochUsFromRawMicros(rawUs, epochUs0, micros0);
+}
 
 void stopTimer_() {
     timer_.end();
@@ -45,6 +50,15 @@ void finishBurstSuccess_() {
     completedCount_ = stampCount_;
     for (uint8_t i = 0; i < completedCount_ && i < kEdgeCount; i++) {
         completedStampsUs_[i] = stampsUs_[i];
+        // Prefer arm-time anchors so past ISR stamps never underflow vs a later micros0.
+        if (armEpochUs0_ != 0 || armMicros0_ != 0) {
+            completedEpochUs_[i] = edgeEpochFromRaw_(stampsUs_[i], armEpochUs0_, armMicros0_);
+        } else {
+            uint64_t epoch0 = 0;
+            uint32_t micros0 = 0;
+            LapTimerClock::snapshotAnchors(epoch0, micros0);
+            completedEpochUs_[i] = edgeEpochFromRaw_(stampsUs_[i], epoch0, micros0);
+        }
     }
     completePending_ = true;
     const bool isMaster = SettingsStore::isMaster();
@@ -125,13 +139,10 @@ void resetCapture_() {
     armMicros0_ = 0;
 }
 
-uint64_t edgeEpochFromRaw_(uint32_t rawUs, uint64_t epochUs0, uint32_t micros0) {
-    return LapTimerClock::epochUsFromRawMicros(rawUs, epochUs0, micros0);
-}
-
 void logEdgeIdx_(uint32_t tUs, uint8_t idx, bool isMaster, uint64_t epochUs0, uint32_t micros0) {
-    const uint64_t edgeEpoch = edgeEpochFromRaw_(tUs, epochUs0, micros0);
-    SerialLog::eventSyncGpioEdgeIdx(tUs, idx, isMaster, edgeEpoch);
+    const uint64_t edgeRaw = edgeEpochFromRaw_(tUs, epochUs0, micros0);
+    const uint64_t edgeComp = LapTimerClock::applyDriftToEpochUs(edgeRaw);
+    SerialLog::eventSyncGpioEdgeIdx(tUs, idx, isMaster, edgeRaw, edgeComp);
 }
 
 void disarmTestSlave_(const char* reason) {
@@ -166,6 +177,8 @@ void arm() {
         digitalWrite(kPin, HIGH);
         levelHigh_ = true;
         armed_ = true;
+        // Freeze anchors before the burst so edge micros() convert without uint32 underflow.
+        LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
         SerialLog::eventMsg("sync_gpio_arm", "master");
         return;
     }
@@ -173,6 +186,7 @@ void arm() {
     pinMode(kPin, INPUT_PULLUP);
     attachInterrupt(digitalPinToInterrupt(kPin), isrChange_, CHANGE);
     armed_ = true;
+    LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
     SerialLog::eventMsg("sync_gpio_arm", "slave");
 }
 
@@ -250,6 +264,8 @@ bool fireMaster() {
         arm();
     }
     resetCapture_();
+    // Re-freeze after resetCapture_ cleared arm anchors.
+    LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
     digitalWrite(kPin, HIGH);
     levelHigh_ = true;
     burstStartMs_ = millis();
@@ -317,7 +333,7 @@ bool takeMasterBurst(uint64_t& t0EpochUs, uint32_t* outStampsUs) {
     return true;
 }
 
-bool takeSlaveBurst(uint32_t* outStampsUs, uint8_t& outCount) {
+bool takeSlaveBurst(uint32_t* outStampsUs, uint8_t& outCount, uint64_t* outEpochUs) {
     if (SettingsStore::isMaster() || !completePending_ || testMode_) {
         return false;
     }
@@ -325,6 +341,11 @@ bool takeSlaveBurst(uint32_t* outStampsUs, uint8_t& outCount) {
     if (outStampsUs != nullptr) {
         for (uint8_t i = 0; i < outCount && i < kEdgeCount; i++) {
             outStampsUs[i] = completedStampsUs_[i];
+        }
+    }
+    if (outEpochUs != nullptr) {
+        for (uint8_t i = 0; i < outCount && i < kEdgeCount; i++) {
+            outEpochUs[i] = completedEpochUs_[i];
         }
     }
     completePending_ = false;
@@ -359,13 +380,10 @@ void poll() {
     // Master: finish success path after timer ended in ISR.
     if (SettingsStore::isMaster() && armed_ && !burstRunning_ && stampCount_ >= kEdgeCount && !completePending_ &&
         !timedOut_) {
-        uint64_t epoch0 = 0;
-        uint32_t micros0 = 0;
-        LapTimerClock::snapshotAnchors(epoch0, micros0);
         for (uint8_t i = 0; i < kEdgeCount; i++) {
-            logEdgeIdx_(stampsUs_[i], i, true, epoch0, micros0);
+            logEdgeIdx_(stampsUs_[i], i, true, armEpochUs0_, armMicros0_);
         }
-        masterT0EpochUs_ = edgeEpochFromRaw_(stampsUs_[0], epoch0, micros0);
+        masterT0EpochUs_ = edgeEpochFromRaw_(stampsUs_[0], armEpochUs0_, armMicros0_);
         masterT0Valid_ = true;
         finishBurstSuccess_();
         return;
@@ -378,11 +396,8 @@ void poll() {
             logged_ = 0;
         }
         uint8_t n = stampCount_;
-        uint64_t epoch0 = 0;
-        uint32_t micros0 = 0;
-        LapTimerClock::snapshotAnchors(epoch0, micros0);
         while (logged_ < n && logged_ < kEdgeCount) {
-            logEdgeIdx_(stampsUs_[logged_], logged_, false, epoch0, micros0);
+            logEdgeIdx_(stampsUs_[logged_], logged_, false, armEpochUs0_, armMicros0_);
             logged_++;
         }
         if (n >= kEdgeCount && !completePending_) {

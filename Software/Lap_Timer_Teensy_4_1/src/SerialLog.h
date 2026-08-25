@@ -59,8 +59,10 @@ class SerialLog {
     static void eventTime(const char* tsMs, const char* tsUs = nullptr);
     static void eventTimeError();
 
-    static void eventSyncGpioEdge(uint32_t tUs, bool isMaster, uint64_t edgeEpochUs = 0);
-    static void eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, uint64_t edgeEpochUs = 0);
+    static void eventSyncGpioEdge(uint32_t tUs, bool isMaster, uint64_t edgeEpochRawUs,
+                                  uint64_t edgeEpochCompUs = 0);
+    static void eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, uint64_t edgeEpochRawUs,
+                                     uint64_t edgeEpochCompUs = 0);
     static void eventSyncGpioArmAck(bool isMaster);
     /** reason: edge | timeout | master_done | cancel */
     static void eventSyncGpioDisarmAck(bool isMaster, const char* reason);

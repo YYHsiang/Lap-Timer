@@ -79,15 +79,22 @@ void LapTimerClock::begin() {
     }
 }
 
-uint64_t LapTimerClock::nowUs() {
+void foldRaw_() {
     ensureSoftClock_();
     if (!g_softClockValid) {
-        return 0;
+        return;
     }
     uint32_t m = micros();
     uint32_t delta = (uint32_t)(m - g_micros0);
     g_epochUs0 += (uint64_t)delta;
     g_micros0 = m;
+}
+
+uint64_t LapTimerClock::nowUs() {
+    foldRaw_();
+    if (!g_softClockValid) {
+        return 0;
+    }
     return applyDriftCorr_(g_epochUs0);
 }
 
@@ -95,12 +102,21 @@ uint64_t LapTimerClock::epochUsFromRawMicros(uint32_t rawMicros, uint64_t epochU
     // RAW soft-clock only — do not apply drift here.
     // GPIO sync offset is computed from these stamps and applied to g_epochUs0 (raw).
     // Applying drift in both domains left a multi-ms residual after wired sync.
+    //
+    // Callers MUST pass anchors taken at/before the ISR stamp (e.g. arm time).
+    // Converting a past micros() stamp with a later micros0 underflows uint32 and
+    // adds ~2^32 µs (71:34.967) — wired sync then applies a tiny residual only.
     uint32_t delta = (uint32_t)(rawMicros - micros0);
     return epochUs0 + (uint64_t)delta;
 }
 
+uint64_t LapTimerClock::applyDriftToEpochUs(uint64_t rawEpochUs) {
+    return applyDriftCorr_(rawEpochUs);
+}
+
 void LapTimerClock::snapshotAnchors(uint64_t& epochUs0, uint32_t& micros0) {
-    ensureSoftClock_();
+    // Fold first so anchors match "now"; then freeze the pair for ISR stamp conversion.
+    foldRaw_();
     epochUs0 = g_epochUs0;
     micros0 = g_micros0;
 }

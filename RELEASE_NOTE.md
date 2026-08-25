@@ -1,0 +1,247 @@
+# Release notes — Time sync & drift compensation
+
+**Scope:** `Lap_Timer_Teensy_4_1` (firmware) + `Lap_Timer_Desktop` (host UI)  
+**Theme:** Correct wired offset sync, clear raw vs compensated timestamps, and reliable drift apply.
+
+---
+
+## Summary
+
+This release fixes a class of “clocks look wrong after sync” bugs and clarifies how Desktop and Teensy share time:
+
+1. **Wired Sync clocks** could leave a residual of ~**1 h 11 m 35 s** (`2³²` µs) because GPIO edge times were converted with the wrong clock anchors.
+2. **Drift compensation** is measured on **raw** time and applied with the correct sign on the Teensy (`correction = −measured_slope`).
+3. Every `sync_gpio_edge` now carries **both** `ts_us_raw` and `ts_us` (compensated), and the Desktop UI picks the right field per screen.
+
+Flash **both** master and slave with the updated firmware; reload Desktop.
+
+---
+
+## Timestamp domains
+
+| Field | Meaning |
+|--------|---------|
+| `ts_us_raw` | Soft wall time **without** drift compensation (offset sync / drift fit) |
+| `ts_us` | Soft wall time **with** stored drift applied (`ts_domain: "compensated"`) |
+| Δ | Always **slave − master** on the chosen domain |
+
+| UI surface | Domain | Why |
+|------------|--------|-----|
+| Wired → **Sync clocks only** | **raw** | Offset sync must not mix in drift |
+| Wired → **Drift compensate** (measure plot) | **raw** | Fit crystal drift on uncompensated Δ |
+| **Test** (single edge / continuous) | **compensated** | Verify flat Δ after Apply |
+
+Desktop never rewrites Teensy stamps; it only chooses which JSON field to plot/compare.
+
+---
+
+## Problem 1 — Wired sync “stuck” by ~71:34.967 (micros wrap)
+
+### What you saw
+
+After **Sync clocks only**:
+
+- Master T0 (raw) ≈ `01:32:xx`
+- Slave T0 (raw) ≈ `00:21:xx`
+- Δ ≈ **`−0000-00-00 01:11:34.967…`**
+- `sync_commit.offset_us` was only **~100–200 µs**
+- A second Sync still showed ~1 h 11 m on raw; slave wall time did not jump to match master
+
+Numerically:
+
+```text
+2³² µs = 4_294_967_296 µs = 1 h 11 m 34.967296 s
+```
+
+Displayed Δ matched **−(2³² + small_residual)**. Firmware applied only the small residual.
+
+### Root cause
+
+Soft time is `g_epochUs0 + (micros() − g_micros0)` with `uint32_t` micros (wraps every ~71.6 min).
+
+GPIO edges are stamped in an ISR as raw `micros()`. Converting them to wall epoch must use anchors taken **at or before** the edge:
+
+```text
+edge_epoch = epoch0 + (uint32_t)(edge_micros − micros0)
+```
+
+**Bug:** Burst logging / slave sync path often took a **new** `snapshotAnchors()` *after* the edges (and after other Serial logs had folded the clock). Then `edge_micros < micros0`, the `uint32` subtraction **underflowed**, and the edge epoch gained ~**2³²** µs.
+
+So:
+
+- USB `sync_gpio_edge` strings still showed the true lagging slave clock (~00:21)
+- Sync math used “boosted” slave epochs (~01:32, matching master)
+- `offset_us` ≈ tens–hundreds of µs only → **the real 71-minute gap was never applied**
+
+```mermaid
+flowchart TB
+  subgraph before [Before fix — broken path]
+    A1[Arm / fire burst] --> B1[ISR stores edge micros]
+    B1 --> C1[Poll: snapshotAnchors AFTER edges]
+    C1 --> D1["epoch = epoch0 + (edge − micros0) as uint32"]
+    D1 --> E1{edge < micros0?}
+    E1 -->|yes| F1["Underflow → +2³² µs"]
+    E1 -->|no| G1[OK]
+    F1 --> H1[edWiredEpoch ≈ master T0]
+    H1 --> I1["offset ≈ residual only (~200 µs)"]
+    I1 --> J1[Slave soft clock still ~71 min behind]
+  end
+```
+
+### Fix
+
+1. **`LapTimerClock::snapshotAnchors`** folds the soft clock first, then freezes `(epoch0, micros0)`.
+2. **Burst arm / master fire** freezes **arm-time** anchors before edges.
+3. All burst edge logs and `completedEpochUs_[]` use those arm anchors.
+4. **`takeSlaveBurst`** returns precomputed epochs; `applyWiredOffset_` no longer re-converts stamps against a later snapshot.
+
+```mermaid
+flowchart TB
+  subgraph after [After fix — correct path]
+    A2[Arm / fire: snapshotAnchors → armEpoch, armMicros] --> B2[ISR stores edge micros]
+    B2 --> C2["edge_epoch = armEpoch + (edge − armMicros)"]
+    C2 --> D2[Log ts_us_raw / store completedEpochUs]
+    D2 --> E2[Slave: SYNC_TIME with master T0]
+    E2 --> F2["offset = mean(master_i − slave_i) − path_delay"]
+    F2 --> G2[applyOffsetUs — full gap including any 2³² wrap]
+    G2 --> H2[Next Sync / Test: raw Δ near 0]
+  end
+```
+
+### Wired Sync clocks only — end-to-end flow
+
+```mermaid
+sequenceDiagram
+  participant UI as Desktop
+  participant M as Master Teensy
+  participant S as Slave Teensy
+
+  UI->>S: sync gpio arm
+  Note over S: freeze arm anchors
+  UI->>M: sync gpio arm
+  Note over M: freeze arm anchors
+  UI->>M: sync gpio fire
+  Note over M: re-freeze anchors, 16-edge burst
+  M-->>UI: sync_gpio_edge ×16 (raw + compensated)
+  S-->>UI: sync_gpio_edge ×16 (raw + compensated)
+  M->>M: pending T0 = edge0 epoch (arm anchors)
+  S->>S: edWiredEpoch[] = completedEpochUs (arm anchors)
+  S->>M: SYNC_TIME_REQ (LoRa Class A)
+  M->>S: SYNC_TIME (T_master, optional drift)
+  S->>S: applyWiredOffset_ → sync_commit
+  S-->>UI: sync_commit (offset_us, …)
+```
+
+**Expectation after flash:** first Sync may show a large `offset_us` (including ~2³² if clocks were a wrap apart). A **second** Sync / Test should show raw Δ on the order of µs–ms, not ~1 h 11 m.
+
+---
+
+## Problem 2 — Drift sign / residual slope
+
+### What you saw
+
+After measuring slope and applying compensation, Test plots still showed roughly **twice** the measured drift (wrong sign → residual ≈ 2× measured).
+
+### Fix
+
+| Layer | Behavior |
+|--------|----------|
+| Desktop | Sends **measured** slope × 1000 (`Δ(slave−master)` µs/s × 1000) via `sync drift set` |
+| Teensy `sync drift set` / `pending` | Stores **`correction = −measured`** |
+| LoRa SYNC_TIME drift field | Already-corrected rate; slave applies as-is |
+
+Measure and fit use **raw** stamps so stored compensation does not pollute the slope.
+
+---
+
+## Problem 3 — Mode 2 / UI clarity
+
+### Changes
+
+- Wired mode **“Drift compensate”**: clear drift → sample → **Apply** over USB `sync drift set` only (no GPIO offset burst on Apply).
+- Wired mode **“Sync clocks only”**: GPIO burst + LoRa SYNC_TIME offset (unchanged intent; now with correct epochs).
+- Countdown modal arms immediately when Measure drift is pressed.
+- Explicit domain badges / notes: raw vs compensated per panel.
+
+```mermaid
+flowchart LR
+  subgraph sync_only [Sync clocks only]
+    S1[Sync now] --> S2[GPIO burst]
+    S2 --> S3[LoRa SYNC_TIME]
+    S3 --> S4[applyOffsetUs]
+  end
+
+  subgraph drift [Drift compensate]
+    D1[Measure drift] --> D2[sync drift clear]
+    D2 --> D3[Sample on raw Δ]
+    D3 --> D4[Apply]
+    D4 --> D5["sync drift set measured_slope"]
+    D5 --> D6[Teensy stores −slope]
+  end
+
+  subgraph test [Test]
+    T1[Single / continuous edge] --> T2[Compare compensated Δ]
+  end
+```
+
+---
+
+## Dual timestamps on every GPIO edge
+
+Firmware (`SerialLog::eventSyncGpioEdgeIdx`):
+
+```json
+{
+  "evt": "sync_gpio_edge",
+  "role": "master|slave",
+  "idx": 0,
+  "ts_us_raw": "YYYY-MM-DD HH:MM:SS.uuuuuu",
+  "ts_us": "YYYY-MM-DD HH:MM:SS.uuuuuu",
+  "ts_domain": "compensated"
+}
+```
+
+When no drift is stored, `ts_us` equals `ts_us_raw`.
+
+---
+
+## Files touched (high level)
+
+### Firmware — `Software/Lap_Timer_Teensy_4_1`
+
+| Area | Files |
+|------|--------|
+| Soft clock fold / anchors | `LapTimerClock.cpp`, `LapTimerClock.h` |
+| GPIO burst arm-time epochs | `SyncGpioLab.cpp`, `SyncGpioLab.h` |
+| Wired offset uses precomputed epochs | `lorawan/mac/LwTimeSync.cpp` |
+| Dual stamp emit | `SerialLog.cpp` |
+| Drift set = −measured | `LapTimerConsole.cpp` (+ help text in SerialLog) |
+
+### Desktop — `Software/Lap_Timer_Desktop`
+
+| Area | Files |
+|------|--------|
+| Domain-aware edge pick / Sync & Drift / Test UI | `src/views/TimeSyncView.tsx` |
+| Charts / countdown labels | `src/components/DriftChart.tsx`, `SamplingCountdownModal.tsx` |
+| Drift fit helpers | `src/lib/driftFitStats.ts` |
+
+---
+
+## Verification checklist
+
+1. Flash **master and slave** with this firmware; restart Desktop.
+2. **Sync clocks only** → Sync now → note `offset_us` and raw Δ.
+3. Sync now again → raw Δ should be near **0** (not `−01:11:34.967`).
+4. **Drift compensate** → Measure → Apply → **Test** → compensated Δ should stay roughly flat (slope near 0).
+5. Confirm Sync table badges say **raw**; Test badges say **compensated**.
+
+---
+
+## Glossary
+
+| Term | Definition |
+|------|------------|
+| Soft clock | Teensy wall time from `g_epochUs0` + folded `micros()` |
+| Arm anchors | `(epoch0, micros0)` frozen when arming/firing, before burst edges |
+| `rate1000` | Drift in µs/s × 1000 (three decimal places) |
+| Path delay | Optional calibrated delay subtracted in `offset = meanΔ − path_delay` |

@@ -159,6 +159,9 @@ export type BoardStatus = {
   linkOk?: boolean
   band?: string
   devAddr?: number
+  /** Drift compensation present on SD / loaded into soft clock. */
+  driftValid?: boolean
+  driftRate1000?: number
   step: string
   hint: string
 }
@@ -194,6 +197,8 @@ export async function queryStatus(comPath: string, timeoutMs = 2500): Promise<Bo
         linkOk: boolField(evt, 'link_ok'),
         band: strField(evt, 'band'),
         devAddr: numField(evt, 'dev_addr'),
+        driftValid: boolField(evt, 'drift_valid'),
+        driftRate1000: numField(evt, 'drift_rate_1000'),
         step: strField(evt, 'step') ?? 'ok',
         hint: strField(evt, 'hint') ?? 'ready'
       })

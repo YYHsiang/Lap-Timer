@@ -1345,6 +1345,37 @@ button.ghost.active {
   margin: 0 0 16px;
 }
 
+.time-sync-stamp-note {
+  margin: 0 0 12px;
+}
+
+.time-sync-stamp-domain {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-family: var(--sans, inherit);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+
+.time-sync-stamp-domain.is-raw {
+  background: color-mix(in srgb, var(--muted, #64748b) 22%, transparent);
+  color: var(--muted, #64748b);
+}
+
+.time-sync-stamp-domain.is-compensated {
+  background: color-mix(in srgb, #22c55e 22%, transparent);
+  color: #16a34a;
+}
+
+.time-sync-stamp-note .time-sync-stamp-domain {
+  margin-left: 0;
+  margin-right: 2px;
+}
+
 .time-sync-pulse-btn.is-busy {
   opacity: 0.75;
   cursor: wait;
@@ -1518,6 +1549,10 @@ button.ghost.active {
 .time-sync-drift-chart {
   margin-top: 16px;
   margin-bottom: 12px;
+}
+
+.time-sync-drift-chart-domain {
+  margin: 0 0 8px;
 }
 
 .time-sync-drift-chart-empty {

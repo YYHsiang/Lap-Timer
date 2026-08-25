@@ -27,6 +27,8 @@ type DriftChartProps = {
   intervalSec?: number
   /** Optional map of deviceCode → ready badge override label */
   badgeByDevice?: Record<string, string>
+  /** Edge timestamp domain for this plot (raw vs drift-compensated). */
+  stampDomain?: 'raw' | 'compensated'
 }
 
 export function DriftChart({
@@ -34,7 +36,8 @@ export function DriftChart({
   hiddenSeries,
   onToggleSeries,
   intervalSec = 3,
-  badgeByDevice
+  badgeByDevice,
+  stampDomain
 }: DriftChartProps) {
   const stats = useMemo(() => {
     const out: Record<string, DriftFitStats | null> = {}
@@ -73,6 +76,15 @@ export function DriftChart({
   if (!hasPoints) {
     return (
       <div className="time-sync-drift-chart time-sync-drift-chart-empty">
+        {stampDomain ? (
+          <p className="muted time-sync-stamp-note time-sync-drift-chart-domain">
+            Plot timestamps:{' '}
+            <span className={`time-sync-stamp-domain is-${stampDomain}`}>{stampDomain}</span>
+            {stampDomain === 'compensated'
+              ? ' — Compensated wall time (ts_us); equals raw when no drift is stored.'
+              : ' — Raw wall time (ts_us_raw) for offset sync / drift measuring.'}
+          </p>
+        ) : null}
         <p className="muted">Enable Continuous and wait for samples to plot drift.</p>
       </div>
     )
@@ -80,6 +92,15 @@ export function DriftChart({
 
   return (
     <div className="time-sync-drift-chart">
+      {stampDomain ? (
+        <p className="muted time-sync-stamp-note time-sync-drift-chart-domain">
+          Plot timestamps:{' '}
+          <span className={`time-sync-stamp-domain is-${stampDomain}`}>{stampDomain}</span>
+          {stampDomain === 'compensated'
+            ? ' — Compensated wall time (ts_us); equals raw when no drift is stored.'
+            : ' — Raw wall time (ts_us_raw) for offset sync / drift measuring.'}
+        </p>
+      ) : null}
       <div className="time-sync-drift-kpi">
         {series.map((s) => {
           const hidden = hiddenSeries.has(s.deviceCode)
