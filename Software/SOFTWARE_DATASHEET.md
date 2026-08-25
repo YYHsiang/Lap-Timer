@@ -39,7 +39,7 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
-**Time sync (Phase A/B):** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired (A):** GPIO pin 33 multi-edge burst + FPort-3 `SYNC_TIME` with first-edge `T0` only. **RF (B):** Class A arm → SF5 short proprietary pulse (stamp only) → deferred `SYNC_TIME` with TX-done `T_master`. See §3.7.
+**Time sync (Phase A/B):** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired (A):** GPIO pin 33 multi-edge burst + FPort-3 `SYNC_TIME` with first-edge `T0` only. **RF (B):** Class A arm → SF5 short proprietary pulse (stamp only) → deferred `SYNC_TIME` with TX-done `T_master`. Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See §3.7.
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
@@ -205,19 +205,21 @@ Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
 
 #### Test — GPIO lab (desktop)
 
-One-click **Send pulse**: USB-arm slaves + Master, fire pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at edge). Test does **not** apply `applyOffsetUs` — measure-only. Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper (Idle → Arming → Waiting → Complete) and signed duration Δ = slave − master.
+**Slave selection:** On **Test** and **Wired**, the Slaves list is **multi-select** (click to toggle; selected count in the heading). All connected slaves start selected; disconnects prune the set. **RF** uses single-select (path delay / primary). Only **selected** slave COM paths are armed and counted toward pulse **Complete** — deselect any USB-open slave that is **not** on the pin-33 bus, or the run stays **partial**.
+
+One-click **Send pulse**: USB-arm **selected** slaves + Master, fire pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at edge). Test does **not** apply `applyOffsetUs` — measure-only. Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper (Idle → Arming → Waiting → Complete) and signed duration Δ = slave − master. Δ table / chart series follow the **selected** set.
 
 #### 3.7.1 Continuous drift monitor (Test tab)
 
-**Purpose:** Monitor **clock drift** between Master and each connected slave after a wired sync (or any time clocks are free-running). Wired Phase A applies a **one-time** offset via `applyOffsetUs`; it does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so slave − master Δ grows slowly over time (typically ppm-scale). Repeated Test pulses sample that Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before/after sync or across temperature.
+**Purpose:** Monitor **clock drift** between Master and each **selected** slave after a wired sync (or any time clocks are free-running). Wired Phase A applies a **one-time** offset via `applyOffsetUs`; it does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so slave − master Δ grows slowly over time (typically ppm-scale). Repeated Test pulses sample that Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before/after sync or across temperature.
 
-**Continuous mode:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**; editable on Test for ad-hoc metrology). Free-running — **no** countdown modal and **no** navigation lock (unlike Wired Mode 2 timed sampling). Measure-only — no offset applied.
+**Continuous mode:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**; editable on Test for ad-hoc metrology). Free-running — **no** countdown modal and **no** navigation lock (unlike Wired Mode 2 timed sampling). Measure-only — no offset applied. Same selection rules as a single **Send pulse**.
 
-**Drift chart:** After each successful pulse, the desktop appends one point per connected slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). All connected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. The **same chart** is reused on Wired Mode 2 (§3.7.2).
+**Drift chart:** After each successful pulse, the desktop appends one point per **selected** slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). Selected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. The **same chart** is reused on Wired Mode 2 (§3.7.2).
 
 **RANSAC fit:** Per-slave **RANSAC linear regression** (`ransacLinear.ts` / `driftFitStats.ts`) on (t, Δ) — robust to occasional bad samples (GPIO/IRQ jitter, USB serial backlog). Random two-point hypotheses (≤100 iterations); inlier if |residual| ≤ **50 µs**; best inlier set refit by least squares. Reported KPI: **slope** = drift **µs/s** at **3 decimals** (e.g. `+1.500 µs/s`), **n**, and approximate **SE(slope)**.
 
-**Time difference table:** Columns include Slave / COM / Slave at edge / Δ / **Compensation** — the stored slave drift rate from SD (`drift_rate_1000`), shown as `±X.XXX µs/s` or `—`.
+**Time difference table:** Columns include Slave / COM / Slave at edge / Δ / **Compensation** — the stored slave drift rate from SD (`drift_rate_1000`), shown as `±X.XXX µs/s` or `—`. Rows are the **selected** slaves for that run.
 
 **Why 3 decimal places (`1.500` µs/s, step 0.001):**
 
@@ -247,8 +249,8 @@ Desktop Wired tab offers two modes:
 
 | Mode | Behavior |
 |------|----------|
-| **Sync clocks only** | GPIO burst → `SYNC_TIME` **11 bytes** (T0 only) → `applyOffsetUs`. Existing drift on SD is left unchanged. |
-| **Sync + drift compensate** | One button **Sync + drift**: clear stale slave drift → offset-only wired sync → timed Continuous (Quick/Precise) with countdown + chart (first post-sync pulse discarded). **Cancel** discards points (no apply prompt). When the timer ends, modal **review**: **Apply compensation** (T0 + rate → slave ACK → success animation) or **Discard**. |
+| **Sync clocks only** | GPIO burst → `SYNC_TIME` **11 bytes** (T0 only) → `applyOffsetUs` on each **selected** slave. Existing drift on SD is left unchanged. |
+| **Drift compensate** | **Measure drift**: clear stale drift on selected slaves → timed Continuous (Quick/Precise) with countdown + chart. **Cancel** discards points. When the timer ends, modal **review**: **Apply compensation** (per-selected-slave rate → USB ACK → success) or **Discard**. Use **Sync clocks only** first for offset sync. |
 
 **SYNC_TIME payload (FPort 3, cmd `0x04`):**
 
@@ -288,7 +290,7 @@ CLI split `arm` / `fire` still exists; Test UI uses one-button sequence only.
 
 #### Phase A — wired
 
-1. Arm Master (OUT) + Slave (CHANGE IRQ) on pin 33; common GND. Desktop **Sync now** (Wired tab): one-button USB arm of **selected slave** + Master, then `sync gpio fire` burst; horizontal stepper (Idle → Arming → Waiting → Done); T0 `ts_us` table + signed duration Δ; `sync_commit` when LoRa offset applied. No path-delay control on Wired (RF tab / CLI `sync pathdelay` unchanged).
+1. Arm Master (OUT) + Slave(s) (CHANGE IRQ) on pin 33; common GND. Desktop **Sync now** (Wired tab): one-button USB arm of **all selected** slaves + Master, then `sync gpio fire` burst; horizontal stepper (Idle → Arming → Waiting → Done); T0 `ts_us` table (one row per selected slave) + signed duration Δ; `sync_commit` when each slave applies LoRa offset. No path-delay control on Wired (RF tab / CLI `sync pathdelay` unchanged).
 2. Master `sync gpio fire`: non-blocking `IntervalTimer` train (immediate first edge, then 10 ms gaps). Watchdog **500 ms** after first edge → `sync_gpio_timeout` if fewer than 16 edges (bad wiring).
 3. Master keeps **only** `T0` (wall epoch µs of edge 0). Implied schedule: `T_i = T0 + i × 10000`.
 4. Slave stores local `S_0…S_15`, sends FPort-3 `SYNC_TIME_REQ` (`0x03`).
@@ -315,10 +317,12 @@ Constants are fixed in firmware (`SyncGpioLab::kPulses` / `kGapUs`); not sent ov
 sequenceDiagram
   participant UI as Desktop
   participant M as Master
-  participant S as SelectedSlave
+  participant S as SelectedSlaves
 
-  UI->>S: sync gpio arm
-  S-->>UI: sync_gpio_arm slave
+  loop each selected slave
+    UI->>S: sync gpio arm
+    S-->>UI: sync_gpio_arm slave
+  end
   UI->>M: sync gpio arm
   M-->>UI: sync_gpio_arm master
   UI->>M: sync gpio fire
@@ -655,3 +659,4 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-08-24 | Wired Sync+drift: Start sampling button (no auto-start on mode select) |
 | 2026-08-24 | Wired Sync+drift: single Sync + drift button (sync time, then start Continuous) |
 | 2026-08-24 | Sync+drift: measure→review Apply/Discard; cancel discards; clear stale drift before measure |
+| 2026-08-25 | Time sync Test/Wired **multi-select** slaves; arm/complete only selected COM paths; Wired Sync now multi-slave burst; Drift compensate = Measure drift on selected set |

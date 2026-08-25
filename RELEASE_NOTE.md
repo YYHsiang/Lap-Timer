@@ -5,6 +5,26 @@
 
 ---
 
+## Multi-slave COM selection (Desktop)
+
+**Problem:** With more than one slave open on USB, **Test** (and continuous / drift sampling) armed **every** connected slave COM and required **all** of them to report a GPIO edge before marking the pulse **Complete**. Extra ports that were not on the pin-33 bus stayed **partial**, so continuous drift never recorded points. Slave chips were **single-select**, which did not control who was armed. **Wired → Sync now** only targeted one slave per burst.
+
+**Fix (Desktop `TimeSyncView`):**
+
+| Change | Behavior |
+|--------|----------|
+| **Multi-select** | On **Test** and **Wired**, click slave chips to toggle selection (multiple highlighted). **RF** stays single-select (path delay / primary). |
+| **Default** | All currently connected slaves start selected; disconnects prune the set. |
+| **Test / Continuous** | Arm and “complete” only for **selected** slave paths (+ Master). Deselect any COM slave not wired to pin 33. |
+| **Wired → Sync now** | Arms **all selected** slaves, then Master, then one burst; waits for `sync_commit` per selected path. Δ table shows one row per selected slave. |
+| **Wired → Drift compensate** | Clear / measure / apply use the **selected** set (per-slave fit + `sync drift set`). |
+
+No firmware change required for this UI behavior. Reload Desktop after updating.
+
+**How to use:** Connect Master + slaves → Time sync → select only GPIO-bus slaves → **Send pulse** / **Sync now**.
+
+---
+
 ## Summary
 
 This release fixes a class of “clocks look wrong after sync” bugs and clarifies how Desktop and Teensy share time:
@@ -12,6 +32,7 @@ This release fixes a class of “clocks look wrong after sync” bugs and clarif
 1. **Wired Sync clocks** could leave a residual of ~**1 h 11 m 35 s** (`2³²` µs) because GPIO edge times were converted with the wrong clock anchors.
 2. **Drift compensation** is measured on **raw** time and applied with the correct sign on the Teensy (`correction = −measured_slope`).
 3. Every `sync_gpio_edge` now carries **both** `ts_us_raw` and `ts_us` (compensated), and the Desktop UI picks the right field per screen.
+4. **Multi-slave USB:** Test/Wired multi-select so only selected COM slaves are armed (see above).
 
 Flash **both** master and slave with the updated firmware; reload Desktop.
 
@@ -221,7 +242,7 @@ When no drift is stored, `ts_us` equals `ts_us_raw`.
 
 | Area | Files |
 |------|--------|
-| Domain-aware edge pick / Sync & Drift / Test UI | `src/views/TimeSyncView.tsx` |
+| Domain-aware edge pick / Sync & Drift / Test UI / multi-slave select | `src/views/TimeSyncView.tsx` |
 | Charts / countdown labels | `src/components/DriftChart.tsx`, `SamplingCountdownModal.tsx` |
 | Drift fit helpers | `src/lib/driftFitStats.ts` |
 
@@ -234,6 +255,7 @@ When no drift is stored, `ts_us` equals `ts_us_raw`.
 3. Sync now again → raw Δ should be near **0** (not `−01:11:34.967`).
 4. **Drift compensate** → Measure → Apply → **Test** → compensated Δ should stay roughly flat (slope near 0).
 5. Confirm Sync table badges say **raw**; Test badges say **compensated**.
+6. With **two+** slave COMs open: multi-select only the GPIO-wired slave(s) → **Send pulse** reaches **Done** (not partial). Optional: select several wired slaves → **Sync now** syncs that set in one burst.
 
 ---
 
