@@ -63,6 +63,12 @@ class SerialLog {
                                   uint64_t edgeEpochCompUs = 0);
     static void eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, uint64_t edgeEpochRawUs,
                                      uint64_t edgeEpochCompUs = 0);
+    /** Slave USB: local photoeye hit before LoRa UL. */
+    static void eventGateEdgeLocal(uint8_t gateId, uint32_t tUs, uint64_t edgeEpochRawUs,
+                                   uint64_t edgeEpochCompUs);
+    /** Master USB: FPort-1 gate edge from ED. */
+    static void eventGateEdge(uint8_t gateId, uint32_t devAddr, const uint8_t* devEui, uint64_t edgeEpochRawUs,
+                              uint64_t edgeEpochCompUs);
     static void eventSyncGpioArmAck(bool isMaster);
     /** reason: edge | timeout | master_done | cancel */
     static void eventSyncGpioDisarmAck(bool isMaster, const char* reason);

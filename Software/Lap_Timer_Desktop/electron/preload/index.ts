@@ -83,5 +83,15 @@ contextBridge.exposeInMainWorld('lapTimer', {
       nbTrans: number
       linkCheckIntervalMs: number
     }): Promise<{ ok: boolean }> => ipcRenderer.invoke('settings:save', settings)
+  },
+  skidpadSettings: {
+    load: (): Promise<{
+      startFinishDeviceCode: string | null
+      startFinishDevEui: string | null
+    }> => ipcRenderer.invoke('skidpadSettings:load'),
+    save: (settings: {
+      startFinishDeviceCode: string | null
+      startFinishDevEui: string | null
+    }): Promise<{ ok: boolean }> => ipcRenderer.invoke('skidpadSettings:save', settings)
   }
 })

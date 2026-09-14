@@ -9,6 +9,7 @@ Update when rails, connectors, or major parts change.
 | MCU module | Teensy 4.1 |
 | Radio | Seeed Wio SX1262 |
 | Board sensors | BME280, MLX90614 |
+| GNSS (optional) | **u-blox NEO-M8N** breakout (SMA/IPEX) via 5-pin socket — UART **Serial8** + **PPS** ([§7.5](#75-gnss-neo-m8n), [§11](#11-gnss--teensy-pin-map)) |
 | Beam input | NPN photoeye via M8 or M12 (paralleled; `J_SENS_SEL` + 1 kΩ + `INPUT_PULLUP`) |
 | USB | USB-C receptacle + PD sink (power); data via **P2** 3P to Teensy Micro-USB; `+5V` → **`VIN`** + **`VUSB`** (pin 68) |
 | RTC backup | Renata **SMTU2032-C.TR** + CR2032 → Teensy **`VBAT`** |
@@ -31,11 +32,13 @@ Update when rails, connectors, or major parts change.
     - 7.2.1 [Dual TPSM33615FRDNR connections](#721-dual-tpsm33615frdnr-connections)
     - 7.3 [Photoeye (NPN)](#73-photoeye-npn)
     - 7.4 [RTC coin cell (VBAT)](#74-rtc-coin-cell-vbat)
+    - 7.5 [GNSS (NEO-M8N)](#75-gnss-neo-m8n)
 8. [5 V PD fallback](#8-5-v-pd-fallback)
 9. [Status LEDs](#9-status-leds)
 10. [Board I2C (BME280 / MLX90614)](#10-board-i2c-bme280--mlx90614)
-11. [I/O notes](#11-io-notes)
-12. [Revision history](#12-revision-history)
+11. [GNSS / Teensy pin map](#11-gnss--teensy-pin-map)
+12. [I/O notes](#12-io-notes)
+13. [Revision history](#13-revision-history)
 
 ---
 
@@ -45,20 +48,21 @@ Update when rails, connectors, or major parts change.
 USB-C ──► TPS25730D ──► PPHV (prefer 12 V, fallback 5 V)
                           │
                           ├─► TPSM33615FRDNR ──► +5V  ──► Teensy 4.1 VIN + VUSB
-                          ├─► TPSM33615FRDNR ──► +3V3 ──► SX1262, BME280, MLX90614
+                          ├─► TPSM33615FRDNR ──► +3V3 ──► SX1262, BME280, MLX90614 (, GNSS if direct-3V3)
                           └─► PPHV / 12 V ──► M8 / M12 photoelectric sensor
 
 CR2032 ──► SMTU2032-C ──► Teensy VBAT (RTC / SNVS only; not a system rail)
 
 USB-C D+/D− ──► P2 (3P) ──► Teensy Micro-USB (programming / CDC)
 Board +5V ──► Teensy VIN (pin 55) and VUSB (pin 68)
+GNSS (opt.) ──► 5P socket ──► Teensy Serial8 (34/35) + PPS (36)
 ```
 
 | Domain | Voltage | Loads |
 |--------|---------|--------|
 | **PPHV** | 5–12 V (PD) | Sensor supply; VIN of both TPSM33615FRDNR |
-| **+5 V** | 5 V | Teensy **`VIN`** + Teensy **`VUSB`** (serial) |
-| **+3.3 V** | 3.3 V | Wio-SX1262, BME280, MLX90614, pullups / logic |
+| **+5 V** | 5 V | Teensy **`VIN`** + Teensy **`VUSB`** (serial); GNSS breakout **VCC** if onboard LDO needs 5 V |
+| **+3.3 V** | 3.3 V | Wio-SX1262, BME280, MLX90614, pullups / logic; GNSS **VCC** if breakout is direct-3.3 V |
 | **VBAT** | ~3 V (CR2032) | Teensy 4.1 **`VBAT`** — onboard RTC only |
 | **GND** | 0 V | Common |
 
@@ -71,8 +75,8 @@ Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed th
 | Rail net | Nominal | Source | Consumers |
 |----------|---------|--------|-----------|
 | `PPHV` | 12 V prefer (5 V fallback) | TPS25730D `PPHV` | Photoelectric `SENS_V+`; both buck VIN |
-| `+5V` | 5.0 V | **TPSM33615FRDNR** from `PPHV` (see §7.2) | Teensy 4.1 **`VIN`** (55) and **`VUSB`** (68) |
-| `+3V3` | 3.3 V | **TPSM33615FRDNR** from `PPHV` (see §7.1) — **not** from `+5V` | SX1262, BME280, MLX90614, I2C pullups |
+| `+5V` | 5.0 V | **TPSM33615FRDNR** from `PPHV` (see §7.2) | Teensy 4.1 **`VIN`** (55) and **`VUSB`** (68); GNSS VCC if breakout LDO needs 5 V ([§7.5](#75-gnss-neo-m8n)) |
+| `+3V3` | 3.3 V | **TPSM33615FRDNR** from `PPHV` (see §7.1) — **not** from `+5V` | SX1262, BME280, MLX90614, I2C pullups; GNSS if direct-3.3 V ([§7.5](#75-gnss-neo-m8n)) |
 | `SENS_V+` | = `PPHV` (12 V class) | Tied to `PPHV` (fused/protected as needed) | M8 pin 1 ∥ M12 pin 1 |
 | `SENS_GND` | GND | Plane | M8 pin 3 ∥ M12 pin 3 |
 | `SENS_IO2` | NPN complementary / NO–NC (optional) | M8 pin 2 ∥ M12 pin 2 | `J_SENS_SEL` pin 1 |
@@ -339,8 +343,9 @@ Set the photoeye to **Light-ON** so GPIO HIGH = beam blocked (matches silk **SEN
 | SX1262 TX | — | ~28 mA @ +14 dBm / ~100–120 mA @ +22 dBm |
 | BME280 | &lt; 1–3 mA | brief |
 | MLX90614 | ~1.5–2.5 mA | ~2.5 mA |
+| GNSS NEO-M8N (if on `+3V3`) | ~25–45 mA | acquisition peaks higher |
 | Misc / pullups | ~1–5 mA | — |
-| **Rail design** | ~20–40 mA listen | **≥ 500 mA** continuous rating |
+| **Rail design** | ~20–40 mA listen (+ GNSS if fitted) | **≥ 500 mA** continuous rating |
 
 ### PPHV / sensor
 
@@ -377,6 +382,7 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 | [§5](#5-photoelectric-sensor-m8--m12) | Sensor select | **`J_SENS_SEL`** 3P 2.54 mm (default jumper **2–3**) |
 | [§4](#4-usb-c-and-pd) | USB data pigtail **P2** | Würth **61300311121** 3P (`D−` / `D+` / `GND`) |
 | [§7.4](#74-rtc-coin-cell-vbat) | RTC coin-cell holder | Renata **SMTU2032-C.TR** (cell: **CR2032**) |
+| [§7.5](#75-gnss-neo-m8n) | GNSS + PPS (time sync Phase D) | **u-blox NEO-M8N** breakout with **PPS** + SMA/IPEX |
 
 ---
 
@@ -384,7 +390,7 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 
 **Locked:** `PPHV` → **+3V3** with the same module as §7.2 — **TPSM33615FRDNR**. Do **not** feed this VIN from `+5V`.
 
-**+3V3 load:** SX1262 + BME280 + MLX90614 only (Teensy on +5 V). Listen **~20–40 mA**, TX peak **~110–150 mA**. Design ≥ **0.5 A**.
+**+3V3 load:** SX1262 + BME280 + MLX90614 (+ optional GNSS if direct-3.3 V). Teensy on +5 V. Listen **~20–40 mA**, TX peak **~110–150 mA**. Design ≥ **0.5 A**.
 
 Table A is the earlier **5 V → 3.3 V** (Option 2) survey. Those 5.5 V-class parts cannot take `PPHV` at 12 V.
 
@@ -547,6 +553,33 @@ CR2032 (−) ── SMTU2032-C ── GND
 
 PJRC: a **CR2032** on `VBAT`–`GND` is the recommended backup. i.MX RT1062 `VBAT` max is **3.6 V**; a fresh CR2032 (~3.0–3.2 V) is in range. No extra FET or LDO on this net.
 
+### 7.5 GNSS (NEO-M8N)
+
+**Locked (optional daughter):** **u-blox NEO-M8N** breakout with exposed **PPS / TIMEPULSE**, UART NMEA, and **SMA or IPEX** for an active antenna. Used for software Phase D absolute time / secondary slave sync (`LapTimerClock` + PPS edge). Firmware still roadmap — hardware pin lock is below ([§11](#11-gnss--teensy-pin-map)).
+
+| Item | Lock |
+|------|------|
+| Chip / module | **NEO-M8N** (or pin-compatible NEO-M8 breakout with PPS) |
+| Example SKU | TaiwanIoT NEO-M8N SMA/IPEX dual-GNSS breakout (or equivalent) |
+| Connector | **5-pin 2.54 mm socket** on the carrier (pluggable lab / field module) |
+| Interface | UART **Serial8** + GPIO **PPS** |
+| Default UART | **9600** 8N1 NMEA-0183 (configurable via u-center) |
+| Antenna | Active antenna on **SMA** (or IPEX→SMA pigtail); needs clear sky for fix / useful PPS |
+
+**VCC / rail:** many breakouts have an onboard **3.3 V LDO** and expect **5 V on VCC** → use board **`+5V`**. Direct-3.3 V boards (no LDO, or labeled 3V3-only) → board **`+3V3`**. UART/PPS stay **3.3 V TTL** either way (Teensy is **not** 5 V tolerant). Do **not** back-feed Teensy’s `3.3V` pin from the carrier rail.
+
+**Do not buy** GPS boards that omit a **PPS** pin/pad — NMEA-only time is ms-class and is not the Phase D edge reference.
+
+Suggested 5P silk order (match the purchased module if different):
+
+| Header | Net | Teensy |
+|--------|-----|--------|
+| 1 | `GPS_PPS` | pin **36** |
+| 2 | `GPS_RX` (module RX) | pin **35** (TX8) |
+| 3 | `GPS_TX` (module TX) | pin **34** (RX8) |
+| 4 | `GND` | GND |
+| 5 | `GPS_VCC` | `+5V` or `+3V3` per breakout |
+
 ---
 
 ## 8. 5 V PD fallback
@@ -682,7 +715,38 @@ Teensy Wire (I2C0)
 
 ---
 
-## 11. I/O notes
+## 11. GNSS / Teensy pin map
+
+### Teensy GPIO / UART allocation (timing-related)
+
+| Teensy pin | Role | Notes |
+|------------|------|--------|
+| **20** (A6) | Photoeye `SENS_MCU` | FALLING IRQ; firmware `Photoeye::kPin` |
+| **33** | Wired sync (Phase A / Test) | `SyncGpioLab::kPin`; 8-pulse / single-edge lab bus |
+| **34** | GNSS UART **RX8** | `Serial8` receive ← GPS **TX** ([PJRC UART](https://www.pjrc.com/teensy/td_uart.html)) |
+| **35** | GNSS UART **TX8** | `Serial8` transmit → GPS **RX** |
+| **36** | GNSS **PPS** | Rising-edge IRQ (UTC second after fix) |
+
+Cross UART (**TX → RX**):
+
+```text
+Teensy 34 (RX8)  ←  GPS TX
+Teensy 35 (TX8)  →  GPS RX
+Teensy 36        ←  GPS PPS / TIMEPULSE
+GND              ──  GPS GND
++5V or +3V3      ──  GPS VCC   (see §7.5 — LDO vs direct)
+```
+
+| Port | Teensy 4.1 default (PJRC) |
+|------|---------------------------|
+| **Serial8** Receive | **34** (alt 48 / xbar) |
+| **Serial8** Transmit | **35** |
+
+Firmware: `Serial8.begin(9600)` for stock NMEA; stamp PPS on pin **36** into `LapTimerClock` (software Phase D — see `SOFTWARE_DATASHEET` §3.7 / §8).
+
+---
+
+## 12. I/O notes
 
 - BME280 + MLX90614 share Teensy **`Wire`** on **`A4`/`A5`** (pins **18**/**19**); pullups on the **BME280 only**; 100 kHz — [§10](#10-board-i2c-bme280--mlx90614). 3.3 V logic — OK.
 - **Topology locked Option 1:** two **TPSM33615FRDNR** from `PPHV` ([§3](#3-rail-topology-options), [§7.2.1](#721-dual-tpsm33615frdnr-connections)). Do not cascade 3.3 V from `+5V`.
@@ -693,14 +757,16 @@ Teensy Wire (I2C0)
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
 - `SENS_IO2` / `SENS_OUT`: **NPN only** — `J_SENS_SEL` (one jumper) → 1 kΩ series + Teensy `INPUT_PULLUP`. Default jumper **2–3** (pin 4). No 12 V pull-up, no PNP. Do not mate M8 and M12 together. **SENS** LED taps the Teensy-side (3.3 V) node — see [§9 Status LEDs](#9-status-leds) and [§5](#5-photoelectric-sensor-m8--m12).
 - Teensy **`VBAT`**: CR2032 in **SMTU2032-C.TR** ([§7.4](#74-rtc-coin-cell-vbat)). RTC holdover only — never tie to `+3V3` / `+5V` / `PPHV`.
+- Optional **GNSS**: 5P socket, **Serial8** pins **34/35**, **PPS** pin **36** — [§7.5](#75-gnss-neo-m8n), [§11](#11-gnss--teensy-pin-map). Confirm breakout VCC rail (5 V LDO vs direct 3.3 V).
 - Future **pack** battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; both bucks stay downstream of `PPHV`. Distinct from the RTC coin cell.
 
 ---
 
-## 12. Revision history
+## 13. Revision history
 
 | Date | Change |
 |------|--------|
+| 2026-09-14 | §7.5 / §11 **GNSS lock:** NEO-M8N + 5P socket; Teensy **34=RX8 ← GPS TX**, **35=TX8 → GPS RX**, **36=PPS**; VCC `+5V` or `+3V3` per breakout; pin map with photoeye **20** / wired sync **33** |
 | 2026-08-17 | §10 **Board I2C lock:** BME280 + MLX90614 share Teensy **`Wire`** on **`A4`/`A5`** (pins **18**/**19**); pullups on **BME280 only**; 100 kHz; addresses `0x76`/`0x77` and `0x5A`. Supersede split `I2C_0` / `I2C_2` |
 | 2026-08-16 | §4 **P2 3P data-only** (Würth **61300311121**: `D−`/`D+`/`GND`) → Teensy Micro-USB; board `+5V` → **`VIN`** (55) and **`VUSB`** (68); IC1 50/51 NC; mermaid USB flowchart; dual-USB 5 V warning |
 | 2026-08-16 | §7.2.1 **PGOOD unused:** +5 V **NC / float** (no net, no resistor); +3.3 V **NC / float** (optional 10 kΩ + test pad); not to Teensy |

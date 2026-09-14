@@ -6,6 +6,7 @@ import { DevicesView } from '@/views/DevicesView'
 import { LogsView } from '@/views/LogsView'
 import { CommandView } from '@/views/CommandView'
 import { TimeSyncView } from '@/views/TimeSyncView'
+import { SkidpadView } from '@/views/SkidpadView'
 
 export function AppShell() {
   const view = useAppStore((s) => s.view)
@@ -35,6 +36,7 @@ export function AppShell() {
   useEffect(() => {
     void loadDevices()
     void loadAppSettings()
+    void useAppStore.getState().loadSkidpadSettings()
     const unsubLine = window.lapTimer.serial.onLine((obj) => ingestEvent(obj))
     const unsubStatus = window.lapTimer.serial.onStatus((status) => setPortStatus(status))
     void window.lapTimer.serial.list().then(setPorts)
@@ -125,6 +127,19 @@ export function AppShell() {
           </button>
           <button
             type="button"
+            className={`ghost${view === 'skidpad' ? ' active' : ''}`}
+            disabled={samplingSessionActive && view === 'timesync'}
+            title={
+              samplingSessionActive && view === 'timesync'
+                ? 'Sampling in progress — cancel first'
+                : undefined
+            }
+            onClick={() => trySetView('skidpad')}
+          >
+            Skidpad
+          </button>
+          <button
+            type="button"
             className={`ghost${view === 'settings' ? ' active' : ''}`}
             disabled={samplingSessionActive && view === 'timesync'}
             title={
@@ -165,13 +180,15 @@ export function AppShell() {
         </div>
       </header>
 
-      <main className={`main-canvas${view === 'command' ? ' command-canvas' : ''}`}>
+      <main className={`main-canvas${view === 'command' ? ' command-canvas' : ''}${view === 'skidpad' ? ' skidpad-canvas' : ''}`}>
         {view === 'devices' ? (
           <DevicesView />
         ) : view === 'logs' ? (
           <LogsView />
         ) : view === 'timesync' ? (
           <TimeSyncView />
+        ) : view === 'skidpad' ? (
+          <SkidpadView />
         ) : view === 'settings' ? (
           <SettingsView />
         ) : (

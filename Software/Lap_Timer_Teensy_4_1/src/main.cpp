@@ -6,6 +6,7 @@
 #include "SdLog.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
+#include "Photoeye.h"
 #include "SyncGpioLab.h"
 #include "lorawan/LwStack.h"
 
@@ -28,6 +29,7 @@ void threadRadio(void* /*arg*/) {
                 LwStack::instance().phy().setDio1Action(onRadioDio1);
             }
             SyncGpioLab::begin();
+            Photoeye::begin();
         }
 
         LT.pollRadioInitAutoRetry();
@@ -35,6 +37,7 @@ void threadRadio(void* /*arg*/) {
         RadioCommands::drainAll();
         LwStack::instance().poll();
         SyncGpioLab::poll();
+        Photoeye::poll();
         LT.pollRadioHealth();
         threads.yield();
     }
@@ -66,6 +69,7 @@ void setup() {
     SettingsStore::emitBootEvents();
     SdLog::begin();
     SyncGpioLab::begin();
+    Photoeye::begin();
 
     LT.init();
     LT.setDio1Action(onRadioDio1);

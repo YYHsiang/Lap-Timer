@@ -128,8 +128,13 @@ export function displayDeviceTitle(device: Device): string {
   return shortDeviceCode(device.deviceCode) || device.deviceCode
 }
 
+export type SkidpadSettings = {
+  startFinishDeviceCode: string | null
+  startFinishDevEui: string | null
+}
+
 type AppState = {
-  view: 'devices' | 'logs' | 'command' | 'settings' | 'timesync'
+  view: 'devices' | 'logs' | 'command' | 'settings' | 'timesync' | 'skidpad'
   devices: Device[]
   events: NdjsonEvent[]
   /** Cumulative count of events dropped by the ring buffer (slice -500). */
@@ -138,11 +143,12 @@ type AppState = {
   samplingSessionActive: boolean
   setSamplingSessionActive: (active: boolean) => void
   appSettings: AppSettings
+  skidpadSettings: SkidpadSettings
   selectedDeviceCode: string | null
   showAddFlow: boolean
   connectedPaths: string[]
   masterDeviceCode: string | null
-  setView: (v: 'devices' | 'logs' | 'command' | 'settings' | 'timesync') => void
+  setView: (v: 'devices' | 'logs' | 'command' | 'settings' | 'timesync' | 'skidpad') => void
   setSelectedDeviceCode: (deviceCode: string | null) => void
   setShowAddFlow: (show: boolean) => void
   setPortStatus: (status: { connected: boolean; path: string; serialNumber?: string }) => void
@@ -154,6 +160,8 @@ type AppState = {
   loadDevices: () => Promise<void>
   loadAppSettings: () => Promise<void>
   saveAppSettings: (settings: AppSettings) => Promise<void>
+  loadSkidpadSettings: () => Promise<void>
+  saveSkidpadSettings: (settings: SkidpadSettings) => Promise<void>
 }
 
 function numField(obj: NdjsonEvent, key: string): number | undefined {
@@ -191,6 +199,7 @@ function activityKindForEvent(
   if (
     evtName === 'lw_join_ok' ||
     evtName?.startsWith('link_probe_') ||
+    evtName === 'gate_edge' ||
     evtName === 'ping_ok' ||
     evtName === 'ping_echo_rx' ||
     evtName === 'ping_echo_tx'
@@ -282,6 +291,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     txPower: 0,
     nbTrans: 1,
     linkCheckIntervalMs: 5000
+  },
+  skidpadSettings: {
+    startFinishDeviceCode: null,
+    startFinishDevEui: null
   },
   selectedDeviceCode: null,
   showAddFlow: false,
@@ -460,6 +473,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       masterCode &&
       (evtName?.startsWith('ping_') ||
         evtName?.startsWith('link_probe_') ||
+        evtName === 'gate_edge' ||
         evtName === 'radio_init')
     ) {
       deviceCode = masterCode
@@ -660,6 +674,56 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         get().upsertDevice(slavePatch)
       }
+    } else if (evtName === 'gate_edge') {
+      const gateDevAddr = numField(evt, 'dev_addr')
+      const gateDevEui = strField(evt, 'dev_eui')?.toUpperCase()
+      const masterForGate = get().masterDeviceCode
+      if (masterForGate) {
+        get().upsertDevice({
+          deviceCode: masterForGate,
+          lastSeenLoraMs: now,
+          loraConnected: true,
+          lastEvt: evtName,
+          lastTs: ts,
+          ...activityFields('lora', now)
+        })
+      }
+      const readySlaves = get().devices.filter(
+        (d) => d.role === 'slave' && d.status === 'ready' && !isSyntheticDeviceCode(d.deviceCode)
+      )
+      let targetSlave =
+        gateDevEui != null
+          ? readySlaves.find((d) => {
+              const eui = (d.devEui ?? d.uid64)?.toUpperCase()
+              return eui != null && eui === gateDevEui
+            })
+          : undefined
+      if (!targetSlave && gateDevAddr != null) {
+        targetSlave = readySlaves.find((d) => d.devAddr === gateDevAddr)
+      }
+      if (!targetSlave && readySlaves.length === 1) {
+        targetSlave = readySlaves[0]
+      }
+      if (targetSlave) {
+        const slavePatch: Partial<Device> & { deviceCode: string } = {
+          deviceCode: targetSlave.deviceCode,
+          lastSeenLoraMs: now,
+          loraConnected: true,
+          lastEvt: evtName,
+          lastTs: ts,
+          ...activityFields('lora', now)
+        }
+        if (gateDevAddr != null) {
+          slavePatch.devAddr = gateDevAddr
+        }
+        if (gateDevEui) {
+          slavePatch.devEui = gateDevEui
+          if (!targetSlave.uid64) {
+            slavePatch.uid64 = gateDevEui
+          }
+        }
+        get().upsertDevice(slavePatch)
+      }
     } else if (
       (evtName === 'ping_ok' ||
         evtName === 'ping_echo_rx' ||
@@ -687,12 +751,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
 
-    // link_probe_ul already flashed master/slave above; skip duplicate flash on the fall-through patch
-    // when that patch targets the same devices.
-    if (evtName !== 'link_probe_ul') {
+    // link_probe_ul / gate_edge already flashed master/slave above
+    if (evtName !== 'link_probe_ul' && evtName !== 'gate_edge') {
       Object.assign(patch, activityFields(activityKindForEvent(evtName, patch.status), now))
     } else if (deviceCode !== get().masterDeviceCode) {
-      // Event attributed to a non-master device that wasn't the matched slave path above
       Object.assign(patch, activityFields('lora', now))
     }
 
@@ -738,5 +800,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveAppSettings: async (settings) => {
     await window.lapTimer.settings.save(settings)
     set({ appSettings: settings })
+  },
+
+  loadSkidpadSettings: async () => {
+    const raw = await window.lapTimer.skidpadSettings.load()
+    set({
+      skidpadSettings: {
+        startFinishDeviceCode: raw.startFinishDeviceCode ?? null,
+        startFinishDevEui: raw.startFinishDevEui ?? null
+      }
+    })
+  },
+
+  saveSkidpadSettings: async (settings) => {
+    await window.lapTimer.skidpadSettings.save(settings)
+    set({ skidpadSettings: settings })
   }
 }))

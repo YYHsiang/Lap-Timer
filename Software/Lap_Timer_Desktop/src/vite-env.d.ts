@@ -50,6 +50,16 @@ declare global {
           linkCheckIntervalMs: number
         }) => Promise<{ ok: boolean }>
       }
+      skidpadSettings: {
+        load: () => Promise<{
+          startFinishDeviceCode: string | null
+          startFinishDevEui: string | null
+        }>
+        save: (settings: {
+          startFinishDeviceCode: string | null
+          startFinishDevEui: string | null
+        }) => Promise<{ ok: boolean }>
+      }
     }
   }
 }

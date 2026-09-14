@@ -373,6 +373,61 @@ void SerialLog::eventTimeError() {
     emitDoc(doc);
 }
 
+void SerialLog::eventGateEdgeLocal(uint8_t gateId, uint32_t tUs, uint64_t edgeEpochRawUs,
+                                   uint64_t edgeEpochCompUs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "gate_edge_local";
+    appendTs(doc);
+    doc["gate_id"] = gateId;
+    doc["t_us"] = tUs;
+    doc["role"] = "slave";
+    char tsBuf[LapTimerClock::kTimestampUsStrBufMin];
+    if (edgeEpochRawUs > 0 && LapTimerClock::formatEpochUs(edgeEpochRawUs, tsBuf, sizeof(tsBuf))) {
+        doc["ts_us_raw"] = tsBuf;
+    }
+    const uint64_t comp = edgeEpochCompUs > 0 ? edgeEpochCompUs : edgeEpochRawUs;
+    if (comp > 0 && LapTimerClock::formatEpochUs(comp, tsBuf, sizeof(tsBuf))) {
+        doc["ts_us"] = tsBuf;
+    }
+    doc["ts_domain"] = "compensated";
+    emitDoc(doc);
+}
+
+void SerialLog::eventGateEdge(uint8_t gateId, uint32_t devAddr, const uint8_t* devEui, uint64_t edgeEpochRawUs,
+                              uint64_t edgeEpochCompUs) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["src"] = "lap_timer";
+    doc["evt"] = "gate_edge";
+    appendTs(doc);
+    doc["gate_id"] = gateId;
+    doc["dev_addr"] = devAddr;
+    if (devEui != nullptr) {
+        char hex[17];
+        for (size_t i = 0; i < 8; i++) {
+            const uint8_t b = devEui[i];
+            const char hi = (b >> 4) & 0x0F;
+            const char lo = b & 0x0F;
+            hex[i * 2] = static_cast<char>(hi < 10 ? '0' + hi : 'A' + (hi - 10));
+            hex[i * 2 + 1] = static_cast<char>(lo < 10 ? '0' + lo : 'A' + (lo - 10));
+        }
+        hex[16] = '\0';
+        doc["dev_eui"] = hex;
+    }
+    char tsBuf[LapTimerClock::kTimestampUsStrBufMin];
+    if (edgeEpochRawUs > 0 && LapTimerClock::formatEpochUs(edgeEpochRawUs, tsBuf, sizeof(tsBuf))) {
+        doc["ts_us_raw"] = tsBuf;
+    }
+    const uint64_t comp = edgeEpochCompUs > 0 ? edgeEpochCompUs : edgeEpochRawUs;
+    if (comp > 0 && LapTimerClock::formatEpochUs(comp, tsBuf, sizeof(tsBuf))) {
+        doc["ts_us"] = tsBuf;
+    }
+    doc["ts_domain"] = "compensated";
+    emitDoc(doc);
+}
+
 void SerialLog::eventSyncGpioEdge(uint32_t tUs, bool isMaster, uint64_t edgeEpochRawUs,
                                   uint64_t edgeEpochCompUs) {
     eventSyncGpioEdgeIdx(tUs, 0, isMaster, edgeEpochRawUs, edgeEpochCompUs);

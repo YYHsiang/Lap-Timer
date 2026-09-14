@@ -139,6 +139,45 @@ function saveAppSettingsFile(settings: AppSettings): void {
   writeFileSync(appSettingsPath(), JSON.stringify(settings, null, 2), 'utf8')
 }
 
+type SkidpadSettings = {
+  startFinishDeviceCode: string | null
+  startFinishDevEui: string | null
+}
+
+const DEFAULT_SKIDPAD_SETTINGS: SkidpadSettings = {
+  startFinishDeviceCode: null,
+  startFinishDevEui: null
+}
+
+function skidpadSettingsPath(): string {
+  return join(app.getPath('userData'), 'skidpadSettings.json')
+}
+
+function loadSkidpadSettingsFile(): SkidpadSettings {
+  const p = skidpadSettingsPath()
+  if (!existsSync(p)) {
+    return { ...DEFAULT_SKIDPAD_SETTINGS }
+  }
+  try {
+    const raw = JSON.parse(readFileSync(p, 'utf8')) as Partial<SkidpadSettings>
+    return {
+      startFinishDeviceCode:
+        typeof raw.startFinishDeviceCode === 'string' ? raw.startFinishDeviceCode : null,
+      startFinishDevEui: typeof raw.startFinishDevEui === 'string' ? raw.startFinishDevEui : null
+    }
+  } catch {
+    return { ...DEFAULT_SKIDPAD_SETTINGS }
+  }
+}
+
+function saveSkidpadSettingsFile(settings: SkidpadSettings): void {
+  const dir = app.getPath('userData')
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true })
+  }
+  writeFileSync(skidpadSettingsPath(), JSON.stringify(settings, null, 2), 'utf8')
+}
+
 function sendToRenderer(channel: string, payload: unknown): void {
   mainWindow?.webContents.send(channel, payload)
 }
@@ -325,6 +364,12 @@ app.whenReady().then(() => {
   ipcMain.handle('settings:load', async () => loadAppSettingsFile())
   ipcMain.handle('settings:save', async (_e, settings: AppSettings) => {
     saveAppSettingsFile(settings)
+    return { ok: true }
+  })
+
+  ipcMain.handle('skidpadSettings:load', async () => loadSkidpadSettingsFile())
+  ipcMain.handle('skidpadSettings:save', async (_e, settings: SkidpadSettings) => {
+    saveSkidpadSettingsFile(settings)
     return { ok: true }
   })
 

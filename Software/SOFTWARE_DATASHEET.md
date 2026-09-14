@@ -201,7 +201,7 @@ Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
 | **A** | Wired GPIO pin 33: 8 pulses / 16 edges / 10 ms gap; `SYNC_TIME` with T0; optional **drift compensate** mode (§3.7.2) | **Implemented** |
 | **B** | Continuous RX + SF5 short RF pulse + later Class A `SYNC_TIME` | **Implemented** |
 | **C** | CAD on DIO1 to wake, then RX / stamp RxDone | Roadmap (§8) |
-| **D** | GPS PPS / NMEA absolute time into `LapTimerClock` | Roadmap (§8) |
+| **D** | GPS PPS / NMEA absolute time into `LapTimerClock` (HW pin lock: Serial8 **34/35**, PPS **36** — see §8 / HW §11) | Roadmap (§8); **pins locked** |
 
 #### Test — GPIO lab (desktop)
 
@@ -401,7 +401,24 @@ Loss counting is **desktop-side** from `seq` gaps (`lost += seq - lastSeq - 1`).
 | 6 | `ansOk` u8 | 1 if previous probe got LinkCheckAns in RX1/RX2 |
 | 7 | `reserved` | 0 |
 
-FPort **1** is reserved for future lap / app data.
+### 4.2.1 FPort 1 — photoeye / gate edge (Skidpad)
+
+Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **~10 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink.
+
+| Offset | Field | Notes |
+|--------|--------|--------|
+| 0 | `cmd` u8 | `0x01` = gate edge |
+| 1 | `gateId` u8 | `0` = start/finish (v1) |
+| 2…9 | `ts_us` u64 LE | Compensated wall epoch µs |
+| 10…17 | `ts_us_raw` u64 LE | Raw epoch µs (pre-drift) |
+
+Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`gate_id`, `dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain: "compensated"`). Slave may also emit `gate_edge_local` on its USB for lab. Desktop **Skidpad** view runs the D4 state machine (5 S/F crossings → R1/R2/AvgR + L1/L2/AvgL, display `SS.UUU`).
+
+| Piece | Location |
+|-------|----------|
+| IRQ / debounce / UL | `src/Photoeye.*` |
+| Master Serial | `SerialLog::eventGateEdge` / `LwNetworkServer::handleDataUp_` |
+| Desktop | `SkidpadView`, `src/lib/skidpadRun.ts` |
 
 ### 4.3 MAC commands used
 
@@ -526,6 +543,8 @@ NDJSON, one object per line (`evt` field). Selection:
 | `reset_ok` | both | Factory reset complete (`initialized=false`, `uid64` from chip) |
 | `link_probe_cfg` | either | Interval applied (`interval_ms`) |
 | `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `dev_eui`, `margin` |
+| `gate_edge` | **master** | FPort-1 photoeye: `gate_id`, `dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain` |
+| `gate_edge_local` | **slave** | Local A6 hit before / without waiting for UL ACK |
 | `link_probe_dl` | **slave** | Ans window metrics (USB debug): `seq`, `rssi`, `snr`, `margin`, `ans_ok` |
 | `lw_link_lost` | **slave** | Link-lost fired (`elapsed` / limit); session cleared, rejoin scheduled |
 | `lw_link_lost_cfg` | either | Link-lost timeout applied (`lw_link_lost_ms`) |
@@ -617,12 +636,12 @@ Reserved ideas (not implemented):
 
 | Idea | Notes |
 |------|--------|
-| Lap / split event | FPort 1; needs `srcId`, `gateId`, binary time |
+| Additional Skidpad / track gates | Extra `gateId` values beyond S/F (`0`); multi-sensor layouts |
 | Dual SX1262 Master listen | Hear both AS923 defaults; then ED can rotate among multi-bit `chMask`; move toward strict AS923 (keep both defaults, RX2=923.2) |
 | Other RP002 regions | UI already lists §2.1 names as not implemented |
 | DeviceTime (`0x0D`) | Optional LoRaWAN MAC DeviceTime; **not** the Phase A/B proprietary path (§3.7). May later feed GPS/Unix into `LapTimerClock` (see Phase D) |
 | Phase C — CAD wake | Map CadDone/CadDetected to DIO1; CAD loop instead of continuous RX in arm window; CadDetected → startReceive → stamp **RxDone** (not CadDetected alone). Energy win; expect worse edge jitter until GPIO-characterized |
-| Phase D — GPS | Absolute time from GPS PPS / NMEA into `LapTimerClock` on Master (optionally EDs). RF sync becomes relative alignment to Master GPS time, or PPS-wired lab for absolute cross-check |
+| Phase D — GPS | Absolute time from GPS **PPS** + NMEA into `LapTimerClock` on Master (optionally EDs) as a **second sync path** beside Phase A/B. RF sync becomes relative to Master GPS time, or each node self-aligns to UTC via PPS. **Hardware locked:** u-blox **NEO-M8N** (5P socket); Teensy **34 = Serial8 RX ← GPS TX**, **35 = Serial8 TX → GPS RX**, **36 = PPS**; default **9600** NMEA. See `HARDWARE_DATASHEET` §7.5 / §11. Firmware not implemented yet. |
 | Confirmed uplink retransmission | TS001 §4.3.1.3 (Join path already uses Ch.7 back-off) |
 | Class C | Continuous RX on ED for low-latency downlinks |
 | CFList on Join-accept | Optional; not used in private single-radio flow |
@@ -659,4 +678,6 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-08-24 | Wired Sync+drift: Start sampling button (no auto-start on mode select) |
 | 2026-08-24 | Wired Sync+drift: single Sync + drift button (sync time, then start Continuous) |
 | 2026-08-24 | Sync+drift: measure→review Apply/Discard; cancel discards; clear stale drift before measure |
+| 2026-09-14 | Phase D **HW pin lock:** NEO-M8N; Serial8 **34 RX / 35 TX**, PPS **36**; secondary sync option beside A/B (`HARDWARE_DATASHEET` §7.5 / §11) |
+| 2026-08-26 | FPort-1 photoeye gate edge (A6 FALLING, 10 ms debounce, confirmed UL); Master `gate_edge`; Desktop Skidpad page (FS D4) |
 | 2026-08-25 | Time sync Test/Wired **multi-select** slaves; arm/complete only selected COM paths; Wired Sync now multi-slave burst; Drift compensate = Measure drift on selected set |

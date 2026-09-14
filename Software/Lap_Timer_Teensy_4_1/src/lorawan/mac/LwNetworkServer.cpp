@@ -5,6 +5,7 @@
 #include "LwLinkProbe.h"
 #include "LwMacCommands.h"
 #include "LwTimeSync.h"
+#include "../../Photoeye.h"
 #include "SettingsStore.h"
 #include "SerialLog.h"
 #include "../LwStack.h"
@@ -409,6 +410,18 @@ void LwNetworkServer::handleDataUp_(const uint8_t* phy, size_t len, float snr) {
                                        s->devEui);
         } else if (df.fPort == LwTimeSync::kFPort) {
             LwTimeSync::onMasterSyncUplink(*this, devAddr, df.frmPayload, df.frmPayloadLen);
+        } else if (df.fPort == Photoeye::kFPort && df.frmPayload != nullptr &&
+                   df.frmPayloadLen >= Photoeye::kPayloadLen && df.frmPayload[0] == Photoeye::kCmdGateEdge) {
+            const uint8_t gateId = df.frmPayload[1];
+            auto readU64Le = [](const uint8_t* p) -> uint64_t {
+                return static_cast<uint64_t>(p[0]) | (static_cast<uint64_t>(p[1]) << 8) |
+                       (static_cast<uint64_t>(p[2]) << 16) | (static_cast<uint64_t>(p[3]) << 24) |
+                       (static_cast<uint64_t>(p[4]) << 32) | (static_cast<uint64_t>(p[5]) << 40) |
+                       (static_cast<uint64_t>(p[6]) << 48) | (static_cast<uint64_t>(p[7]) << 56);
+            };
+            const uint64_t tsComp = readU64Le(df.frmPayload + 2);
+            const uint64_t tsRaw = readU64Le(df.frmPayload + 10);
+            SerialLog::eventGateEdge(gateId, devAddr, s->devEui, tsRaw, tsComp);
         }
     }
 

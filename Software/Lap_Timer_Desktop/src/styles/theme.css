@@ -1648,3 +1648,335 @@ button.ghost.active {
     grid-template-columns: 1fr;
   }
 }
+
+/* ——— Skidpad (1920×1080 target, no scroll) ——— */
+
+.main-canvas.skidpad-canvas {
+  padding: 0;
+  overflow: hidden;
+}
+
+.skidpad-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background:
+    radial-gradient(ellipse at 30% 40%, rgba(249, 115, 22, 0.06), transparent 55%),
+    radial-gradient(ellipse at 70% 50%, rgba(59, 130, 246, 0.05), transparent 50%),
+    var(--bg);
+}
+
+.skidpad-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem 1.75rem;
+  padding: 0.65rem 1.25rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.skidpad-status-bar strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.skidpad-status-bar strong.ok {
+  color: var(--serial);
+}
+
+.skidpad-status-bar strong.bad {
+  color: var(--accent-danger);
+}
+
+.skidpad-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 3fr 1fr;
+  gap: 0;
+}
+
+.skidpad-diagram-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.5rem 0.75rem 0.75rem;
+}
+
+.skidpad-track-svg {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  max-height: calc(100% - 4.5rem);
+}
+
+/* Track boundaries — white solid */
+.skidpad-track-stroke {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.skidpad-check-a {
+  fill: var(--bg);
+}
+
+.skidpad-check-b {
+  fill: var(--text);
+}
+
+.skidpad-sf-bar {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+.skidpad-side-label {
+  fill: var(--text-muted);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+
+.skidpad-time-sm {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.skidpad-time-lg {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-size: 36px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.skidpad-time-lg.emphasis {
+  fill: #fb923c;
+}
+
+.skidpad-time-sm.dim,
+.skidpad-time-lg.dim {
+  fill: rgba(158, 158, 158, 0.45);
+}
+
+.skidpad-time-sm.live {
+  fill: #60a5fa;
+  animation: skidpad-pulse 1s ease-in-out infinite;
+}
+
+@keyframes skidpad-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.skidpad-sensor {
+  cursor: pointer;
+  outline: none;
+}
+
+.skidpad-sensor:focus-visible .skidpad-sensor-core,
+.skidpad-sensor:focus-visible .skidpad-sensor-wave {
+  stroke: var(--accent);
+}
+
+.skidpad-sensor-core {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 2.5;
+}
+
+.skidpad-sensor-wave {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.skidpad-sensor--assigned .skidpad-sensor-core,
+.skidpad-sensor--assigned .skidpad-sensor-wave {
+  stroke: var(--serial);
+}
+
+.skidpad-sensor--offline .skidpad-sensor-core,
+.skidpad-sensor--offline .skidpad-sensor-wave {
+  stroke: var(--accent-danger);
+}
+
+.skidpad-sensor--unassigned .skidpad-sensor-core,
+.skidpad-sensor--unassigned .skidpad-sensor-wave {
+  stroke: #fbbf24;
+}
+
+.skidpad-sensor-label {
+  fill: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font);
+  letter-spacing: 0.08em;
+}
+
+.skidpad-sensor--assigned .skidpad-sensor-label {
+  fill: var(--serial);
+}
+
+.skidpad-sensor--offline .skidpad-sensor-label {
+  fill: var(--accent-danger);
+}
+
+.skidpad-sensor--unassigned .skidpad-sensor-label {
+  fill: #fbbf24;
+}
+
+.skidpad-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+  padding-top: 0.35rem;
+}
+
+.skidpad-link-error {
+  color: var(--accent-danger);
+  font-size: 0.9rem;
+}
+
+.skidpad-history-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(26, 26, 26, 0.65);
+  padding: 0.75rem 0.85rem;
+}
+
+.skidpad-history-pane h2 {
+  margin: 0 0 0.65rem;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.skidpad-history-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.skidpad-history-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.skidpad-history-table th,
+.skidpad-history-table td {
+  padding: 0.4rem 0.35rem;
+  text-align: center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.skidpad-history-table thead th {
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.skidpad-th-avg-row th {
+  color: #fb923c;
+  font-size: 0.68rem;
+  border-bottom: 1px solid rgba(249, 115, 22, 0.25);
+}
+
+.skidpad-history-row {
+  animation: skidpad-row-in 0.35s ease-out;
+}
+
+.skidpad-history-avg-row td.avg {
+  color: #fb923c;
+  font-weight: 600;
+  animation: skidpad-row-in 0.35s ease-out;
+}
+
+@keyframes skidpad-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.skidpad-assign-sheet {
+  max-width: 420px;
+}
+
+.skidpad-slave-list {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.skidpad-slave-chip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  background: var(--bg-card);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+
+.skidpad-slave-chip.selected {
+  outline: 2px solid var(--accent);
+}
+
+.skidpad-slave-chip .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--offline);
+  flex-shrink: 0;
+}
+
+.skidpad-slave-chip .dot.ok {
+  background: var(--serial);
+}
+
+.skidpad-slave-chip .dot.off {
+  background: var(--accent-danger);
+}
+
+.skidpad-slave-chip .muted {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
