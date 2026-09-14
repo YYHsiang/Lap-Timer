@@ -9,10 +9,11 @@ Update when rails, connectors, or major parts change.
 | MCU module | Teensy 4.1 |
 | Radio | Seeed Wio SX1262 |
 | Board sensors | BME280, MLX90614 |
-| GNSS (optional) | **u-blox NEO-M8N** breakout (SMA/IPEX) via 5-pin socket — UART **Serial8** + **PPS** ([§7.5](#75-gnss-neo-m8n), [§11](#11-gnss--teensy-pin-map)) |
+| GNSS (optional) | **u-blox NEO-M8N** breakout (SMA/IPEX) via 5-pin socket — UART **Serial8** + **PPS** ([§7.5](#75-gnss-neo-m8n), [§11](#11-timing-io-sync-hub--gnss)) |
+| Wired sync hub | **`J_SYNC`** Würth **61300211021** (WR-PHD angled 2P): pin 1 → Teensy **33**, pin 2 → **GND** ([§7.6](#76-wired-sync-hub-j_sync)) |
 | Beam input | NPN photoeye via M8 or M12 (paralleled; `J_SENS_SEL` + 1 kΩ + `INPUT_PULLUP`) |
 | USB | USB-C receptacle + PD sink (power); data via **P2** 3P to Teensy Micro-USB; `+5V` → **`VIN`** + **`VUSB`** (pin 68) |
-| RTC backup | Renata **SMTU2032-C.TR** + CR2032 → Teensy **`VBAT`** |
+| RTC backup | **Removed** — no CR2032 / holder; Teensy **`VBAT`** left **NC** ([§7.4](#74-rtc-coin-cell-vbat--removed)) |
 
 ---
 
@@ -31,7 +32,7 @@ Update when rails, connectors, or major parts change.
     - 7.2 [+5 V buck (Table B)](#72-5-v-buck-table-b)
     - 7.2.1 [Dual TPSM33615FRDNR connections](#721-dual-tpsm33615frdnr-connections)
     - 7.3 [Photoeye (NPN)](#73-photoeye-npn)
-    - 7.4 [RTC coin cell (VBAT)](#74-rtc-coin-cell-vbat)
+    - 7.4 [RTC coin cell (VBAT) — removed](#74-rtc-coin-cell-vbat--removed)
     - 7.5 [GNSS (NEO-M8N)](#75-gnss-neo-m8n)
     - 7.6 [Wired sync hub (`J_SYNC`)](#76-wired-sync-hub-j_sync)
 8. [5 V PD fallback](#8-5-v-pd-fallback)
@@ -52,7 +53,7 @@ USB-C ──► TPS25730D ──► PPHV (prefer 12 V, fallback 5 V)
                           ├─► TPSM33615FRDNR ──► +3V3 ──► SX1262, BME280, MLX90614 (, GNSS if direct-3V3)
                           └─► PPHV / 12 V ──► M8 / M12 photoelectric sensor
 
-CR2032 ──► SMTU2032-C ──► Teensy VBAT (RTC / SNVS only; not a system rail)
+CR2032 / VBAT holder ──► **removed** (Teensy `VBAT` NC)
 
 USB-C D+/D− ──► P2 (3P) ──► Teensy Micro-USB (programming / CDC)
 Board +5V ──► Teensy VIN (pin 55) and VUSB (pin 68)
@@ -65,7 +66,6 @@ J_SYNC (2P) ──► Teensy pin 33 + GND ──► external sync hub (multi-boa
 | **PPHV** | 5–12 V (PD) | Sensor supply; VIN of both TPSM33615FRDNR |
 | **+5 V** | 5 V | Teensy **`VIN`** + Teensy **`VUSB`** (serial); GNSS breakout **VCC** if onboard LDO needs 5 V |
 | **+3.3 V** | 3.3 V | Wio-SX1262, BME280, MLX90614, pullups / logic; GNSS **VCC** if breakout is direct-3.3 V |
-| **VBAT** | ~3 V (CR2032) | Teensy 4.1 **`VBAT`** — onboard RTC only |
 | **GND** | 0 V | Common |
 
 Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed the Teensy `3.3V` pin from the board 3.3 V rail unless the module is modified for external 3.3 V.
@@ -85,12 +85,13 @@ Teensy uses its **onboard 3.3 V regulator** for the MCU. Do **not** back-feed th
 | `SENS_OUT` | NPN main output | M8 pin 4 ∥ M12 pin 4 | `J_SENS_SEL` pin 3 |
 | `SENS_MCU` | Selected NPN (after jumper) | `J_SENS_SEL` pin 2 | 1 kΩ series → Teensy GPIO (`INPUT_PULLUP`) |
 | `LDO_3V3_PD` | ~3.3 V | TPS25730D `LDO_3V3` | **PD-local only** (~5 mA: ADCIN straps, PD pullups, **FAULT_IN 10 kΩ**). **Not** board `+3V3`. |
-| `VBAT` | ~3.0 V | CR2032 in **SMTU2032-C** ([§7.4](#74-rtc-coin-cell-vbat)) | Teensy 4.1 **`VBAT`** (SNVS / RTC). **Not** a system rail. |
+| `VBAT` | — | **NC** — no coin cell ([§7.4](#74-rtc-coin-cell-vbat--removed)) | Teensy **`VBAT`** left open; no SNVS holdover when `VIN`/`VUSB` off |
 
 ### Explicit non-goals (this revision)
 
 - No 24 V boost rail (sensor runs from PD 12 V; **NPN** 12–24 VDC cuboid through-beam — [§7.3](#73-photoeye-npn))
-- No pack / charger on `PPHV` yet (optional later footprint on the USB → `PPHV` power path). The **CR2032 on `VBAT`** is RTC backup only — not that pack.
+- No pack / charger on `PPHV` yet (optional later footprint on the USB → `PPHV` power path)
+- **No RTC coin cell** on Teensy **`VBAT`** (holder / CR2032 removed — [§7.4](#74-rtc-coin-cell-vbat--removed))
 - TPS25730D `LDO_3V3` is **not** a system 3.3 V supply
 
 ---
@@ -356,14 +357,7 @@ Set the photoeye to **Light-ON** so GPIO HIGH = beam blocked (matches silk **SEN
 | Photoeye (BJ / CX through-beam set) | ~20 mA emitter + ~10–20 mA receiver (confirm datasheet) |
 | Bucks | Two **TPSM33615FRDNR** input currents from `PPHV` (Teensy ~0.15 A @ 5 V plus 3.3 V rail) |
 
-### VBAT (Teensy RTC)
-
-| Load | Approx |
-|------|--------|
-| Teensy 4.1 SNVS + 32.768 kHz RTC (main VIN off) | tens of µA (PJRC coin-cell backup) |
-| CR2032 (~220 mAh) | years of wall-clock holdover |
-
-`VBAT` current is **not** part of the `+5V` / `+3V3` / `PPHV` budgets.
+No **`VBAT`** / coin-cell budget — RTC backup removed ([§7.4](#74-rtc-coin-cell-vbat--removed)).
 
 ---
 
@@ -383,7 +377,7 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 | [§5](#5-photoelectric-sensor-m8--m12) | M8 receptacle | TE **T4041017041-000** |
 | [§5](#5-photoelectric-sensor-m8--m12) | Sensor select | **`J_SENS_SEL`** 3P 2.54 mm (default jumper **2–3**) |
 | [§4](#4-usb-c-and-pd) | USB data pigtail **P2** | Würth **61300311121** 3P (`D−` / `D+` / `GND`) |
-| [§7.4](#74-rtc-coin-cell-vbat) | RTC coin-cell holder | Renata **SMTU2032-C.TR** (cell: **CR2032**) |
+| [§7.4](#74-rtc-coin-cell-vbat--removed) | RTC coin-cell holder | **Removed** (was Renata SMTU2032-C.TR + CR2032) |
 | [§7.5](#75-gnss-neo-m8n) | GNSS + PPS (time sync Phase D) | **u-blox NEO-M8N** breakout with **PPS** + SMA/IPEX |
 | [§7.6](#76-wired-sync-hub-j_sync) | Wired sync hub plug (`J_SYNC`) | Würth **61300211021** WR-PHD 2P angled THT |
 
@@ -528,37 +522,24 @@ M12 Würth **643260100605** remains for 4/5-pin M12 cordsets. Do not mate M8 and
 
 ---
 
-### 7.4 RTC coin cell (VBAT)
+### 7.4 RTC coin cell (VBAT) — **removed**
 
-Teensy 4.1 already has the 32.768 kHz RTC crystal. A **3 V coin cell on `VBAT`** keeps the SNVS domain (date/time, 16 bytes RTC RAM) alive when `VIN` / `VUSB` are off. This is **not** a system battery and does **not** power the MCU, radio, or photoeye.
+**Removed from this revision.** No Renata **SMTU2032-C.TR**, no **CR2032**, and no board net to Teensy **`VBAT`**.
 
-| Item | Value |
+| Item | Status |
 |------|--------|
-| Holder | Renata **SMTU2032-C.TR** (tape-and-reel of **SMTU2032-C**) |
-| Function | Open SMT holder, 1× 20 mm **2032** cell, SMD tabs |
-| Cell | **CR2032** 3 V (not in the holder SKU — buy separately) |
-| Net | Holder **+** → Teensy **`VBAT`**; holder **−** → **GND** |
-| Mass / outline | 0.95 g; A **32 mm**, B **28.5 mm**, C **20 mm**, D **16.1 mm**, E **5.4 mm** (above board, empty), F **29.4 mm** |
-| Temp (holder) | −40 °C to 100 °C |
-| Mouser | [SMTU2032-C.TR](https://www.mouser.tw/zh/ProductDetail/Renata/SMTU2032-C.TR?qs=sGAEpiMZZMvxqoKe%252BDjhroizDY6TkBSoCd5m6y5sGxc%3D) |
-| Drawing | [Renata SMTU2032-C](https://www.renata.com/en-us/products/battery-holders/smtu2032-c/) |
+| Holder / cell | **Do not place** |
+| Teensy **`VBAT`** | **NC / float** — do **not** tie to `+3V3`, `+5V`, or `PPHV` |
+| Wall-clock holdover | None when `VIN` / `VUSB` are off; soft clock (`LapTimerClock`) and GPS Phase D cover time when powered |
+| Former role | Would have backed SNVS / onboard 32.768 kHz RTC only — never a system pack |
 
-```text
-CR2032 (+) ── SMTU2032-C ── net VBAT ── Teensy 4.1 VBAT
-CR2032 (−) ── SMTU2032-C ── GND
-```
+Was selected 2026-08-14; dropped 2026-09-14 to simplify the carrier.
 
-| Do | Do not |
-|----|--------|
-| Place holder on the carrier; route to the Teensy **`VBAT`** pin | Tie `VBAT` to board **`+3V3`**, **`+5V`**, or **`PPHV`** |
-| Follow Renata drawing polarity (typical: clip / top = **+**, bottom pad = **−**) | Add a charger or diode-OR from `+3V3` onto `VBAT` |
-| Leave insertion keep-out for the 20 mm cell (height ≈ holder E + 3.2 mm cell) | Treat this cell as a `PPHV` pack / USB power source |
-
-PJRC: a **CR2032** on `VBAT`–`GND` is the recommended backup. i.MX RT1062 `VBAT` max is **3.6 V**; a fresh CR2032 (~3.0–3.2 V) is in range. No extra FET or LDO on this net.
+---
 
 ### 7.5 GNSS (NEO-M8N)
 
-**Locked (optional daughter):** **u-blox NEO-M8N** breakout with exposed **PPS / TIMEPULSE**, UART NMEA, and **SMA or IPEX** for an active antenna. Used for software Phase D absolute time / secondary slave sync (`LapTimerClock` + PPS edge). Firmware still roadmap — hardware pin lock is below ([§11](#11-gnss--teensy-pin-map)).
+**Locked (optional daughter):** **u-blox NEO-M8N** breakout with exposed **PPS / TIMEPULSE**, UART NMEA, and **SMA or IPEX** for an active antenna. Used for software Phase D absolute time / secondary slave sync (`LapTimerClock` + PPS edge). Firmware still roadmap — hardware pin lock is below ([§11](#11-timing-io-sync-hub--gnss)).
 
 | Item | Lock |
 |------|------|
@@ -806,10 +787,10 @@ Firmware: `Serial8.begin(9600)` for stock NMEA; stamp PPS on pin **36** into `La
 - TPS25730D GPIOs are **not** wired to Teensy. **`FAULT_IN`** is **10 kΩ to `LDO_3V3_PD`** only; remaining OD outputs NC/float; `I2Ct_SDA`/`SCL` tied to GND — [§4 GPIO / I2C](#tps25730d-gpio--i2c).
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
 - `SENS_IO2` / `SENS_OUT`: **NPN only** — `J_SENS_SEL` (one jumper) → 1 kΩ series + Teensy `INPUT_PULLUP`. Default jumper **2–3** (pin 4). No 12 V pull-up, no PNP. Do not mate M8 and M12 together. **SENS** LED taps the Teensy-side (3.3 V) node — see [§9 Status LEDs](#9-status-leds) and [§5](#5-photoelectric-sensor-m8--m12).
-- Teensy **`VBAT`**: CR2032 in **SMTU2032-C.TR** ([§7.4](#74-rtc-coin-cell-vbat)). RTC holdover only — never tie to `+3V3` / `+5V` / `PPHV`.
+- Teensy **`VBAT`**: **NC** — coin cell / holder **removed** ([§7.4](#74-rtc-coin-cell-vbat--removed)). Never tie `VBAT` to `+3V3` / `+5V` / `PPHV`.
 - Optional **GNSS**: 5P socket, **Serial8** pins **34/35**, **PPS** pin **36** — [§7.5](#75-gnss-neo-m8n), [§11](#11-timing-io-sync-hub--gnss). Confirm breakout VCC rail (5 V LDO vs direct 3.3 V).
 - **Wired sync hub:** **`J_SYNC`** Würth **61300211021** (2P angled WR-PHD): pin **1** → Teensy **33**, pin **2** → **GND**. Multi-board plug onto external hub for Phase A / Test — [§7.6](#76-wired-sync-hub-j_sync). No power on this header.
-- Future **pack** battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; both bucks stay downstream of `PPHV`. Distinct from the RTC coin cell.
+- Future **pack** battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; both bucks stay downstream of `PPHV`.
 
 ---
 
@@ -817,6 +798,7 @@ Firmware: `Serial8.begin(9600)` for stock NMEA; stamp PPS on pin **36** into `La
 
 | Date | Change |
 |------|--------|
+| 2026-09-14 | §7.4 **RTC coin cell removed:** no SMTU2032-C / CR2032; Teensy **`VBAT` NC**; drop from rails / budget / BOM |
 | 2026-09-14 | §7.6 / §11 **`J_SYNC`:** Würth **61300211021** WR-PHD angled 2P THT; pin **1** → Teensy **33**, pin **2** → GND; multi-board sync hub for Phase A / Test |
 | 2026-09-14 | §7.5 / §11 **GNSS lock:** NEO-M8N + 5P socket; Teensy **34=RX8 ← GPS TX**, **35=TX8 → GPS RX**, **36=PPS**; VCC `+5V` or `+3V3` per breakout; pin map with photoeye **20** / wired sync **33** |
 | 2026-08-17 | §10 **Board I2C lock:** BME280 + MLX90614 share Teensy **`Wire`** on **`A4`/`A5`** (pins **18**/**19**); pullups on **BME280 only**; 100 kHz; addresses `0x76`/`0x77` and `0x5A`. Supersede split `I2C_0` / `I2C_2` |
