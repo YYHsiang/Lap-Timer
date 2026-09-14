@@ -33,10 +33,11 @@ Update when rails, connectors, or major parts change.
     - 7.3 [Photoeye (NPN)](#73-photoeye-npn)
     - 7.4 [RTC coin cell (VBAT)](#74-rtc-coin-cell-vbat)
     - 7.5 [GNSS (NEO-M8N)](#75-gnss-neo-m8n)
+    - 7.6 [Wired sync hub (`J_SYNC`)](#76-wired-sync-hub-j_sync)
 8. [5 V PD fallback](#8-5-v-pd-fallback)
 9. [Status LEDs](#9-status-leds)
 10. [Board I2C (BME280 / MLX90614)](#10-board-i2c-bme280--mlx90614)
-11. [GNSS / Teensy pin map](#11-gnss--teensy-pin-map)
+11. [Timing I/O (sync hub / GNSS)](#11-timing-io-sync-hub--gnss)
 12. [I/O notes](#12-io-notes)
 13. [Revision history](#13-revision-history)
 
@@ -56,6 +57,7 @@ CR2032 ──► SMTU2032-C ──► Teensy VBAT (RTC / SNVS only; not a system
 USB-C D+/D− ──► P2 (3P) ──► Teensy Micro-USB (programming / CDC)
 Board +5V ──► Teensy VIN (pin 55) and VUSB (pin 68)
 GNSS (opt.) ──► 5P socket ──► Teensy Serial8 (34/35) + PPS (36)
+J_SYNC (2P) ──► Teensy pin 33 + GND ──► external sync hub (multi-board Phase A / Test)
 ```
 
 | Domain | Voltage | Loads |
@@ -383,6 +385,7 @@ Locked (or candidate) parts for the board. Add a subsection when a new IC / conn
 | [§4](#4-usb-c-and-pd) | USB data pigtail **P2** | Würth **61300311121** 3P (`D−` / `D+` / `GND`) |
 | [§7.4](#74-rtc-coin-cell-vbat) | RTC coin-cell holder | Renata **SMTU2032-C.TR** (cell: **CR2032**) |
 | [§7.5](#75-gnss-neo-m8n) | GNSS + PPS (time sync Phase D) | **u-blox NEO-M8N** breakout with **PPS** + SMA/IPEX |
+| [§7.6](#76-wired-sync-hub-j_sync) | Wired sync hub plug (`J_SYNC`) | Würth **61300211021** WR-PHD 2P angled THT |
 
 ---
 
@@ -580,6 +583,42 @@ Suggested 5P silk order (match the purchased module if different):
 | 4 | `GND` | GND |
 | 5 | `GPS_VCC` | `+5V` or `+3V3` per breakout |
 
+### 7.6 Wired sync hub (`J_SYNC`)
+
+**Locked:** Würth **WR-PHD** pin header, **THT**, **angled** (right-angle), pitch **2.54 mm**, **1 row × 2P** — orderable **61300211021**. Designator **`J_SYNC`**.
+
+Brings Teensy pin **33** (`SyncGpioLab`) and **GND** to a board-edge plug so **Master + multiple slaves** can mate onto one external **sync hub** (all pin-1 nets paralleled, all pin-2 GNDs paralleled). Replaces flying DuPont / alligator clips for Phase A wired sync and Test edge metrology.
+
+| Item | Lock |
+|------|------|
+| Part | Würth **61300211021** — WR-PHD Angled Pin Header, 2P, 2.54 mm, THT |
+| Datasheet | [61300211021.pdf](https://www.we-online.com/components/products/datasheet/61300211021.pdf) |
+| Designator | **`J_SYNC`** |
+| Orientation | Angled — pins exit board edge for hub / ribbon mating |
+| Silk | **SYNC** / **GND** (pin 1 = sync) |
+
+| `J_SYNC` pin | Net | Teensy |
+|--------------|-----|--------|
+| **1** | `SYNC_GPIO` | pin **33** |
+| **2** | `GND` | GND |
+
+```text
+Board A  J_SYNC.1 ──┐
+Board B  J_SYNC.1 ──┼── hub SYNC bus  (Teensy 33 on every plugged board)
+Board C  J_SYNC.1 ──┘
+Board A  J_SYNC.2 ──┐
+Board B  J_SYNC.2 ──┼── hub GND
+Board C  J_SYNC.2 ──┘
+```
+
+| Do | Do not |
+|----|--------|
+| Plug **only** boards that should share the wired-sync edge onto the hub | Put `+3V3` / `+5V` / `PPHV` on this header |
+| Keep hub wiring short; solid common GND | Leave an unplugged board “selected” in desktop Test/Wired multi-select while others fire on the hub |
+| Master drives OUT; slaves INPUT_PULLUP / CHANGE (firmware) | Rely on the hub for RF Phase B sync |
+
+Hub hardware itself is off-board (breadboard / PCB with paralleled 2P sockets). Same electrical role as the lab “pin-33 bus” in `SOFTWARE_DATASHEET` §3.7.
+
 ---
 
 ## 8. 5 V PD fallback
@@ -715,17 +754,28 @@ Teensy Wire (I2C0)
 
 ---
 
-## 11. GNSS / Teensy pin map
+## 11. Timing I/O (sync hub / GNSS)
 
 ### Teensy GPIO / UART allocation (timing-related)
 
 | Teensy pin | Role | Notes |
 |------------|------|--------|
 | **20** (A6) | Photoeye `SENS_MCU` | FALLING IRQ; firmware `Photoeye::kPin` |
-| **33** | Wired sync (Phase A / Test) | `SyncGpioLab::kPin`; 8-pulse / single-edge lab bus |
+| **33** | Wired sync (Phase A / Test) | `SyncGpioLab::kPin`; board **`J_SYNC` pin 1** ([§7.6](#76-wired-sync-hub-j_sync)) |
 | **34** | GNSS UART **RX8** | `Serial8` receive ← GPS **TX** ([PJRC UART](https://www.pjrc.com/teensy/td_uart.html)) |
 | **35** | GNSS UART **TX8** | `Serial8` transmit → GPS **RX** |
 | **36** | GNSS **PPS** | Rising-edge IRQ (UTC second after fix) |
+
+### Wired sync hub (`J_SYNC`)
+
+| `J_SYNC` | Net | Teensy |
+|----------|-----|--------|
+| Pin **1** | `SYNC_GPIO` | **33** |
+| Pin **2** | `GND` | GND |
+
+Part: Würth **61300211021** (WR-PHD angled 2P THT). Multiple carriers plug onto one hub so Master + slaves share one edge bus for Phase A / Test — [§7.6](#76-wired-sync-hub-j_sync).
+
+### GNSS UART / PPS
 
 Cross UART (**TX → RX**):
 
@@ -757,7 +807,8 @@ Firmware: `Serial8.begin(9600)` for stock NMEA; stamp PPS on pin **36** into `La
 - LoRa TX peaks: bulk ceramics near SX1262 on `+3V3`.
 - `SENS_IO2` / `SENS_OUT`: **NPN only** — `J_SENS_SEL` (one jumper) → 1 kΩ series + Teensy `INPUT_PULLUP`. Default jumper **2–3** (pin 4). No 12 V pull-up, no PNP. Do not mate M8 and M12 together. **SENS** LED taps the Teensy-side (3.3 V) node — see [§9 Status LEDs](#9-status-leds) and [§5](#5-photoelectric-sensor-m8--m12).
 - Teensy **`VBAT`**: CR2032 in **SMTU2032-C.TR** ([§7.4](#74-rtc-coin-cell-vbat)). RTC holdover only — never tie to `+3V3` / `+5V` / `PPHV`.
-- Optional **GNSS**: 5P socket, **Serial8** pins **34/35**, **PPS** pin **36** — [§7.5](#75-gnss-neo-m8n), [§11](#11-gnss--teensy-pin-map). Confirm breakout VCC rail (5 V LDO vs direct 3.3 V).
+- Optional **GNSS**: 5P socket, **Serial8** pins **34/35**, **PPS** pin **36** — [§7.5](#75-gnss-neo-m8n), [§11](#11-timing-io-sync-hub--gnss). Confirm breakout VCC rail (5 V LDO vs direct 3.3 V).
+- **Wired sync hub:** **`J_SYNC`** Würth **61300211021** (2P angled WR-PHD): pin **1** → Teensy **33**, pin **2** → **GND**. Multi-board plug onto external hub for Phase A / Test — [§7.6](#76-wired-sync-hub-j_sync). No power on this header.
 - Future **pack** battery: insert charger / power-path between USB `VBUS` and `PPHV` consumers; both bucks stay downstream of `PPHV`. Distinct from the RTC coin cell.
 
 ---
@@ -766,6 +817,7 @@ Firmware: `Serial8.begin(9600)` for stock NMEA; stamp PPS on pin **36** into `La
 
 | Date | Change |
 |------|--------|
+| 2026-09-14 | §7.6 / §11 **`J_SYNC`:** Würth **61300211021** WR-PHD angled 2P THT; pin **1** → Teensy **33**, pin **2** → GND; multi-board sync hub for Phase A / Test |
 | 2026-09-14 | §7.5 / §11 **GNSS lock:** NEO-M8N + 5P socket; Teensy **34=RX8 ← GPS TX**, **35=TX8 → GPS RX**, **36=PPS**; VCC `+5V` or `+3V3` per breakout; pin map with photoeye **20** / wired sync **33** |
 | 2026-08-17 | §10 **Board I2C lock:** BME280 + MLX90614 share Teensy **`Wire`** on **`A4`/`A5`** (pins **18**/**19**); pullups on **BME280 only**; 100 kHz; addresses `0x76`/`0x77` and `0x5A`. Supersede split `I2C_0` / `I2C_2` |
 | 2026-08-16 | §4 **P2 3P data-only** (Würth **61300311121**: `D−`/`D+`/`GND`) → Teensy Micro-USB; board `+5V` → **`VIN`** (55) and **`VUSB`** (68); IC1 50/51 NC; mermaid USB flowchart; dual-USB 5 V warning |
