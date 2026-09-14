@@ -153,7 +153,7 @@ Was the 2026-08-06 lock (**TPSM33615RDNR** + **TPSM828511**). Superseded: BOM un
 
 | Part | P/N / notes |
 |------|-------------|
-| Receptacle | Würth **632723300011** (USB 3.1 Type-C, horizontal THR/SMT) |
+| Receptacle | Same Sky **UJ32-C-H-G-DSMT-3-P24-TR** (USB Type-C, horizontal hybrid mount, USB 3.2 Gen 1, 5 A / 48 V) — [datasheet](https://www.sameskydevices.com/product/resource/uj32-c-h-g-dsmt-3-p24-tr.pdf) |
 | PD controller | TI **TPS25730DREFR** (sink-only, integrated `PPHV` path, pin-strap config) |
 | System power out | TPS25730D **`PPHV`** (not `LDO_3V3`) |
 | PD strap (locked) | Min **5 V**, max **12 V**; operating **0 A**, maximum **1.5 A** — see ADCIN table below |
@@ -161,6 +161,14 @@ Was the 2026-08-06 lock (**TPSM33615RDNR** + **TPSM828511**). Superseded: BOM un
 | USB 5 V (serial) | Board **`+5V`** → Teensy **`VIN`** (pin 55) and **`VUSB`** (pin 68). Do **not** tie `VUSB` to `PPHV` or USB-C `VBUS` |
 | Data pigtail | **P2** Würth **61300311121** 3P 2.54 mm: pin 1 `D−`, pin 2 `D+`, pin 3 `GND` (no `+5V` on the header) |
 | CC | Connector `A5` → `CC1`; `B5` (VCONN) → `CC2` (no external 5.1 kΩ when using TPS25730) |
+
+**USB-C receptacle notes (locked):**
+
+- **Not drop-in** vs the previous Würth **632723300011** — use the Same Sky recommended land pattern / 3D in `Lap_Timer_Hardware`.
+- This `-3-` variant datasheet targets **1.0 mm** PCB thickness; if the board is **1.6 mm**, verify hybrid peg length or pick the matching UJ32 thickness variant before fab.
+- Operating temperature **−25…85 °C** (narrower than Würth −40…105 °C).
+- SuperSpeed is Gen 1 (5 Gbps); this board uses USB 2.0 data via **P2** + PD on `PPHV` — acceptable.
+- TPS25730D / CC / P2 wiring unchanged.
 
 Data on **P2**; USB 5 V on Teensy **`VUSB`**. Pin 68 is **not** paired with pins 50/51.
 
@@ -459,7 +467,7 @@ Both modules: VIN = `PPHV`, [SNVSCB1](https://www.ti.com/lit/ds/symlink/tpsm3361
 ```text
 +3.3 V
 PPHV ──┬── VIN, EN
-       └── CIN 4.7 µF ∥ 0.1 µF (25 V) ── GND
+       └── CIN GRJ31CR71H475KE11L (4.7 µF 50 V) ∥ 0.1 µF ── GND
 MODE/SYNC ── GND
 PGOOD ── NC
 FB ── 22 kΩ + 1.2 kΩ ── +3V3
@@ -470,7 +478,7 @@ SW, BOOT ── NC
 
 +5 V
 PPHV ──┬── VIN, EN
-       └── CIN 4.7 µF ∥ 0.1 µF (25 V) ── GND
+       └── CIN GRJ31CR71H475KE11L (4.7 µF 50 V) ∥ 0.1 µF ── GND
 MODE/SYNC ── GND
 PGOOD ── NC
 FB ── 39 kΩ + 1.2 kΩ ── +5V
@@ -486,13 +494,15 @@ SW, BOOT ── NC
 | VOUT | `+5V` | `+3V3` |
 | MODE/SYNC | **GND** (auto PFM) | **GND** (auto PFM) |
 | RFBT / RFBB | **39 kΩ + 1.2 kΩ** / **10 kΩ** (5.02 V) | **22 kΩ + 1.2 kΩ** / **10 kΩ** (3.32 V) |
-| CIN | **4.7 µF ∥ 0.1 µF, 25 V** at VIN/GND | same |
+| CIN | **Murata GRJ31CR71H475KE11L** (4.7 µF ±10% **50 V** X7R soft-term **1206**) ∥ **0.1 µF** at VIN/GND | same |
 | COUT | **1× 47 µF** (≥ **25 µF** effective @ 5 V) | **1× 47 µF** (≥ **40 µF** effective @ 3.3 V) |
 | COUT part | 47 µF, **16 V**, **1210** X5R/X7R | 47 µF, **10 V** (or 6.3 V), **1210** X5R/X7R (or polymer) |
 | CVCC | 1 µF to GND | 1 µF to GND |
 | PGOOD | **NC / float** — no net, no resistor | **NC / float**; optional 10 kΩ to `+3V3` + test pad |
 | SW (pins 5, 6) | **NC** — no parts, min copper | same |
 | BOOT (pin 7) | **NC** — boot cap is internal; **do not** short to SW | same |
+
+**CIN note:** bulk is **1206** soft-term (was Würth-class **1210** on C2/C5). Update `Lap_Timer_Hardware` footprint/placement. The paralleled **0.1 µF** stays a general-purpose HF ceramic (no MPN lock). **50 V** rating suits `PPHV` up to 12 V.
 
 Place each RFBT series pair next to FB; keep the FB stub short. Parallel of RFBT∥RFBB stays in TI’s 5–10 kΩ window. Optional CFF across RFBT per DS Eq. 13.
 
@@ -798,6 +808,8 @@ Firmware: `Serial8.begin(9600)` for stock NMEA; stamp PPS on pin **36** into `La
 
 | Date | Change |
 |------|--------|
+| 2026-09-14 | §4 USB-C receptacle → Same Sky **UJ32-C-H-G-DSMT-3-P24-TR** (not drop-in vs Würth **632723300011**; **1.0 mm** PCB caveat for `-3-` variant); TPS25730D / P2 unchanged |
+| 2026-09-14 | §7.2.1 CIN lock: **GRJ31CR71H475KE11L** (4.7 µF 50 V X7R soft-term **1206**) ∥ 0.1 µF per buck; Altium footprint C2/C5 **1210→1206** |
 | 2026-09-14 | §7.4 **RTC coin cell removed:** no SMTU2032-C / CR2032; Teensy **`VBAT` NC**; drop from rails / budget / BOM |
 | 2026-09-14 | §7.6 / §11 **`J_SYNC`:** Würth **61300211021** WR-PHD angled 2P THT; pin **1** → Teensy **33**, pin **2** → GND; multi-board sync hub for Phase A / Test |
 | 2026-09-14 | §7.5 / §11 **GNSS lock:** NEO-M8N + 5P socket; Teensy **34=RX8 ← GPS TX**, **35=TX8 → GPS RX**, **36=PPS**; VCC `+5V` or `+3V3` per breakout; pin map with photoeye **20** / wired sync **33** |
