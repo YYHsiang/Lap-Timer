@@ -1,1 +1,1 @@
-UART=TX,RX
+UART=RX,TX
