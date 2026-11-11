@@ -18,11 +18,12 @@ Add new features here as chapters; keep protocol / serial tables up to date when
 1. [System overview](#1-system-overview)
 2. [LoRaWAN stack layout](#2-lorawan-stack-layout)
 3. [Roles and activation](#3-roles-and-activation)
-4. [LinkCheck probe (replaces ping)](#4-linkcheck-probe-replaces-ping)
-5. [Defined inputs](#5-defined-inputs)
-6. [Serial log events](#6-serial-log-events)
-7. [Desktop app](#7-desktop-app)
-8. [Future functions](#8-future-functions)
+4. [Time sync](#4-time-sync)
+5. [LinkCheck probe (replaces ping)](#5-linkcheck-probe-replaces-ping)
+6. [Defined inputs](#6-defined-inputs)
+7. [Serial log events](#7-serial-log-events)
+8. [Desktop app](#8-desktop-app)
+9. [Future functions](#9-future-functions)
 
 ---
 
@@ -39,7 +40,7 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
-**Time sync (Phase A/B):** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired (A):** GPIO pin 33 multi-edge burst + FPort-3 `SYNC_TIME` with first-edge `T0` only. **RF (B):** Class A arm → SF5 short proprietary pulse (stamp only) → deferred `SYNC_TIME` with TX-done `T_master`. Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See §3.7.
+**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§4.2](#42-wired)). **RF** is retained and struck ([§4.1](#41-rf)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§4.3](#43-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§4](#4-time-sync).
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
@@ -191,17 +192,58 @@ Reinit on SPI fault re-runs `LwStack::reinitRadio()` / `radio_init` attempts and
 
 Operational tip: bring Master up first; keep LinkCheck interval ≥ 5 s unless testing range.
 
-### 3.7 Time sync (Master ↔ ED)
+**Time sync** (RF, wired, GNSS PPS) is [§4](#4-time-sync).
 
-Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
+---
 
-| Phase | Method | Status |
-|-------|--------|--------|
-| **Test** | Single GPIO edge; edge-stamped `ts_us`; desktop duration Δ (metrology only); optional **continuous drift monitor** (§3.7.1) | **Implemented** |
-| **A** | Wired GPIO pin 33: 8 pulses / 16 edges / 10 ms gap; `SYNC_TIME` with T0; optional **drift compensate** mode (§3.7.2) | **Implemented** |
-| **B** | Continuous RX + SF5 short RF pulse + later Class A `SYNC_TIME` | **Implemented** |
-| **C** | CAD on DIO1 to wake, then RX / stamp RxDone | Roadmap (§8) |
-| **D** | GPS PPS / NMEA absolute time into `LapTimerClock` (HW pin lock: Serial8 **34/35**, PPS **36** — see §8 / HW §11) | Roadmap (§8); **pins locked** |
+## 4. Time sync
+
+Master and ED share a soft wall clock (`LapTimerClock`, µs, fold-on-read). LoRa after a sync carries `gate_edge` timestamps; it is not the sync edge.
+
+| Method | What it is | Status |
+|--------|------------|--------|
+| **RF** | Proprietary trigger, then FPort-3 `SYNC_TIME` | **Not used.** Protocol kept in [§4.1](#41-rf), crossed out |
+| **Wired** | GPIO pin 33 burst + drift compensation | **Implemented.** What runs today ([§4.2](#42-wired)) |
+| **GNSS PPS** | Each device aligns `LapTimerClock` to its own PPS | **Intended** for every device. Firmware not implemented ([§4.3](#43-gnss-pps)) |
+| **CAD** | Wake on CAD, then stamp RxDone | Roadmap ([§9](#9-future-functions)) |
+
+### 4.1 RF
+
+**Why RF sync is not used.** A lab check after RF sync, compared with GPIO metrology, left a time difference of **~60 ms**.
+
+The frame that produced that residual was **13 bytes**: `MHDR` + magic `0xA55A` + `sync_id` + `T_master_us`. The master stamped **TX start** and the slave stamped **RX done**, with `path_delay` default **0**, so the offset included the whole packet. Calculated time-on-air at **SF7 / 125 kHz / CR 4/5 / preamble 8 / CRC on**: 12.544 ms preamble + 33 payload symbols × 1.024 ms = **46.336 ms**. `LwPhy::estimateAirtimeMs_` rounds that to **46 ms**. That check put AS923 **DR5** in the ~45–55 ms range; the ~60 ms GPIO-lab gap is that airtime plus the TX-start vs RX-done mismatch.
+
+**Why SF7, not SF5.** That 13-byte trigger went out on the normal AS923 data rate. DR5 is SF7 / 125 kHz. SF5 exists only inside the later sync-pulse window (`LwPhy::configureSyncPulse`), added after this lab check to shrink the airtime. The same 13-byte payload at SF5 is about **14 ms**, which cannot be the ~60 ms residual. The crossed-out protocol below is that later SF5 pulse. Wired GPIO is microseconds, so this radio delay is why RF is not the timing path.
+
+<del>
+
+#### Phase B — RF short trigger
+
+```mermaid
+sequenceDiagram
+  participant M as Master
+  participant ED as EndDevice
+  Note over M,ED: Arm plus confirm Class A LinkCheck
+  ED->>M: LinkCheck UL
+  M->>ED: LinkCheckAns plus SYNC_ARM
+  ED->>M: SYNC_ARMED confirm
+  Note over ED: Continuous RX at SF5
+  M->>ED: Short SF5 pulse magic plus sync_id
+  Note over M: TX-done stamp T_master_us
+  Note over ED: RX-done stamp t_ed AwaitTime Class A
+  ED->>M: SYNC_TIME_REQ UL
+  M->>ED: RX1 FPort3 SYNC_TIME T_master_us
+  Note over ED: offset apply exit
+```
+
+- SF5 / 125 kHz / implicit header (4) **only** for the sync pulse window (`LwPhy::configureSyncPulse` / `restoreNormal`). Join / LinkCheck stay on regional DR (default DR5 = SF7).
+- Path delay: `sync pathdelay <us>` on the ED (GPIO+RF lab calibration).
+
+</del>
+
+### 4.2 Wired
+
+Current method. Test metrology, drift monitor, and Phase A offset sync.
 
 #### Test — GPIO lab (desktop)
 
@@ -209,13 +251,13 @@ Phased design (`LwTimeSync`, `SyncGpioLab`, `LapTimerClock`):
 
 One-click **Send pulse**: USB-arm **selected** slaves + Master, fire pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at edge). Test does **not** apply `applyOffsetUs` — measure-only. Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper (Idle → Arming → Waiting → Complete) and signed duration Δ = slave − master. Δ table / chart series follow the **selected** set.
 
-#### 3.7.1 Continuous drift monitor (Test tab)
+#### 4.2.1 Continuous drift monitor (Test tab)
 
 **Purpose:** Monitor **clock drift** between Master and each **selected** slave after a wired sync (or any time clocks are free-running). Wired Phase A applies a **one-time** offset via `applyOffsetUs`; it does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so slave − master Δ grows slowly over time (typically ppm-scale). Repeated Test pulses sample that Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before/after sync or across temperature.
 
 **Continuous mode:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**; editable on Test for ad-hoc metrology). Free-running — **no** countdown modal and **no** navigation lock (unlike Wired Mode 2 timed sampling). Measure-only — no offset applied. Same selection rules as a single **Send pulse**.
 
-**Drift chart:** After each successful pulse, the desktop appends one point per **selected** slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). Selected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. The **same chart** is reused on Wired Mode 2 (§3.7.2).
+**Drift chart:** After each successful pulse, the desktop appends one point per **selected** slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). Selected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. The **same chart** is reused on Wired Mode 2 (§4.2.2).
 
 **RANSAC fit:** Per-slave **RANSAC linear regression** (`ransacLinear.ts` / `driftFitStats.ts`) on (t, Δ) — robust to occasional bad samples (GPIO/IRQ jitter, USB serial backlog). Random two-point hypotheses (≤100 iterations); inlier if |residual| ≤ **50 µs**; best inlier set refit by least squares. Reported KPI: **slope** = drift **µs/s** at **3 decimals** (e.g. `+1.500 µs/s`), **n**, and approximate **SE(slope)**.
 
@@ -243,7 +285,7 @@ One-click **Send pulse**: USB-arm **selected** slaves + Master, fire pin 33 once
 
 Timed presets open a **countdown modal** that embeds the live **DriftChart** (same series as the page). Sidebar navigation and method tabs are blocked until Cancel or completion so the session is not lost.
 
-#### 3.7.2 Wired modes + drift compensation
+#### 4.2.2 Wired modes + drift compensation
 
 Desktop Wired tab offers two modes:
 
@@ -337,46 +379,32 @@ sequenceDiagram
   S-->>UI: sync_commit offset_us
 ```
 
-#### Phase B — RF short trigger
-
-```mermaid
-sequenceDiagram
-  participant M as Master
-  participant ED as EndDevice
-  Note over M,ED: Arm plus confirm Class A LinkCheck
-  ED->>M: LinkCheck UL
-  M->>ED: LinkCheckAns plus SYNC_ARM
-  ED->>M: SYNC_ARMED confirm
-  Note over ED: Continuous RX at SF5
-  M->>ED: Short SF5 pulse magic plus sync_id
-  Note over M: TX-done stamp T_master_us
-  Note over ED: RX-done stamp t_ed AwaitTime Class A
-  ED->>M: SYNC_TIME_REQ UL
-  M->>ED: RX1 FPort3 SYNC_TIME T_master_us
-  Note over ED: offset apply exit
-```
-
-- SF5 / 125 kHz / implicit header (4) **only** for the sync pulse window (`LwPhy::configureSyncPulse` / `restoreNormal`). Join / LinkCheck stay on regional DR (default DR5 = SF7).
-- Path delay: `sync pathdelay <us>` on the ED (GPIO+RF lab calibration).
-
 #### FPort 3 commands
 
 | Cmd | Name | Direction | Payload |
 |-----|------|-----------|---------|
-| `0x01` | SYNC_ARM | DL | sync_id u16, window_ms u32, listen_delay_ms u32 |
-| `0x02` | SYNC_ARMED | UL | sync_id u16 |
+| <del>`0x01`</del> | <del>SYNC_ARM</del> | <del>DL</del> | <del>sync_id u16, window_ms u32, listen_delay_ms u32</del> |
+| <del>`0x02`</del> | <del>SYNC_ARMED</del> | <del>UL</del> | <del>sync_id u16</del> |
 | `0x03` | SYNC_TIME_REQ | UL | sync_id u16 |
 | `0x04` | SYNC_TIME | DL | sync_id u16, T_master_us u64 [, drift_rate_1000 i32] — 11 or 15 bytes |
 
-Console: `sync arm …`, `sync trigger`, `sync cancel`, `sync pathdelay`, `sync drift …`, `sync gpio arm|fire|disarm`.
+Console: <del>`sync arm …`, `sync trigger`, `sync cancel`</del>, `sync pathdelay`, `sync drift …`, `sync gpio arm|fire|disarm`.
+
+### 4.3 GNSS PPS
+
+**Status:** intended sync for **every** device (master and each slave). Firmware is not implemented.
+
+Each node has its own u-blox **NEO-M8N**. The PPS / TIMEPULSE edge on Teensy pin **36** is the shared UTC second. Serial8 sets the absolute second: pin **34 = RX8 ← GPS TX**, pin **35 = TX8 → GPS RX**, **9600** 8N1 NMEA. `LapTimerClock` aligns to that edge on each board, so nodes that are not on the wired hub share UTC without a LoRa packet and without the ~60 ms RF residual.
+
+NMEA without a PPS pin is not this method (millisecond-class). Hardware lock: `HARDWARE_DATASHEET` §7.5 / §11 (5-pin socket, VCC `+5V` or `+3V3` per breakout, UART/PPS at 3.3 V).
 
 ---
 
-## 4. LinkCheck probe (replaces ping)
+## 5. LinkCheck probe (replaces ping)
 
 Proprietary ping (`msgType` `0x10`/`0x11`) is **removed**. RF link test uses LoRaWAN **LinkCheck** (CID `0x02`) plus a small app payload.
 
-### 4.1 Flow
+### 5.1 Flow
 
 ```text
 Slave (ED)                         Master (GW+NS)                    Desktop
@@ -391,7 +419,7 @@ Slave (ED)                         Master (GW+NS)                    Desktop
 
 Loss counting is **desktop-side** from `seq` gaps (`lost += seq - lastSeq - 1`). ED does not uplink a loss counter.
 
-### 4.2 FPort 2 probe payload (8 bytes, little-endian)
+### 5.2 FPort 2 probe payload (8 bytes, little-endian)
 
 | Offset | Field | Notes |
 |--------|--------|--------|
@@ -401,7 +429,7 @@ Loss counting is **desktop-side** from `seq` gaps (`lost += seq - lastSeq - 1`).
 | 6 | `ansOk` u8 | 1 if previous probe got LinkCheckAns in RX1/RX2 |
 | 7 | `reserved` | 0 |
 
-### 4.2.1 FPort 1 — photoeye / gate edge (Skidpad)
+### 5.2.1 FPort 1 — photoeye / gate edge (Skidpad)
 
 Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **~10 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink.
 
@@ -420,7 +448,7 @@ Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`gate_id`, `dev
 | Master Serial | `SerialLog::eventGateEdge` / `LwNetworkServer::handleDataUp_` |
 | Desktop | `SkidpadView`, `src/lib/skidpadRun.ts` |
 
-### 4.3 MAC commands used
+### 5.3 MAC commands used
 
 | CID | Name | Direction | Use |
 |-----|------|-----------|-----|
@@ -431,7 +459,7 @@ Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`gate_id`, `dev
 
 Ref: LoRaWAN TS001-1.0.3 §5.1 / §5.2.
 
-### 4.4 Interval and link-lost
+### 5.4 Interval and link-lost
 
 | Setting | Behavior |
 |---------|----------|
@@ -442,7 +470,7 @@ Ref: LoRaWAN TS001-1.0.3 §5.1 / §5.2.
 
 Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or desktop **LinkCheck** default (writes `lw linkcheck …` to the **selected** device’s COM port — use on the **slave**).
 
-### 4.5 Implementation pointers
+### 5.5 Implementation pointers
 
 | Piece | Location |
 |-------|----------|
@@ -456,9 +484,9 @@ Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or d
 
 ---
 
-## 5. Defined inputs
+## 6. Defined inputs
 
-### 5.1 USB serial console (`LapTimerConsole`)
+### 6.1 USB serial console (`LapTimerConsole`)
 
 Line-oriented, CRLF or LF terminated. Baud **115200**.
 
@@ -492,8 +520,8 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `lw linklost <ms>` | `0` = off | Set/save ms without Ans before leave + re-OTAA |
 | `status` | — | Emit `status` snapshot (`step` / `hint`, `link_ok`, …) |
 | `time` / `time set Y M D h m s` | — | Soft wall clock |
-| `sync arm [window_ms] [listen_delay_ms] [arm_deadline_ms]` | Master | Start RF sync arm session (Phase B) |
-| `sync trigger` / `sync cancel` | Master | Force SF5 pulse / cancel session |
+| <del>`sync arm [window_ms] [listen_delay_ms] [arm_deadline_ms]`</del> | <del>Master</del> | <del>Start RF sync arm session (Phase B)</del> |
+| <del>`sync trigger` / `sync cancel`</del> | <del>Master</del> | <del>Force SF5 pulse / cancel session</del> |
 | `sync pathdelay [us]` | both | Get/set ED path-delay calibration |
 | `sync gpio arm\|fire\|disarm` | both / Master fire | Phase A GPIO burst (pin 33) |
 | `radio` / `radio init` | — | Queue radio re-init |
@@ -505,11 +533,11 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 
 Commands that touch the radio are queued via `RadioCommands` and drained on the radio thread.
 
-### 5.2 Role / device settings
+### 6.2 Role / device settings
 
 Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `initialized()`, `bandName()`, `linkCheckIntervalMs()`, `linkLostMs()`, `autoJoin()`, `ulHop()`, `ulChannel()`, LoRaWAN key getters.
 
-### 5.3 Clock (`LapTimerClock`)
+### 6.3 Clock (`LapTimerClock`)
 
 | Input | Format | Used for |
 |-------|--------|----------|
@@ -517,13 +545,13 @@ Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `
 | Soft wall read | `time` → `evt:time` with `wall` (ms) + `ts_us` (µs) | Time Sync Test clocks |
 | Default anchor | 2026-01-01 00:00:00 until set | Boot |
 
-### 5.4 Auto-join (Slave)
+### 6.4 Auto-join (Slave)
 
 When `lw_auto_join` = `1` and ED is **not joined**, `LwJoinRetry` schedules JoinRequests with **LoRaWAN Ch.7** back-off (`LwRetransmitBackoff`): DevEUI-seeded random delay **1000–3000 ms**, plus aggregate airtime caps (first hour / next 10 h / rolling 24 h). Emits `lw_join_ch7_defer` when deferred for duty-cycle. When `lw_auto_join` = `0`, join only on demand (`lw join`).
 
 ---
 
-## 6. Serial log events
+## 7. Serial log events
 
 NDJSON, one object per line (`evt` field). Selection:
 
@@ -561,7 +589,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 
 ---
 
-## 7. Desktop app
+## 8. Desktop app
 
 | UI | Behavior |
 |----|----------|
@@ -576,7 +604,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Time Sync** view | **Test \| Wired \| RF**; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot); RF = arm/trigger |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 
-### 7.1 Network settings (`appSettings.json`)
+### 8.1 Network settings (`appSettings.json`)
 
 Desktop Settings UI categories:
 
@@ -616,7 +644,7 @@ Connect Master USB to receive `link_probe_ul` while slaves probe over LoRa (slav
 
 ---
 
-## 8. Future functions
+## 9. Future functions
 
 Suggested template:
 
@@ -639,15 +667,14 @@ Reserved ideas (not implemented):
 | Additional Skidpad / track gates | Extra `gateId` values beyond S/F (`0`); multi-sensor layouts |
 | Dual SX1262 Master listen | Hear both AS923 defaults; then ED can rotate among multi-bit `chMask`; move toward strict AS923 (keep both defaults, RX2=923.2) |
 | Other RP002 regions | UI already lists §2.1 names as not implemented |
-| DeviceTime (`0x0D`) | Optional LoRaWAN MAC DeviceTime; **not** the Phase A/B proprietary path (§3.7). May later feed GPS/Unix into `LapTimerClock` (see Phase D) |
+| DeviceTime (`0x0D`) | Optional LoRaWAN MAC DeviceTime; **not** the wired FPort-3 path ([§4.2](#42-wired)). Absolute time is GNSS PPS ([§4.3](#43-gnss-pps)) |
 | Phase C — CAD wake | Map CadDone/CadDetected to DIO1; CAD loop instead of continuous RX in arm window; CadDetected → startReceive → stamp **RxDone** (not CadDetected alone). Energy win; expect worse edge jitter until GPIO-characterized |
-| Phase D — GPS | Absolute time from GPS **PPS** + NMEA into `LapTimerClock` on Master (optionally EDs) as a **second sync path** beside Phase A/B. RF sync becomes relative to Master GPS time, or each node self-aligns to UTC via PPS. **Hardware locked:** u-blox **NEO-M8N** (5P socket); Teensy **34 = Serial8 RX ← GPS TX**, **35 = Serial8 TX → GPS RX**, **36 = PPS**; default **9600** NMEA. See `HARDWARE_DATASHEET` §7.5 / §11. Firmware not implemented yet. |
 | Confirmed uplink retransmission | TS001 §4.3.1.3 (Join path already uses Ch.7 back-off) |
 | Class C | Continuous RX on ED for low-latency downlinks |
 | CFList on Join-accept | Optional; not used in private single-radio flow |
 | Idle ED slot reclaim | Slots persist for Master boot; same DevEUI reuses `findByDevEui_` |
 
-When implementing, update §§2–7 and move items out of this list.
+When implementing, update §§2–8 and move items out of this list. GNSS PPS sync is [§4.3](#43-gnss-pps), not this list.
 
 ---
 
@@ -681,3 +708,4 @@ When implementing, update §§2–7 and move items out of this list.
 | 2026-09-14 | Phase D **HW pin lock:** NEO-M8N; Serial8 **34 RX / 35 TX**, PPS **36**; secondary sync option beside A/B (`HARDWARE_DATASHEET` §7.5 / §11) |
 | 2026-08-26 | FPort-1 photoeye gate edge (A6 FALLING, 10 ms debounce, confirmed UL); Master `gate_edge`; Desktop Skidpad page (FS D4) |
 | 2026-08-25 | Time sync Test/Wired **multi-select** slaves; arm/complete only selected COM paths; Wired Sync now multi-slave burst; Drift compensate = Measure drift on selected set |
+| 2026-11-11 | Time sync moved to §4. RF (§4.1) struck: lab residual **~60 ms**, calculated SF7 airtime **46.336 ms**. Wired (§4.2) unchanged in substance. GNSS PPS (§4.3) for every device. LinkCheck–Future renumbered to §5–§9 |
