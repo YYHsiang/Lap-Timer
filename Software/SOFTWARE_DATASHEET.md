@@ -16,10 +16,10 @@ Add new features here as chapters; keep protocol / serial tables up to date when
 ## Table of contents
 
 1. [System overview](#1-system-overview)
-2. [LoRaWAN stack layout](#2-lorawan-stack-layout)
-3. [Roles and activation](#3-roles-and-activation)
-4. [Time sync](#4-time-sync)
-5. [LinkCheck probe (replaces ping)](#5-linkcheck-probe-replaces-ping)
+2. [Implementation map](#2-implementation-map)
+3. [PHY](#3-phy)
+4. [Data link](#4-data-link)
+5. [Application](#5-application)
 6. [Defined inputs](#6-defined-inputs)
 7. [Serial log events](#7-serial-log-events)
 8. [Desktop app](#8-desktop-app)
@@ -40,7 +40,7 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
-**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§4.2](#42-wired)). **RF** is retained and struck ([§4.1](#41-rf)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§4.3](#43-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§4](#4-time-sync).
+**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.2](#512-wired)). **RF** is retained and struck ([§5.1.1](#511-rf)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.3](#513-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§5.1](#51-time-sync).
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
@@ -54,13 +54,11 @@ Threads (firmware):
 
 DIO1 ISR calls `LwStack::onRadioIrq()` only; MAC/PHY work runs in the radio thread.
 
-Default regional plan: **AS923** (firmware also has `EU868`). Desktop Settings list all RP002-1.0.3 §2.1 common names; only **AS923** is selectable. Public LoRaWAN sync word `0x34`.
-
 ---
 
-## 2. LoRaWAN stack layout
+## 2. Implementation map
 
-Application code (editable) lives under `src/lorawan/`:
+Application code (editable) lives under `src/lorawan/`. Layers: [§3 PHY](#3-phy), [§4 Data link](#4-data-link), [§5 Application](#5-application).
 
 ```text
 src/lorawan/
@@ -77,17 +75,54 @@ Public APIs cite **LoRaWAN TS001-1.0.3** / **RP002** rule references in comments
 
 | Layer | Responsibility |
 |-------|----------------|
-| PHY | Frequency / SF / BW, sync word, timed RX windows, airtime helper, post-init SPI probe |
-| MAC | MHDR/FHDR/MIC, AppKey join, NwkSKey/AppSKey session, Class A RX1/RX2, LinkADR |
-| Link probe | Periodic LinkCheckReq + FPort 2 metrics payload |
+| PHY ([§3](#3-phy)) | Frequency / SF / BW, sync word, timed RX windows, airtime helper, post-init SPI probe |
+| Data link ([§4](#4-data-link)) | MHDR/FHDR/MIC, AppKey join, NwkSKey/AppSKey session, Class A RX1/RX2, LinkADR, FPort 0 |
+| Application ([§5](#5-application)) | Time sync (FPort 3), LinkCheck probe (FPort 2), photoeye gate edge (FPort 1) |
 
 Vendored `lib/RadioLib-master/.../LoRaWAN/` is **not** used by the app path (AES/CMAC helpers from RadioLib cryptography are used).
 
 ---
 
-## 3. Roles and activation
+## 3. PHY
 
-### 3.1 Credentials (`/settings.json`)
+### 3.1 Air interface
+
+Seeed Wio SX1262, driven by RadioLib. Public LoRaWAN sync word `0x34`. Default regional plan: **AS923** (firmware also has `EU868`). Desktop Settings list all RP002-1.0.3 §2.1 common names; only **AS923** is selectable. Which AS923 uplink the Master listens on is chosen in the data link ([§4.5](#45-channel--linkadr-policy-private-single-radio)).
+
+### 3.2 Post-init SX1262 SPI health
+
+Boot `radio_init` / `findChip` only proves wiring once. After that, firmware keeps a **lightweight SPI presence probe** (`LwPhy::probeSpi` → SX1262 `GetStatus` via `Module::SPIreadStream`). Status `0x00`/`0xFF` → `RADIOLIB_ERR_CHIP_NOT_FOUND` (same rule as RadioLib). The probe does **not** reset the chip (`findChip` is not used as a ping).
+
+| Trigger | When | On SPI fail |
+|---------|------|-------------|
+| **MAC watchdog** | After `lw_tx_watchdog` / `lw_rx_watchdog` recovery | Latch fault → `radio_spi_lost` (`trigger=watchdog`) → `LapTimer::pollRadioHealth` → `initRadioWithRetries` |
+| **Idle ping** | ~every **10 s** if `!txPending && !awaitingRx` (ED) / `!txPending` (NS) | Same path with `trigger=idle_ping` |
+
+```mermaid
+flowchart TD
+  boot[radio_init proves the chip once]
+  boot --> run[Radio thread]
+  run --> trig{Trigger}
+  trig -->|tx or rx watchdog| probe[GetStatus probeSpi]
+  trig -->|idle 10 s and radio not busy| probe
+  probe --> ok{status 00 or FF}
+  ok -->|no| mac[MAC recovery only]
+  ok -->|yes| lost[radio_spi_lost]
+  lost --> reinit[initRadioWithRetries]
+  reinit --> boot
+```
+
+Watchdog paths are ED TX, ED RX, and NS TX. A passing probe after a watchdog does not reinit. A failing probe latches `radio_spi_lost` (`watchdog` or `idle_ping`); `pollRadioHealth` clears `radioOk` and re-runs init, including DIO1. The idle probe is skipped while TX or RX is busy.
+
+If the probe **passes** after a MAC watchdog, behavior stays MAC-only recovery (RF miss or DIO1 glitch — **no** radio reinit). Continuous SPI polling during TX/RX is intentionally avoided.
+
+Reinit on SPI fault re-runs `LwStack::reinitRadio()` / `radio_init` attempts and re-attaches DIO1 via `LapTimer::setDio1Action`.
+
+---
+
+## 4. Data link
+
+### 4.1 Credentials (`/settings.json`)
 
 | Key | Meaning | Default |
 |-----|---------|---------|
@@ -110,27 +145,115 @@ Vendored `lib/RadioLib-master/.../LoRaWAN/` is **not** used by the app path (AES
 
 Legacy SD key `lw_join_interval_ms` (if present) is coerced to `lw_auto_join` (`0` → off, any non-zero → on). Settings are a flat `/settings.json` (no separate schema version field).
 
-### 3.2 Channel / LinkADR policy (private single-radio)
+**Identity:** UID64 and DevEUI are **16 contiguous lowercase hex chars** from the Teensy UID byte API (`DeviceIdentity`), not the dashed `teensyUID64()` string. `device_code` = last 4 UID bytes as **8 hex chars** (bytes `[4…7]`). On SD load, `uid64` is always refreshed from the chip; invalid `device_code` is repaired from UID bytes. AppEUI (`lw_join_eui`) is shared across Master and all Slaves (desktop global setting).
 
-```text
-Desktop Settings (Region / Radio / OTAA)
-    │  serial: lw band AS923, lw set ul hop 0, lw set ul channel N
-    │          lw set dr DR, lw set txpower P, lw set nbtrans NBT
-    ▼
-Master NS  ── listen + private RX2 on plan.uplink[N] at DR
-    │
-Slave ED ── Join on seed channel (prefer lw_ul_channel if enabled in default mask)
-    │
-    ├── JoinAccept (no CFList)
-    │
-    ├── First DataUp
-    │
-    ◄── LinkADRReq  ChMask = 1<<N, DataRate/TXPower=(DR<<4)|P, NbTrans=NBT
-    │
-    ├── apply chMask, txDr, txPowerDbm, nbTrans; if one bit → session.rx2FreqHz = that channel
-    │
-    └── LinkADRAns on next uplink FOpts
+### 4.2 Activation
+
+| Mode | Slave | Master |
+|------|-------|--------|
+| **OTAA** | `lw join` → JoinRequest; waits JoinAccept (DELAY1/2) | Validates MIC with AppKey; may auto-provision DevEUI for matching JoinEUI+AppKey; TX JoinAccept; sets `needLinkAdr` |
+| **ABP** | `lw abp` if `lw_dev_addr` ≠ 0 | `provisionAbp` with same DevAddr/keys |
+
+After join/ABP, session keys: **NwkSKey** (MIC + FPort 0), **AppSKey** (FPort 1…223 FRMPayload). Ref: TS001 §4.3.3 / §4.4 / §6.2.5.
+
+```mermaid
+sequenceDiagram
+  participant UI as Desktop
+  participant M as MasterSD
+  participant S as SlaveSD
+
+  Note over UI,S: Root keys written before any join
+  UI->>M: JoinEUI and AppKey
+  UI->>S: same JoinEUI and AppKey
+  Note over S: DevEUI is Teensy UID64 at boot
+
+  Note over S,M: OTAA lw join or auto-join
+  S->>M: JoinRequest MIC with AppKey
+  Note over M: derive NwkSKey and AppSKey into RAM slot
+  M->>S: JoinAccept encrypted with AppKey
+  Note over S: derive same keys and save DevAddr plus keys
+
+  Note over S: Next boot if DevAddr nonzero restores those keys
 ```
+
+**JoinEUI and AppKey** are written to both `/settings.json` files by desktop OTAA settings or `lw set appeui` / `lw set appkey`. Lab default AppKey is `2B7E…4F3C` until overwritten. **DevEUI** is the chip UID, not a stored secret.
+
+**OTAA.** Slave increments DevNonce and sends JoinRequest (MIC under AppKey). Master uses the DevEUI slot, or auto-provisions one when JoinEUI matches a template slot and the MIC matches that slot’s AppKey. OOM rejects the join (`lw_ns_oom`).
+
+Master builds JoinAccept with AppKey: JoinNonce incremented, NetID `0x000013`, new DevAddr, RxDelay 1, no CFList. It derives session keys **immediately** into the RAM slot: NwkSKey = AES-128(AppKey, `0x01 | JoinNonce | NetID | DevNonce`), AppSKey = same with `0x02` (TS001 §6.2.5). Those Master copies are not written to SD and are derived again on the next join after a Master reboot.
+
+Slave derives the same two keys only after it decrypts JoinAccept, then `setSessionAndSave` writes DevAddr, NwkSKey, AppSKey, and frame counters. NwkSKey is MIC and FPort 0; AppSKey is FPort 1…223.
+
+**Next slave boot.** If `lw_dev_addr` ≠ 0, boot calls `activateAbp` with the saved keys. No new derivation. **Link-lost** sets DevAddr to 0 so the saved keys are not loaded; the next OTAA overwrites them.
+
+**ABP** (`lw abp`) does not derive. It loads DevAddr + NwkSKey + AppSKey already on the slave SD. Master must already have that DevAddr provisioned.
+
+### 4.3 Auto-join (Slave)
+
+When `lw_auto_join` = `1` and ED is **not joined**, `LwJoinRetry` schedules JoinRequests with **LoRaWAN Ch.7** back-off (`LwRetransmitBackoff`): DevEUI-seeded random delay **1000–3000 ms**, plus aggregate airtime caps (36 s in the first hour, 36 s over the next 10 h, 8.7 s per rolling 24 h). Emits `lw_join_ch7_defer` when deferred for duty-cycle. When `lw_auto_join` = `0`, join only on demand (`lw join`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> NotJoined
+  NotJoined --> Off: auto_join off
+  Off --> TxJoin: lw join
+  NotJoined --> Wait: auto_join on
+  Wait --> Defer: Ch7 airtime cap
+  Defer --> Wait: budget opens
+  Wait --> TxJoin: delay 1 to 3 s and airtime ok
+  TxJoin --> Joined: JoinAccept
+  TxJoin --> Wait: no Accept and auto_join on
+  TxJoin --> Off: no Accept and auto_join off
+  Joined --> NotJoined: link-lost
+```
+
+`LwJoinRetry` polls only in `Ready` or `Idle`. The delay is DevEUI-seeded 1000–3000 ms. `lw_join_ch7_defer` is the Defer state. The timer is reset on slave start, on `lw auto join`, and on link-lost. `lw join` still sends immediately when auto-join is off; a failed manual join does not retry.
+
+### 4.4 Class A timing (defaults)
+
+| Parameter | Typical value | Spec |
+|-----------|---------------|------|
+| RECEIVE_DELAY1 | 1 s (or `RxDelay` from JoinAccept) | TS001 §3.3.1 |
+| RECEIVE_DELAY2 | DELAY1 + 1 s | TS001 §3.3.1 |
+| JOIN_ACCEPT_DELAY1 / 2 | 5 s / 6 s | TS001 §6.2.5 |
+| SX1262 Class A RX window | 100 ms timed `SetRx` | datasheet Table 13-9 |
+| Soft WDT (ED/NS) | Past RX2 end + 100 ms, or TX ToA + 200 ms | Missed DIO1 recovery |
+| Idle SPI probe | Every **10 s** when not TX/RX busy | Post-init SX1262 presence ([§3.2](#32-post-init-sx1262-spi-health)) |
+
+If DIO1 Timeout/TxDone is missed, ED forces `Ready`/`Idle` (`lw_rx_watchdog` / `lw_tx_watchdog`) and NS forces re-listen (`lw_tx_watchdog` / `ns`). RX soft deadline tracks RECEIVE_DELAY / JOIN_ACCEPT_DELAY via `LwClassA::hardDeadlineMs()`.
+
+### 4.5 Channel / LinkADR policy (private single-radio)
+
+Desktop pushes region and radio settings to the Master only.
+
+```mermaid
+sequenceDiagram
+  participant UI as Desktop
+  participant M as Master
+  participant S as Slave
+
+  UI->>M: band channel DR TX NbTrans
+  Note over M: listen and private RX2 on uplink N
+  S->>M: JoinRequest on seed channel
+  M->>S: JoinAccept no CFList
+  Note over S: chMask stays both AS923 defaults
+  S->>M: first DataUp
+  M->>S: LinkADRReq ChMask 1 shifted N
+  Note over S: one bit fixes TX and RX2 on N
+  S->>M: LinkADRAns on next uplink
+```
+
+Master listens on `plan.uplink[lw_ul_channel % uplinkCount]` at `lw_tx_dr`. Private RX2 is that same frequency.
+
+Join uses the seed channel when that bit is in the default mask. JoinAccept has no CFList, so the slave keeps the regional mask (AS923 `0x0003`, both defaults) until LinkADR.
+
+While more than one mask bit is set, the slave does not hop. It stays on the seed so the single-radio Master can hear the join and the first uplink.
+
+`needLinkAdr` is set when the join is accepted, and the request is queued on the Class A downlink that answers the first DataUp. Payload is ChMask `1 << N`, DataRate/TXPower `(DR << 4) | P`, NbTrans. ChMaskCntl is 0.
+
+One enabled bit: slave TX stays on that channel, and `session.rx2FreqHz` becomes that channel too. LinkADRAns goes out in FOpts on the next uplink.
+
+A later Master change of channel, DR, TX, or NbTrans calls `requestLinkAdrAll` for every active session. Same downlink.
 
 | Piece | Behavior |
 |-------|----------|
@@ -143,44 +266,7 @@ Slave ED ── Join on seed channel (prefer lw_ul_channel if enabled in default
 
 Ref: TS001 §5.2 LinkADRReq / LinkADRAns; RP002-1.0.3 §2.10.3 AS923 Data Rate / End-point Output Power; §6.2.5 Join-accept (CFList optional, unused here).
 
-**Identity:** UID64 and DevEUI are **16 contiguous lowercase hex chars** from the Teensy UID byte API (`DeviceIdentity`), not the dashed `teensyUID64()` string. `device_code` = last 4 UID bytes as **8 hex chars** (bytes `[4…7]`). On SD load, `uid64` is always refreshed from the chip; invalid `device_code` is repaired from UID bytes. AppEUI (`lw_join_eui`) is shared across Master and all Slaves (desktop global setting).
-
-### 3.3 Activation
-
-| Mode | Slave | Master |
-|------|-------|--------|
-| **OTAA** | `lw join` → JoinRequest; waits JoinAccept (DELAY1/2) | Validates MIC with AppKey; may auto-provision DevEUI for matching JoinEUI+AppKey; TX JoinAccept; sets `needLinkAdr` |
-| **ABP** | `lw abp` if `lw_dev_addr` ≠ 0 | `provisionAbp` with same DevAddr/keys |
-
-After join/ABP, session keys: **NwkSKey** (MIC + FPort 0), **AppSKey** (FPort 1…223 FRMPayload). Ref: TS001 §4.3.3 / §4.4 / §6.2.5.
-
-### 3.4 Class A timing (defaults)
-
-| Parameter | Typical value | Spec |
-|-----------|---------------|------|
-| RECEIVE_DELAY1 | 1 s (or `RxDelay` from JoinAccept) | TS001 §3.3.1 |
-| RECEIVE_DELAY2 | DELAY1 + 1 s | TS001 §3.3.1 |
-| JOIN_ACCEPT_DELAY1 / 2 | 5 s / 6 s | TS001 §6.2.5 |
-| SX1262 Class A RX window | 100 ms timed `SetRx` | datasheet Table 13-9 |
-| Soft WDT (ED/NS) | Past RX2 end + 100 ms, or TX ToA + 200 ms | Missed DIO1 recovery |
-| Idle SPI probe | Every **10 s** when not TX/RX busy | Post-init SX1262 presence |
-
-If DIO1 Timeout/TxDone is missed, ED forces `Ready`/`Idle` (`lw_rx_watchdog` / `lw_tx_watchdog`) and NS forces re-listen (`lw_tx_watchdog` / `ns`). RX soft deadline tracks RECEIVE_DELAY / JOIN_ACCEPT_DELAY via `LwClassA::hardDeadlineMs()`.
-
-### 3.5 Post-init SX1262 SPI health
-
-Boot `radio_init` / `findChip` only proves wiring once. After that, firmware keeps a **lightweight SPI presence probe** (`LwPhy::probeSpi` → SX1262 `GetStatus` via `Module::SPIreadStream`). Status `0x00`/`0xFF` → `RADIOLIB_ERR_CHIP_NOT_FOUND` (same rule as RadioLib). The probe does **not** reset the chip (`findChip` is not used as a ping).
-
-| Trigger | When | On SPI fail |
-|---------|------|-------------|
-| **MAC watchdog** | After `lw_tx_watchdog` / `lw_rx_watchdog` recovery | Latch fault → `radio_spi_lost` (`trigger=watchdog`) → `LapTimer::pollRadioHealth` → `initRadioWithRetries` |
-| **Idle ping** | ~every **10 s** if `!txPending && !awaitingRx` (ED) / `!txPending` (NS) | Same path with `trigger=idle_ping` |
-
-If the probe **passes** after a MAC watchdog, behavior stays MAC-only recovery (RF miss or DIO1 glitch — **no** radio reinit). Continuous SPI polling during TX/RX is intentionally avoided.
-
-Reinit on SPI fault re-runs `LwStack::reinitRadio()` / `radio_init` attempts and re-attaches DIO1 via `LapTimer::setDio1Action`.
-
-### 3.6 Multi-slave Network Server
+### 4.6 Multi-slave Network Server
 
 | Piece | Behavior |
 |-------|----------|
@@ -192,22 +278,48 @@ Reinit on SPI fault re-runs `LwStack::reinitRadio()` / `radio_init` attempts and
 
 Operational tip: bring Master up first; keep LinkCheck interval ≥ 5 s unless testing range.
 
-**Time sync** (RF, wired, GNSS PPS) is [§4](#4-time-sync).
+**Time sync** (RF, wired, GNSS PPS) is [§5.1](#51-time-sync).
 
 ---
 
-## 4. Time sync
+### 4.7 MAC commands (FPort 0)
+
+These travel in FOpts, or in FRMPayload when FPort is 0. NwkSKey protects them.
+
+| CID | Name | Direction | Use |
+|-----|------|-----------|-----|
+| `0x02` | LinkCheckReq | ED → NS | Empty CID in FOpts on each probe uplink |
+| `0x02` | LinkCheckAns | NS → ED | Margin + GwCnt (Margin ≈ UL SNR, GwCnt=1 on this single-channel GW) |
+| `0x03` | LinkADRReq | NS → ED | After join / settings change: ChMask + DR + TXPower + NbTrans |
+| `0x03` | LinkADRAns | ED → NS | PowerACK \| DataRateACK \| ChannelMaskACK bits |
+
+Ref: LoRaWAN TS001-1.0.3 §5.1 / §5.2.
+
+---
+
+## 5. Application
+
+FPort 0 uses NwkSKey. FPort 1…223 uses AppSKey. Payload bytes stay in the section that uses them.
+
+| FPort | Use | Where |
+|-------|-----|--------|
+| 0 | MAC commands in FOpts, or FRMPayload when the port is 0 | [§4.7](#47-mac-commands-fport-0) |
+| 1 | Photoeye / gate edge, confirmed uplink | [§5.3](#53-photoeye--gate-edge-skidpad) |
+| 2 | Link probe, unconfirmed uplink | [§5.2](#52-linkcheck-probe-replaces-ping) |
+| 3 | Time sync | [§5.1](#51-time-sync) |
+
+### 5.1 Time sync
 
 Master and ED share a soft wall clock (`LapTimerClock`, µs, fold-on-read). LoRa after a sync carries `gate_edge` timestamps; it is not the sync edge.
 
 | Method | What it is | Status |
 |--------|------------|--------|
-| **RF** | Proprietary trigger, then FPort-3 `SYNC_TIME` | **Not used.** Protocol kept in [§4.1](#41-rf), crossed out |
-| **Wired** | GPIO pin 33 burst + drift compensation | **Implemented.** What runs today ([§4.2](#42-wired)) |
-| **GNSS PPS** | Each device aligns `LapTimerClock` to its own PPS | **Intended** for every device. Firmware not implemented ([§4.3](#43-gnss-pps)) |
+| **RF** | Proprietary trigger, then FPort-3 `SYNC_TIME` | **Not used.** Protocol kept in [§5.1.1](#511-rf), crossed out |
+| **Wired** | GPIO pin 33 burst + drift compensation | **Implemented.** What runs today ([§5.1.2](#512-wired)) |
+| **GNSS PPS** | Each device aligns `LapTimerClock` to its own PPS | **Intended** for every device. Firmware not implemented ([§5.1.3](#513-gnss-pps)) |
 | **CAD** | Wake on CAD, then stamp RxDone | Roadmap ([§9](#9-future-functions)) |
 
-### 4.1 RF
+#### 5.1.1 RF
 
 **Why RF sync is not used.** A lab check after RF sync, compared with GPIO metrology, left a time difference of **~60 ms**.
 
@@ -217,7 +329,7 @@ The frame that produced that residual was **13 bytes**: `MHDR` + magic `0xA55A` 
 
 <del>
 
-#### Phase B — RF short trigger
+##### Phase B — RF short trigger
 
 ```mermaid
 sequenceDiagram
@@ -241,23 +353,23 @@ sequenceDiagram
 
 </del>
 
-### 4.2 Wired
+#### 5.1.2 Wired
 
 Current method. Test metrology, drift monitor, and Phase A offset sync.
 
-#### Test — GPIO lab (desktop)
+##### Test — GPIO lab (desktop)
 
 **Slave selection:** On **Test** and **Wired**, the Slaves list is **multi-select** (click to toggle; selected count in the heading). All connected slaves start selected; disconnects prune the set. **RF** uses single-select (path delay / primary). Only **selected** slave COM paths are armed and counted toward pulse **Complete** — deselect any USB-open slave that is **not** on the pin-33 bus, or the run stays **partial**.
 
 One-click **Send pulse**: USB-arm **selected** slaves + Master, fire pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at edge). Test does **not** apply `applyOffsetUs` — measure-only. Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper (Idle → Arming → Waiting → Complete) and signed duration Δ = slave − master. Δ table / chart series follow the **selected** set.
 
-#### 4.2.1 Continuous drift monitor (Test tab)
+##### 5.1.2.1 Continuous drift monitor (Test tab)
 
 **Purpose:** Monitor **clock drift** between Master and each **selected** slave after a wired sync (or any time clocks are free-running). Wired Phase A applies a **one-time** offset via `applyOffsetUs`; it does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so slave − master Δ grows slowly over time (typically ppm-scale). Repeated Test pulses sample that Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before/after sync or across temperature.
 
 **Continuous mode:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**; editable on Test for ad-hoc metrology). Free-running — **no** countdown modal and **no** navigation lock (unlike Wired Mode 2 timed sampling). Measure-only — no offset applied. Same selection rules as a single **Send pulse**.
 
-**Drift chart:** After each successful pulse, the desktop appends one point per **selected** slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). Selected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. The **same chart** is reused on Wired Mode 2 (§4.2.2).
+**Drift chart:** After each successful pulse, the desktop appends one point per **selected** slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). Selected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. The **same chart** is reused on Wired Mode 2 (§5.1.2.2).
 
 **RANSAC fit:** Per-slave **RANSAC linear regression** (`ransacLinear.ts` / `driftFitStats.ts`) on (t, Δ) — robust to occasional bad samples (GPIO/IRQ jitter, USB serial backlog). Random two-point hypotheses (≤100 iterations); inlier if |residual| ≤ **50 µs**; best inlier set refit by least squares. Reported KPI: **slope** = drift **µs/s** at **3 decimals** (e.g. `+1.500 µs/s`), **n**, and approximate **SE(slope)**.
 
@@ -285,7 +397,7 @@ One-click **Send pulse**: USB-arm **selected** slaves + Master, fire pin 33 once
 
 Timed presets open a **countdown modal** that embeds the live **DriftChart** (same series as the page). Sidebar navigation and method tabs are blocked until Cancel or completion so the session is not lost.
 
-#### 4.2.2 Wired modes + drift compensation
+##### 5.1.2.2 Wired modes + drift compensation
 
 Desktop Wired tab offers two modes:
 
@@ -330,7 +442,7 @@ sequenceDiagram
 
 CLI split `arm` / `fire` still exists; Test UI uses one-button sequence only.
 
-#### Phase A — wired
+##### Phase A — wired
 
 1. Arm Master (OUT) + Slave(s) (CHANGE IRQ) on pin 33; common GND. Desktop **Sync now** (Wired tab): one-button USB arm of **all selected** slaves + Master, then `sync gpio fire` burst; horizontal stepper (Idle → Arming → Waiting → Done); T0 `ts_us` table (one row per selected slave) + signed duration Δ; `sync_commit` when each slave applies LoRa offset. No path-delay control on Wired (RF tab / CLI `sync pathdelay` unchanged).
 2. Master `sync gpio fire`: non-blocking `IntervalTimer` train (immediate first edge, then 10 ms gaps). Watchdog **500 ms** after first edge → `sync_gpio_timeout` if fewer than 16 edges (bad wiring).
@@ -379,7 +491,7 @@ sequenceDiagram
   S-->>UI: sync_commit offset_us
 ```
 
-#### FPort 3 commands
+##### FPort 3 commands
 
 | Cmd | Name | Direction | Payload |
 |-----|------|-----------|---------|
@@ -390,7 +502,7 @@ sequenceDiagram
 
 Console: <del>`sync arm …`, `sync trigger`, `sync cancel`</del>, `sync pathdelay`, `sync drift …`, `sync gpio arm|fire|disarm`.
 
-### 4.3 GNSS PPS
+#### 5.1.3 GNSS PPS
 
 **Status:** intended sync for **every** device (master and each slave). Firmware is not implemented.
 
@@ -400,26 +512,30 @@ NMEA without a PPS pin is not this method (millisecond-class). Hardware lock: `H
 
 ---
 
-## 5. LinkCheck probe (replaces ping)
+### 5.2 LinkCheck probe (replaces ping)
 
-Proprietary ping (`msgType` `0x10`/`0x11`) is **removed**. RF link test uses LoRaWAN **LinkCheck** (CID `0x02`) plus a small app payload.
+Proprietary ping (`msgType` `0x10`/`0x11`) is **removed**. RF link test uses LoRaWAN **LinkCheck** (CID `0x02`) plus a small app payload. MAC command bytes are [§4.7](#47-mac-commands-fport-0).
 
-### 5.1 Flow
+#### 5.2.1 Flow
 
-```text
-Slave (ED)                         Master (GW+NS)                    Desktop
-    │                                    │                               │
-    │── DataUp FOpts=LinkCheckReq ──────►│                               │
-    │   FPort=2 seq + last DL metrics    │── link_probe_ul (Serial) ────►│
-    │                                    │   (GW RSSI/SNR, seq, …)       │
-    │◄─ DataDown FOpts=LinkCheckAns ─────│                               │
-    │   store packet RSSI/SNR, ansOk     │                               │
-    │── next probe piggybacks those ────►│                               │
+```mermaid
+sequenceDiagram
+  participant S as Slave
+  participant M as Master
+  participant UI as Desktop
+
+  S->>M: DataUp FPort2 plus LinkCheckReq
+  M-->>UI: link_probe_ul
+  M->>S: DataDown LinkCheckAns RX1 or RX2
+  Note over S: store packet RSSI SNR ansOk
+  S->>M: next probe piggybacks those fields
 ```
 
 Loss counting is **desktop-side** from `seq` gaps (`lost += seq - lastSeq - 1`). ED does not uplink a loss counter.
 
-### 5.2 FPort 2 probe payload (8 bytes, little-endian)
+#### 5.2.2 FPort 2 probe payload (8 bytes, little-endian)
+
+Periodic proof-of-link while the slave is joined. The payload carries metrics from the previous LinkCheckAns. `seq` starts at 1 after join or ABP. The uplink is unconfirmed; LinkCheckReq rides in FOpts. The packet flow is [§5.2.1](#521-flow).
 
 | Offset | Field | Notes |
 |--------|--------|--------|
@@ -429,9 +545,68 @@ Loss counting is **desktop-side** from `seq` gaps (`lost += seq - lastSeq - 1`).
 | 6 | `ansOk` u8 | 1 if previous probe got LinkCheckAns in RX1/RX2 |
 | 7 | `reserved` | 0 |
 
-### 5.2.1 FPort 1 — photoeye / gate edge (Skidpad)
+#### 5.2.3 Interval and link-lost
+
+| Setting | Behavior |
+|---------|----------|
+| `lw_linkcheck_interval_ms` > 0 | Slave sends a probe every N ms when joined and ED state is `Ready` |
+| `lw_linkcheck_interval_ms` = `0` | Probes off |
+| `lw_link_lost_ms` > 0 | If no LinkCheckAns for that long **and** probes are enabled, ED leaves network, clears SD session, resets probe state, schedules re-OTAA via `LwJoinRetry` |
+| `lw_link_lost_ms` = `0` | Link-lost timer off (independent of probe interval) |
+
+```mermaid
+flowchart TD
+  poll[Joined and Ready]
+  poll --> syncGate{time-sync listen}
+  syncGate -->|yes| skip[skip probe and link-lost]
+  syncGate -->|no| iv{interval ms}
+  iv -->|0| off[probes off and link-lost off]
+  iv -->|above 0| lost{no Ans for link_lost_ms}
+  lost -->|yes and limit above 0| leave[lw_link_lost leave network]
+  leave --> joinGate{auto_join}
+  joinGate -->|1| retry[arm LwJoinRetry]
+  joinGate -->|0| manual[stay off until lw join]
+  lost -->|no or limit 0| due{interval elapsed}
+  due -->|yes| tx[send FPort 2]
+  tx --> ans{LinkCheckAns}
+  ans -->|yes| okNode[reset timer ansOk 1]
+  ans -->|no| miss[next payload ansOk 0]
+```
+
+Join starts the Ans timer. A LinkCheckAns in RX1 or RX2 resets it, and the next payload carries `ansOk` = 1. No Ans before the next probe: `ansOk` = 0, and the timer keeps running. The retry after link-lost transmits only when `lw_auto_join` = 1 ([§4.3](#43-auto-join-slave)). Otherwise the slave stays off the network until `lw join`. A busy TX retries in 500 ms and does not consume `seq`.
+
+Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or desktop **LinkCheck** default (writes `lw linkcheck …` to the **selected** device’s COM port — use on the **slave**).
+
+#### 5.2.4 Implementation pointers
+
+| Piece | Location |
+|-------|----------|
+| Probe poll / encode | `src/lorawan/mac/LwLinkProbe.*` |
+| LinkCheckReq append / Ans parse | `LwMacCommands`, `LwEndDevice::sendProbeUplink` |
+| LinkADR apply / Ans | `LwMacCommands::processDownlinkCommands`; session `chMask` |
+| NS LinkADR + FOpts merge | `LwNetworkServer` (`needLinkAdr`, `pendingFOpts`, `pollDownlinkTx_`) |
+| NS Ans + `link_probe_ul` | `LwNetworkServer::handleDataUp_` |
+| Probe interval / lost | `SettingsStore::linkCheckIntervalMs()` / `linkLostMs()` |
+| Operating channel | `SettingsStore::ulChannel()`; Master listen / LinkADR mask bit |
+
+### 5.3 Photoeye / gate edge (Skidpad)
 
 Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **~10 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink.
+
+```mermaid
+sequenceDiagram
+  participant S as Slave
+  participant M as Master
+
+  S->>S: A6 falling IRQ
+  Note over S: debounce about 10 ms
+  Note over S: USB gate_edge_local
+  S->>M: confirmed DataUp FPort 1
+  Note over M: ACK in RX1 or RX2
+  Note over M: USB gate_edge
+```
+
+The uplink is sent only when the slave is joined, the end-device state is `Ready`, and it is not in a time-sync listen. Confirmed means the Master ACKs in RX1 or RX2.
 
 | Offset | Field | Notes |
 |--------|--------|--------|
@@ -448,40 +623,6 @@ Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`gate_id`, `dev
 | Master Serial | `SerialLog::eventGateEdge` / `LwNetworkServer::handleDataUp_` |
 | Desktop | `SkidpadView`, `src/lib/skidpadRun.ts` |
 
-### 5.3 MAC commands used
-
-| CID | Name | Direction | Use |
-|-----|------|-----------|-----|
-| `0x02` | LinkCheckReq | ED → NS | Empty CID in FOpts on each probe uplink |
-| `0x02` | LinkCheckAns | NS → ED | Margin + GwCnt (Margin ≈ UL SNR, GwCnt=1 on this single-channel GW) |
-| `0x03` | LinkADRReq | NS → ED | After join / settings change: ChMask + DR + TXPower + NbTrans |
-| `0x03` | LinkADRAns | ED → NS | PowerACK \| DataRateACK \| ChannelMaskACK bits |
-
-Ref: LoRaWAN TS001-1.0.3 §5.1 / §5.2.
-
-### 5.4 Interval and link-lost
-
-| Setting | Behavior |
-|---------|----------|
-| `lw_linkcheck_interval_ms` > 0 | Slave sends a probe every N ms when joined and ED state is `Ready` |
-| `lw_linkcheck_interval_ms` = `0` | Probes off |
-| `lw_link_lost_ms` > 0 | If no LinkCheckAns for that long **and** probes are enabled, ED leaves network, clears SD session, resets probe state, schedules re-OTAA via `LwJoinRetry` |
-| `lw_link_lost_ms` = `0` | Link-lost timer off (independent of probe interval) |
-
-Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or desktop **LinkCheck** default (writes `lw linkcheck …` to the **selected** device’s COM port — use on the **slave**).
-
-### 5.5 Implementation pointers
-
-| Piece | Location |
-|-------|----------|
-| Probe poll / encode | `src/lorawan/mac/LwLinkProbe.*` |
-| LinkCheckReq append / Ans parse | `LwMacCommands`, `LwEndDevice::sendProbeUplink` |
-| LinkADR apply / Ans | `LwMacCommands::processDownlinkCommands`; session `chMask` |
-| NS LinkADR + FOpts merge | `LwNetworkServer` (`needLinkAdr`, `pendingFOpts`, `pollDownlinkTx_`) |
-| NS Ans + `link_probe_ul` | `LwNetworkServer::handleDataUp_` |
-| Probe interval / lost | `SettingsStore::linkCheckIntervalMs()` / `linkLostMs()` |
-| Operating channel | `SettingsStore::ulChannel()`; Master listen / LinkADR mask bit |
-
 ---
 
 ## 6. Defined inputs
@@ -495,7 +636,7 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `help` / `?` | — | List commands (JSON `help`) |
 | `lw join` | — | Slave: start OTAA JoinRequest |
 | `lw auto join` | — | Print `lw_auto_join` (`0`/`1`) |
-| `lw auto join <0\|1>` | `0` = off, non-zero → `1` | Save auto-join enable; Slave retries join via Ch.7 back-off when not joined |
+| `lw auto join <0\|1>` | `0` = off, non-zero → `1` | Save auto-join enable; Slave retries join via Ch.7 back-off when not joined ([§4.3](#43-auto-join-slave)) |
 | `lw join interval` / `lw join interval <n>` | legacy alias | Same as `lw auto join` (any non-zero → on) |
 | `lw abp` | — | Slave: ABP from settings |
 | `lw set appeui <16hex>` | — | Save shared AppEUI / JoinEUI |
@@ -544,10 +685,6 @@ Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `
 | Soft wall time | `time set Y M D h m s` | Serial log timestamps |
 | Soft wall read | `time` → `evt:time` with `wall` (ms) + `ts_us` (µs) | Time Sync Test clocks |
 | Default anchor | 2026-01-01 00:00:00 until set | Boot |
-
-### 6.4 Auto-join (Slave)
-
-When `lw_auto_join` = `1` and ED is **not joined**, `LwJoinRetry` schedules JoinRequests with **LoRaWAN Ch.7** back-off (`LwRetransmitBackoff`): DevEUI-seeded random delay **1000–3000 ms**, plus aggregate airtime caps (first hour / next 10 h / rolling 24 h). Emits `lw_join_ch7_defer` when deferred for duty-cycle. When `lw_auto_join` = `0`, join only on demand (`lw join`).
 
 ---
 
@@ -667,14 +804,14 @@ Reserved ideas (not implemented):
 | Additional Skidpad / track gates | Extra `gateId` values beyond S/F (`0`); multi-sensor layouts |
 | Dual SX1262 Master listen | Hear both AS923 defaults; then ED can rotate among multi-bit `chMask`; move toward strict AS923 (keep both defaults, RX2=923.2) |
 | Other RP002 regions | UI already lists §2.1 names as not implemented |
-| DeviceTime (`0x0D`) | Optional LoRaWAN MAC DeviceTime; **not** the wired FPort-3 path ([§4.2](#42-wired)). Absolute time is GNSS PPS ([§4.3](#43-gnss-pps)) |
+| DeviceTime (`0x0D`) | Optional LoRaWAN MAC DeviceTime; **not** the wired FPort-3 path ([§5.1.2](#512-wired)). Absolute time is GNSS PPS ([§5.1.3](#513-gnss-pps)) |
 | Phase C — CAD wake | Map CadDone/CadDetected to DIO1; CAD loop instead of continuous RX in arm window; CadDetected → startReceive → stamp **RxDone** (not CadDetected alone). Energy win; expect worse edge jitter until GPIO-characterized |
 | Confirmed uplink retransmission | TS001 §4.3.1.3 (Join path already uses Ch.7 back-off) |
 | Class C | Continuous RX on ED for low-latency downlinks |
 | CFList on Join-accept | Optional; not used in private single-radio flow |
 | Idle ED slot reclaim | Slots persist for Master boot; same DevEUI reuses `findByDevEui_` |
 
-When implementing, update §§2–8 and move items out of this list. GNSS PPS sync is [§4.3](#43-gnss-pps), not this list.
+When implementing, update §§2–8 and move items out of this list. GNSS PPS sync is [§5.1.3](#513-gnss-pps), not this list.
 
 ---
 
@@ -709,3 +846,4 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-08-26 | FPort-1 photoeye gate edge (A6 FALLING, 10 ms debounce, confirmed UL); Master `gate_edge`; Desktop Skidpad page (FS D4) |
 | 2026-08-25 | Time sync Test/Wired **multi-select** slaves; arm/complete only selected COM paths; Wired Sync now multi-slave burst; Drift compensate = Measure drift on selected set |
 | 2026-11-11 | Time sync moved to §4. RF (§4.1) struck: lab residual **~60 ms**, calculated SF7 airtime **46.336 ms**. Wired (§4.2) unchanged in substance. GNSS PPS (§4.3) for every device. LinkCheck–Future renumbered to §5–§9 |
+| 2026-12-02 | Layers: §2 implementation map, §3 PHY, §4 data link, §5 application (5.1 time sync, 5.2 LinkCheck, 5.3 photoeye). Diagrams for LinkADR, activation keys, SPI health, LinkCheck flow, link-lost, and auto-join |
