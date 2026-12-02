@@ -1,6 +1,7 @@
 #include "LapTimerConsole.h"
 #include "LapTimerClock.h"
 #include "RadioCommands.h"
+#include "BootFsm.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
 #include "SyncGpioLab.h"
@@ -720,12 +721,21 @@ void LapTimerConsole::handleLine_(char* line) {
                 return;
             }
         }
+        if (BootFsm::phase() != BootFsm::Phase::WaitSetup && BootFsm::phase() != BootFsm::Phase::Run) {
+            SerialLog::eventInitFail("busy");
+            return;
+        }
+        if (SettingsStore::initialized() && !force) {
+            SerialLog::eventInitFail("already_initialized");
+            return;
+        }
         if (!SettingsStore::initializeAndSave(next, force)) {
-            SerialLog::eventInitFail(SettingsStore::initialized() ? "already_initialized" : "save_failed");
+            SerialLog::eventInitFail("save_failed");
             return;
         }
         SerialLog::eventDeviceInfo();
         SerialLog::eventRoleSet(SettingsStore::isMaster() ? "master" : "slave");
+        BootFsm::requestLoadSd();
         return;
     }
 

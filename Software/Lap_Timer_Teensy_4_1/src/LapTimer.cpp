@@ -78,5 +78,4 @@ void LapTimer::pollRadioHealth(void) {
     this->radioOk_ = false;
     this->nextRadioAutoRetryMs_ = 0;
     SerialLog::eventRadioAutoRetry();
-    (void)initRadioWithRetries();
 }

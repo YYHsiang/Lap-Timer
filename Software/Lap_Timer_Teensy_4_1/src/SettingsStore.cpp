@@ -85,7 +85,7 @@ void copyStr(char* out, size_t outCap, const char* value) {
 }
 } // namespace
 
-bool SettingsStore::loadOrCreate_() {
+void SettingsStore::applyDefaults_() {
     usedDefault_ = false;
     initialized_ = false;
     role_ = Role::Master;
@@ -111,24 +111,22 @@ bool SettingsStore::loadOrCreate_() {
     driftValid_ = false;
     driftRate1000_ = 0;
     driftAnchorUs_ = 0;
+}
 
-    if (!SD.exists(kSettingsPath)) {
-        usedDefault_ = true;
-        return save_();
-    }
+bool SettingsStore::readExisting_() {
+    applyDefaults_();
 
     File f = SD.open(kSettingsPath, FILE_READ);
     if (!f) {
-        usedDefault_ = true;
-        return save_();
+        return false;
     }
 
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, f);
     f.close();
     if (err) {
-        usedDefault_ = true;
-        return save_();
+        applyDefaults_();
+        return false;
     }
 
     const char* roleStr = doc["role"] | "master";
@@ -276,17 +274,41 @@ bool SettingsStore::save_() {
     return true;
 }
 
-bool SettingsStore::begin() {
+void SettingsStore::prepare() {
     copyUid(uid64_, sizeof(uid64_), DeviceIdentity::uid64());
     randomSeed((uint32_t)micros());
+}
+
+bool SettingsStore::tryMount() {
+    if (sdOk_) {
+        return true;
+    }
     sdOk_ = SD.begin(BUILTIN_SDCARD);
+    return sdOk_;
+}
+
+bool SettingsStore::loadFromCard() {
     if (!sdOk_) {
-        role_ = Role::Master;
-        initialized_ = false;
-        usedDefault_ = true;
         return false;
     }
-    (void)loadOrCreate_();
+    if (!SD.exists(kSettingsPath)) {
+        applyDefaults_();
+        usedDefault_ = true;
+        initialized_ = false;
+        (void)save_();
+        return true;
+    }
+    // A single bad read must not discard a valid file.
+    constexpr uint8_t kReadAttempts = 3;
+    for (uint8_t attempt = 0; attempt < kReadAttempts; attempt++) {
+        if (readExisting_()) {
+            return true;
+        }
+    }
+    applyDefaults_();
+    usedDefault_ = true;
+    initialized_ = false;
+    (void)save_();
     return true;
 }
 
@@ -302,13 +324,23 @@ bool SettingsStore::initializeAndSave(Role r, bool force) {
     if (initialized_ && !force) {
         return false;
     }
-    role_ = r;
-    copyStr(deviceCode_, sizeof(deviceCode_), DeviceIdentity::deviceCode());
-    initialized_ = true;
     if (!sdOk_) {
         return false;
     }
-    return save_();
+    const Role prevRole = role_;
+    char prevCode[sizeof(deviceCode_)];
+    memcpy(prevCode, deviceCode_, sizeof(deviceCode_));
+    const bool prevInit = initialized_;
+    role_ = r;
+    copyStr(deviceCode_, sizeof(deviceCode_), DeviceIdentity::deviceCode());
+    initialized_ = true;
+    if (!save_()) {
+        role_ = prevRole;
+        memcpy(deviceCode_, prevCode, sizeof(deviceCode_));
+        initialized_ = prevInit;
+        return false;
+    }
+    return true;
 }
 
 bool SettingsStore::setBandAndSave(const char* band) {

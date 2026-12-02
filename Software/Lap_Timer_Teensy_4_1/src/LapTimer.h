@@ -10,7 +10,7 @@ class LapTimer {
     // Up to 4 attempts (first + 3 retries), 500 ms between failures. Returns true on success.
     bool initRadioWithRetries(void);
     void pollRadioInitAutoRetry(void);
-    /** Consume SPI fault latch and reinit immediately when radio was marked OK. */
+    /** Consume SPI fault latch and clear radioOk. BootFsm re-enters StartRadio. */
     void pollRadioHealth(void);
     bool isRadioReady(void) const { return radioOk_; }
 

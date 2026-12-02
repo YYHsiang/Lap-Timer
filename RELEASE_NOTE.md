@@ -1,4 +1,33 @@
-# Release notes — Time sync & drift compensation
+# Release notes
+
+## Firmware boot and device init
+
+**Scope:** `Lap_Timer_Teensy_4_1` (firmware)  
+**Theme:** Load settings before LoRaWAN, and keep a saved init from being wiped.
+
+### Boot order
+
+`setup()` is **InitHw**: USB serial and the three threads. It does not mount the card or start LoRaWAN. The radio thread then runs `BootFsm::poll`:
+
+1. **LoadSd** retries `SD.begin` every 500 ms. A mount timeout logs `sd_error` / `mount_failed` once. It does not clear `initialized`, and a later successful mount still reads `/settings.json`.
+2. **WaitSetup** when the file is missing, `initialized` is false, `device_code` is empty, or JSON still fails after 3 reads. USB `init master|slave` is the way out. A torn file is rewritten as a clean uninitialized `/settings.json`.
+3. **StartRadio** (drift, SD log, sync GPIO, photoeye, SX1262) runs only after a load that is actually initialized. **Run** is `LwStack::poll`.
+
+### Init wiped the new device code
+
+**Problem:** Initialize reported complete, but the reply had no device code. The board came back as an uninitialized master.
+
+**Cause:** WaitSetup reloaded the card as soon as `initialized` flipped true, while `save_()` was still writing from that memory. The reload applied the blank master defaults, so the new slave role and device code never stayed on the card.
+
+**Fix:** WaitSetup stays put until `init` calls `requestLoadSd()` after `save_()` returns. `device` and `role_set` are queued first, then the card is reloaded. `busy` outside WaitSetup or Run. `save_failed` rolls the role, code, and flag back.
+
+Verified on COM4: `role_set` role `slave`, device code `0c3c69d7`, `initialized: true`. The following `status` was `sd_ok: true`, step `ok`.
+
+Flash the Teensy, then restart Desktop. This fix does not change Desktop behavior.
+
+---
+
+## Time sync & drift compensation
 
 **Scope:** `Lap_Timer_Teensy_4_1` (firmware) + `Lap_Timer_Desktop` (host UI)  
 **Theme:** Correct wired offset sync, clear raw vs compensated timestamps, and reliable drift apply.

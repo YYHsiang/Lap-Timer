@@ -9,7 +9,20 @@ class SettingsStore {
   public:
     enum class Role : uint8_t { Master = 0, Slave = 1 };
 
-    static bool begin();
+    /** Seed identity. Does not touch the SD card or the initialized flag. */
+    static void prepare();
+    /**
+     * One SD.begin attempt. Failure leaves initialized_ unchanged so a later
+     * success can still read /settings.json.
+     */
+    static bool tryMount();
+    /**
+     * Read /settings.json after a successful mount.
+     * Missing file, initialized false, empty device_code, or a file that still
+     * fails to parse after a short retry all leave initialized() false.
+     * A torn file is rewritten as a clean uninitialized settings file.
+     */
+    static bool loadFromCard();
 
     static bool sdOk() { return sdOk_; }
     static Role role() { return role_; }
@@ -84,7 +97,9 @@ class SettingsStore {
     static void emitBootEvents();
 
   private:
-    static bool loadOrCreate_();
+    static void applyDefaults_();
+    /** Parse an existing file into RAM. False on open or JSON failure; does not write. */
+    static bool readExisting_();
     static bool save_();
 
     static bool sdOk_;

@@ -1,5 +1,6 @@
 #include "RadioCommands.h"
 
+#include "BootFsm.h"
 #include "LapTimer.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
@@ -190,6 +191,11 @@ void RadioCommands::drainAll() {
         if (sLt_ == nullptr || sDio1_ == nullptr) {
             continue;
         }
+        if (it.type != Type::Reset && !BootFsm::acceptsRadioCommands()) {
+            Threads::Scope lock(sMutex_);
+            sTail_ = (sTail_ + kCapacity - 1) % kCapacity;
+            return;
+        }
         if (it.type == Type::Init) {
             (void)sLt_->initRadioWithRetries();
             LwStack::instance().phy().setDio1Action(sDio1_);
@@ -226,14 +232,14 @@ void RadioCommands::drainAll() {
             LwMac::Status st = LwStack::instance().provisionOtaaDevEui(it.devEui);
             SerialLog::eventMsgInt("lw_provision_otaa", "status", static_cast<int32_t>(st));
         } else if (it.type == Type::Reset) {
-            (void)SettingsStore::factoryResetAndSave();
-            LwLinkProbe::resetSession();
-            LwStack::instance().applyCredentials();
-            LwJoinRetry::resetTimer(LwStack::instance().endDevice());
-            (void)sLt_->initRadioWithRetries();
-            LwStack::instance().phy().setDio1Action(sDio1_);
-            SerialLog::eventDeviceInfo();
-            SerialLog::eventResetOk();
+            if (!SettingsStore::factoryResetAndSave()) {
+                SerialLog::eventInitFail("save_failed");
+            } else {
+                LwLinkProbe::resetSession();
+                BootFsm::requestLoadSd();
+                SerialLog::eventDeviceInfo();
+                SerialLog::eventResetOk();
+            }
         }
     }
 }

@@ -1,12 +1,13 @@
 #include <TeensyThreads.h>
 #include <main.h>
+#include "BootFsm.h"
 #include "LapTimerClock.h"
 #include "LapTimerConsole.h"
+#include "Photoeye.h"
 #include "RadioCommands.h"
 #include "SdLog.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
-#include "Photoeye.h"
 #include "SyncGpioLab.h"
 #include "lorawan/LwStack.h"
 
@@ -18,27 +19,18 @@ void onRadioDio1(void) {
 }
 
 void threadRadio(void* /*arg*/) {
-    static SettingsStore::Role lastRole = SettingsStore::Role::Master;
-
     for (;;) {
-        SettingsStore::Role role = SettingsStore::role();
-        if (role != lastRole) {
-            lastRole = role;
-            if (LT.isRadioReady()) {
-                (void)LwStack::instance().reinitRadio();
-                LwStack::instance().phy().setDio1Action(onRadioDio1);
-            }
-            SyncGpioLab::begin();
-            Photoeye::begin();
-        }
-
-        LT.pollRadioInitAutoRetry();
-
+        const bool stack = BootFsm::poll(LT, onRadioDio1);
         RadioCommands::drainAll();
-        LwStack::instance().poll();
-        SyncGpioLab::poll();
-        Photoeye::poll();
-        LT.pollRadioHealth();
+        if (stack && BootFsm::isRunning()) {
+            LwStack::instance().poll();
+            SyncGpioLab::poll();
+            Photoeye::poll();
+            LT.pollRadioHealth();
+            if (!LT.isRadioReady()) {
+                BootFsm::onRadioFault();
+            }
+        }
         threads.yield();
     }
 }
@@ -62,18 +54,10 @@ void threadSdLog(void* /*arg*/) {
 void setup() {
     Serial.begin(115200);
 
-    (void)SettingsStore::begin();
-
+    // InitHw: serial only. SD mount, role pins, and LoRaWAN start in BootFsm.
+    SettingsStore::prepare();
     LapTimerClock::begin();
     SerialLog::begin();
-    SettingsStore::emitBootEvents();
-    SdLog::begin();
-    SyncGpioLab::begin();
-    Photoeye::begin();
-
-    LT.init();
-    LT.setDio1Action(onRadioDio1);
-    LwStack::instance().phy().setDio1Action(onRadioDio1);
 
     RadioCommands::begin(&LT, onRadioDio1);
     gLapTimerConsole.begin(&LT, onRadioDio1);

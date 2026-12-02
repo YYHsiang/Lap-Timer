@@ -16,6 +16,7 @@ Add new features here as chapters; keep protocol / serial tables up to date when
 ## Table of contents
 
 1. [System overview](#1-system-overview)
+   - [1.1 Firmware boot](#11-firmware-boot)
 2. [Implementation map](#2-implementation-map)
 3. [PHY](#3-phy)
 4. [Data link](#4-data-link)
@@ -44,11 +45,51 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
+### 1.1 Firmware boot
+
+`setup()` is **InitHw**: USB serial and the three threads. It does not mount the card, set role pins, or start LoRaWAN. The radio thread then runs `BootFsm::poll` (`src/BootFsm.cpp`).
+
+```text
+                              InitHw
+                                 |
+                          threads started
+                                 v
+                           +----------+
+            +------------->|  LoadSd  |----------------+ initialized
+            ^              +----------+                |
+            |                   |                      v
+            | not initialized   |                +------------+
+            |                   v                | StartRadio |--+ radio retry
+            |             +-----------+          +------------+  |
+            |             | WaitSetup |                |         |
+            |             +-----------+                | radio ready
+            |                   |                      v
+            | init saved        |                 +--------+
+            +-------------------+                 |  Run   |
+                                                  +--------+
+                                                       |
+                                                       | factory reset
+                                                       +--> LoadSd
+                                                       |
+                                                       | role or radio fault
+                                                       +--> StartRadio
+```
+
+| State | What it does | `status` step |
+|-------|----------------|---------------|
+| **InitHw** | `setup()` only: USB serial and the three threads. No SD mount, no role pins, no LoRaWAN. Nothing returns here. | — |
+| **LoadSd** | `SD.begin` every 500 ms. A timeout logs `sd_error` / `mount_failed` once. It does not clear `initialized` and does not skip a later read of `/settings.json`. | `sd` |
+| **WaitSetup** | The card answered, but the file is missing, `initialized` is false, `device_code` is empty, or JSON still fails after 3 reads. A torn file is rewritten as a clean uninitialized `/settings.json`. USB `init master\|slave` only. `initialized` is set after `save_()` succeeds. The init reply is sent, then the FSM reloads the card. It does not reload just because the flag became true. | `initialized` |
+| **StartRadio** | Apply drift, open the SD log, set sync GPIO and photoeye from the loaded role, then bounded `initRadioWithRetries` and the 10 s retry. Does not return to the card or to WaitSetup. Hands off to the SPI-health probe ([§3.2](#32-post-init-sx1262-spi-health)). | `radio` while the SX1262 is down |
+| **Run** | `LwStack::poll`. A role change or a radio fault returns to StartRadio without rereading the card. Factory reset returns to LoadSd. Removing the card does not leave Run. | (stack health; not a boot state) |
+
+Slave join after Run is the auto-join diagram ([§4.3](#43-auto-join-slave)). Class A window states (`Idle`, `JoiningTx`, `JoiningWindows`, `Ready`, `UplinkTx`, `UplinkWindows`) and the `status` fields `joined`, `link`, and `listening` are not boot states.
+
 Threads (firmware):
 
 | Thread | Work |
 |--------|------|
-| Radio | Auto-retry radio init, `RadioCommands` drain, `LwStack::poll()` (ED/NS + LinkCheck + idle SPI probe), `pollRadioHealth()` |
+| Radio | `BootFsm::poll` ([§1.1](#11-firmware-boot)); once **Run**, `RadioCommands` drain, `LwStack::poll()` (ED/NS + LinkCheck + idle SPI probe), `pollRadioHealth()` |
 | Serial | Flush NDJSON logs, parse console commands |
 | SD log | Flush SD log queue |
 
@@ -58,7 +99,7 @@ DIO1 ISR calls `LwStack::onRadioIrq()` only; MAC/PHY work runs in the radio thre
 
 ## 2. Implementation map
 
-Application code (editable) lives under `src/lorawan/`. Layers: [§3 PHY](#3-phy), [§4 Data link](#4-data-link), [§5 Application](#5-application).
+Application code (editable) lives under `src/lorawan/`. Layers: [§3 PHY](#3-phy), [§4 Data link](#4-data-link), [§5 Application](#5-application). Boot state lives in `src/BootFsm.cpp`, outside `src/lorawan/` ([§1.1](#11-firmware-boot)).
 
 ```text
 src/lorawan/
@@ -669,7 +710,7 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `role` / `role master\|slave` | — | Print / save role |
 | `device` | — | Device info event |
 | `settings` | — | Full SD settings dump (`settings` event) |
-| `init master\|slave [force]` | — | First-time device init |
+| `init master\|slave [force]` | WaitSetup or Run | After `save_()` succeeds, emit `device` and `role_set` (role, UID `device_code`, `initialized: true`), then `requestLoadSd()`. `busy` in other phases. `save_failed` rolls role, code, and flag back. `already_initialized` unless `force`. |
 | `reset` | — | Factory reset SD settings (`initialized=false`, LoRaWAN defaults); **role preserved**; radio re-init; emits `device` + `reset_ok` |
 
 Commands that touch the radio are queued via `RadioCommands` and drained on the radio thread.
@@ -847,3 +888,5 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-08-25 | Time sync Test/Wired **multi-select** slaves; arm/complete only selected COM paths; Wired Sync now multi-slave burst; Drift compensate = Measure drift on selected set |
 | 2026-11-11 | Time sync moved to §4. RF (§4.1) struck: lab residual **~60 ms**, calculated SF7 airtime **46.336 ms**. Wired (§4.2) unchanged in substance. GNSS PPS (§4.3) for every device. LinkCheck–Future renumbered to §5–§9 |
 | 2026-12-02 | Layers: §2 implementation map, §3 PHY, §4 data link, §5 application (5.1 time sync, 5.2 LinkCheck, 5.3 photoeye). Diagrams for LinkADR, activation keys, SPI health, LinkCheck flow, link-lost, and auto-join |
+| 2026-12-02 | §1.1 firmware boot FSM: LoadSd retries the card without clearing `initialized`; WaitSetup only after a successful read; StartRadio then Run |
+| 2026-12-02 | Init no longer reloads the card just because `initialized` became true. `device` and `role_set` are sent first, then `requestLoadSd()` |
