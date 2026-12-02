@@ -287,7 +287,11 @@ void LapTimerClock::printNow() {
     SerialLog::eventTime(bufMs, bufUs);
 }
 
-bool LapTimerClock::setDateTime(int year, int month, int day, int hour, int minute, int second) {
+bool LapTimerClock::setDateTime(int year, int month, int day, int hour, int minute, int second,
+                                int microsecond) {
+    if (microsecond < 0 || microsecond > 999999) {
+        return false;
+    }
     struct tm tm = {};
     tm.tm_year = year - 1900;
     tm.tm_mon = month - 1;
@@ -299,7 +303,7 @@ bool LapTimerClock::setDateTime(int year, int month, int day, int hour, int minu
     if (t == (time_t)-1) {
         return false;
     }
-    g_epochUs0 = (uint64_t)t * 1000000ULL;
+    g_epochUs0 = (uint64_t)t * 1000000ULL + (uint64_t)microsecond;
     g_micros0 = micros();
     g_softClockValid = true;
     g_userWallTimeSet = true;

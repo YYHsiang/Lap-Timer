@@ -7,6 +7,12 @@ import {
   slopeToRate1000
 } from '@/lib/driftFitStats'
 import { deltaTsUs, deltaUsNumber } from '@/lib/lapTimerTime'
+import {
+  buildPcTimeSet,
+  exchangeTimeCommand,
+  formatAckDelta,
+  formatPcClock
+} from '@/lib/pcTimeSync'
 import { useAppStore, type NdjsonEvent } from '@/store/appStore'
 
 function num(evt: NdjsonEvent, key: string): number | undefined {
@@ -143,7 +149,23 @@ async function runWiredBurstSync(masterPath: string, slavePaths: string[]) {
   await window.lapTimer.serial.writeLine(masterPath, 'sync gpio fire')
 }
 
-type SyncMethod = 'wired' | 'test'
+type SyncMethod = 'wired' | 'test' | 'pc'
+
+function pcFailText(reason: string): string {
+  if (reason === 'master_only') {
+    return 'Only the master can set the clock from the PC.'
+  }
+  if (reason === 'timeout') {
+    return 'No reply from the master.'
+  }
+  if (reason === 'bad_us') {
+    return 'Master rejected the time.'
+  }
+  if (reason === 'time_error') {
+    return 'Master clock is not valid.'
+  }
+  return reason
+}
 
 type WiredMode = 'sync_only' | 'sync_drift'
 
@@ -236,6 +258,12 @@ export function TimeSyncView() {
   }, [devices, connectedPaths])
 
   const [method, setMethod] = useState<SyncMethod>('test')
+  const [pcNow, setPcNow] = useState(() => new Date())
+  const [pcBusy, setPcBusy] = useState(false)
+  const pcBusyRef = useRef(false)
+  const [masterClock, setMasterClock] = useState<string | undefined>()
+  const [pcError, setPcError] = useState<string | undefined>()
+  const [pcAck, setPcAck] = useState<{ sent: string; ack: string; delta: string } | undefined>()
   const [wiredMode, setWiredMode] = useState<WiredMode>('sync_only')
   const [samplingPreset, setSamplingPreset] = useState<SamplingPreset>('quick')
   const [preciseMinutes, setPreciseMinutes] = useState<10 | 15 | 20>(15)
@@ -1299,15 +1327,45 @@ export function TimeSyncView() {
     }
   }, [pulsePhase, effectiveIntervalSec, testResults])
 
-  const syncEvents = useMemo(() => {
-    return events
-      .filter((e) => {
-        const evt = str(e, 'evt') ?? ''
-        return evt.startsWith('sync_')
-      })
-      .slice(-40)
-      .reverse()
-  }, [events])
+  useEffect(() => {
+    if (method !== 'pc') {
+      return
+    }
+    setPcNow(new Date())
+    const id = window.setInterval(() => setPcNow(new Date()), 100)
+    return () => window.clearInterval(id)
+  }, [method])
+
+  useEffect(() => {
+    setMasterClock(undefined)
+    setPcError(undefined)
+    setPcAck(undefined)
+  }, [masterPath])
+
+  const onSyncFromPc = useCallback(async () => {
+    if (!masterPath || pcBusyRef.current) {
+      return
+    }
+    const { cmd, sentTsUs } = buildPcTimeSet(new Date())
+    pcBusyRef.current = true
+    setPcBusy(true)
+    setPcError(undefined)
+    setPcAck(undefined)
+    const ack = await exchangeTimeCommand(masterPath, cmd)
+    pcBusyRef.current = false
+    setPcBusy(false)
+    if (!ack.ok) {
+      setPcError(pcFailText(ack.reason))
+      return
+    }
+    const shown = ack.tsUs ?? ack.wall ?? '—'
+    setMasterClock(shown)
+    setPcAck({
+      sent: sentTsUs,
+      ack: shown,
+      delta: ack.tsUs ? (formatAckDelta(ack.tsUs, sentTsUs) ?? '—') : '—'
+    })
+  }, [masterPath])
 
   const lastCommit = useMemo(() => {
     for (let i = events.length - 1; i >= 0; i--) {
@@ -1322,9 +1380,19 @@ export function TimeSyncView() {
     <div className="time-sync-view">
       <section className="time-sync-panel time-sync-chrome">
         <h2>Time sync</h2>
-        <p className="muted">
-          Master: {masterPath ?? 'not connected'}. Click slaves to multi-select for Test/Wired.
-        </p>
+        <h3>Master</h3>
+        {masterDevice && masterPath ? (
+          <ul className="time-sync-slave-list">
+            <li>
+              <div className="time-sync-slave time-sync-master-chip">
+                <span className="time-sync-slave-code">{masterDevice.deviceCode}</span>
+                <span className="time-sync-slave-meta">{masterPath}</span>
+              </div>
+            </li>
+          </ul>
+        ) : (
+          <p className="muted">No connected master</p>
+        )}
 
         <div className="time-sync-capsule" role="tablist" aria-label="Sync method">
           <button
@@ -1347,8 +1415,21 @@ export function TimeSyncView() {
           >
             Wired
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={method === 'pc'}
+            className={method === 'pc' ? 'active' : ''}
+            disabled={samplingSessionActive}
+            onClick={() => setMethod('pc')}
+          >
+            PC
+          </button>
         </div>
 
+        {method !== 'pc' ? (
+          <>
+        <p className="muted">Click slaves to multi-select for Test/Wired.</p>
         <h3>Slaves {selectedSlaves.length > 0 ? `(${selectedSlaves.length} selected)` : ''}</h3>
         {connectedSlaves.length === 0 ? (
           <p className="muted">No connected slaves</p>
@@ -1390,6 +1471,8 @@ export function TimeSyncView() {
             </div>
           </div>
         )}
+          </>
+        ) : null}
       </section>
 
       {method === 'test' ? (
@@ -1736,22 +1819,43 @@ export function TimeSyncView() {
             </div>
           ) : null}
         </section>
+      ) : method === 'pc' ? (
+        <section className="time-sync-panel time-sync-pc-panel">
+          <h2>Sync from PC</h2>
+          <p className="muted">
+            Sets the connected master’s clock to this PC’s local time. Slaves follow this clock on
+            the next Wired sync.
+          </p>
+          <h3>PC</h3>
+          <p className="time-sync-master-ts">{formatPcClock(pcNow)}</p>
+          <h3>Master</h3>
+          <p className="time-sync-master-ts">
+            {masterPath ? (masterClock ?? '—') : 'not connected'}
+          </p>
+          <div className="time-sync-actions time-sync-actions-row">
+            <button
+              type="button"
+              className={`primary time-sync-pulse-btn${pcBusy ? ' is-busy' : ''}`}
+              disabled={!masterPath || pcBusy}
+              onClick={() => void onSyncFromPc()}
+            >
+              Sync from PC
+            </button>
+            {!pcBusy && pcAck ? <span className="time-sync-pc-hint is-ok">Synced</span> : null}
+            {!pcBusy && pcError ? <span className="time-sync-pc-hint is-fail">Failed</span> : null}
+          </div>
+          {pcError ? <p className="time-sync-error">{pcError}</p> : null}
+          {pcAck ? (
+            <>
+              <p className="time-sync-master-ts">ACK: {pcAck.ack}</p>
+              <p className="muted time-sync-stamp-note">
+                Sent {pcAck.sent}. Δ (ACK − sent) {pcAck.delta}. Slaves keep their current clock
+                until the next Wired sync.
+              </p>
+            </>
+          ) : null}
+        </section>
       ) : null}
-
-      <section className="time-sync-panel time-sync-log">
-        <h2>Sync events</h2>
-        <ul className="time-sync-list">
-          {syncEvents.length === 0 ? (
-            <li className="muted">No sync_* events yet</li>
-          ) : (
-            syncEvents.map((e, i) => (
-              <li key={i}>
-                <code>{str(e, 'evt')}</code> {str(e, 'msg')} {str(e, 'ts')} {str(e, 'comPath')}
-              </li>
-            ))
-          )}
-        </ul>
-      </section>
 
       <SamplingCountdownModal
         open={sampleModalOpen}

@@ -1203,6 +1203,27 @@ button.ghost.active {
   box-shadow: inset 0 0 0 1px #e8e8e8;
 }
 
+.time-sync-master-chip {
+  cursor: default;
+}
+
+.time-sync-master-chip:hover {
+  border-color: #333;
+}
+
+.time-sync-pc-hint {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.time-sync-pc-hint.is-ok {
+  color: #16a34a;
+}
+
+.time-sync-pc-hint.is-fail {
+  color: #e85d5d;
+}
+
 .time-sync-slave-code {
   font-weight: 600;
   font-family: var(--mono);
@@ -1246,8 +1267,14 @@ button.ghost.active {
   letter-spacing: 0.04em;
 }
 
-.time-sync-test-panel {
+.time-sync-test-panel,
+.time-sync-pc-panel {
   grid-column: 1 / -1;
+}
+
+.time-sync-pc-panel button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .time-sync-stepper-wrap {

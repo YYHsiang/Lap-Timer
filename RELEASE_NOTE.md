@@ -1,5 +1,22 @@
 # Release notes
 
+## PC time sync
+
+**Scope:** `Lap_Timer_Teensy_4_1` (firmware) + `Lap_Timer_Desktop` (host UI)  
+**Theme:** Set the master’s soft clock from the PC. Slaves still follow on the next Wired sync.
+
+### What you do
+
+Connect the master. Open Time sync → **PC**. The Master chip shows the device code and COM port on Test, Wired, and PC. Press **Sync from PC**. A spinner runs until the board replies. **Synced** or **Failed** stays to the right of the button. A success also shows the ACK time and Δ (ACK − sent).
+
+The desktop sends `time set Y M D h m s us` (`us` = PC milliseconds × 1000). Only a master accepts it. A slave answers `clock_set_fail` with `msg: master_only`. Success is `clock_set_ok`, then `evt:time`.
+
+### Action
+
+Flash the **master** with the updated firmware, then reload Desktop. Slaves do not need this flash for the PC set itself. They pick up the new clock on the next Wired sync.
+
+---
+
 ## RF time sync removed
 
 **Scope:** `Lap_Timer_Teensy_4_1` (firmware) + `Lap_Timer_Desktop` (host UI)  

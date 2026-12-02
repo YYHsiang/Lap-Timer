@@ -67,7 +67,9 @@ class LapTimerClock {
     static void printNow();
 
     // Set wall clock (libc local time). year full, month 1-12, day 1-31, hour 0-23, min/sec 0-59.
-    static bool setDateTime(int year, int month, int day, int hour, int minute, int second);
+    // microsecond is 0..999999 and is added after mktime (default 0).
+    static bool setDateTime(int year, int month, int day, int hour, int minute, int second,
+                            int microsecond = 0);
 };
 
 #endif

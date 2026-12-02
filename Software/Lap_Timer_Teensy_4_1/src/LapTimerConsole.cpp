@@ -542,6 +542,10 @@ void LapTimerConsole::handleLine_(char* line) {
         char* rest = line + 4;
         rest = skipSpaces_(rest);
         if (lineStartsWith_(rest, "set")) {
+            if (!SettingsStore::isMaster()) {
+                SerialLog::eventClockSetFail("master_only");
+                return;
+            }
             rest += 3;
             rest = skipSpaces_(rest);
             char* p = rest;
@@ -551,7 +555,23 @@ void LapTimerConsole::handleLine_(char* line) {
             long h = strtol(p, &p, 10);
             long mi = strtol(p, &p, 10);
             long s = strtol(p, &p, 10);
-            if (LapTimerClock::setDateTime((int)y, (int)mo, (int)d, (int)h, (int)mi, (int)s)) {
+            long us = 0;
+            p = skipSpaces_(p);
+            if (*p != '\0') {
+                char* start = p;
+                char* end = p;
+                us = strtol(p, &end, 10);
+                if (end == start || us < 0 || us > 999999) {
+                    SerialLog::eventClockSetFail("bad_us");
+                    return;
+                }
+                p = skipSpaces_(end);
+                if (*p != '\0') {
+                    SerialLog::eventClockSetFail("bad_us");
+                    return;
+                }
+            }
+            if (LapTimerClock::setDateTime((int)y, (int)mo, (int)d, (int)h, (int)mi, (int)s, (int)us)) {
                 SerialLog::eventClockSetOk();
                 LapTimerClock::printNow();
             } else {

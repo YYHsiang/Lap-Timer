@@ -340,12 +340,15 @@ void SerialLog::eventClockSetOk() {
     emitDoc(doc);
 }
 
-void SerialLog::eventClockSetFail() {
+void SerialLog::eventClockSetFail(const char* msg) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["src"] = "lap_timer";
     doc["evt"] = "clock_set_fail";
     appendTs(doc);
+    if (msg != nullptr && msg[0] != '\0') {
+        doc["msg"] = msg;
+    }
     emitDoc(doc);
 }
 
@@ -563,7 +566,7 @@ void SerialLog::eventHelp() {
     cmds.add("lw set ul hop [0|1] | lw set ul channel [n]");
     cmds.add("lw set dr [0-5] | lw set txpower [0-7] | lw set nbtrans [1-15]");
     cmds.add("lw provision otaa <deveui16hex>");
-    cmds.add("time | time set Y M D h m s");
+    cmds.add("time | time set Y M D h m s [us] (master only)");
     cmds.add("sync pathdelay [us]");
     cmds.add("sync drift | sync drift pending <measured_slope_1000> | sync drift set <measured_slope_1000> | sync drift clear");
     cmds.add("(drift pending/set: host sends Δ(slave-master) µs/s×1000; board stores correction=-slope)");

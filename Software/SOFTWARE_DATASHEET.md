@@ -41,7 +41,7 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
-**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Test** is measure-only GPIO metrology ([§5.1.2](#512-test-time-sync)). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.3](#513-wired-time-sync)). **RF** time sync was **removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.4](#514-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§5.1](#51-time-sync).
+**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Test** is measure-only GPIO metrology ([§5.1.2](#512-test-time-sync)). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.3](#513-wired-time-sync)). **PC** sets the master clock from the desktop local time ([§5.1.5](#515-pc-time-sync)). **RF** time sync was **removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.4](#514-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§5.1](#51-time-sync).
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
@@ -357,12 +357,13 @@ Master and ED share a soft wall clock (`LapTimerClock`, µs, fold-on-read). LoRa
 |--------|------------|--------|
 | **RF** | Proprietary SF5 trigger + FPort-3 `SYNC_TIME` | **Removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)) |
 | **Wired** | GPIO pin 33 burst + drift compensation | **Implemented.** What runs today ([§5.1.3](#513-wired-time-sync)) |
+| **PC** | USB `time set` of the desktop local time onto the master | **Implemented.** Master only; slaves follow on the next Wired sync ([§5.1.5](#515-pc-time-sync)) |
 | **GNSS PPS** | Each device aligns `LapTimerClock` to its own PPS | **Intended** for every device. Firmware not implemented ([§5.1.4](#514-gnss-pps)) |
 | **CAD** | Wake on CAD, then stamp RxDone | Roadmap ([§9](#9-future-functions)) |
 
 The desktop **Test** tab is measure-only lab metrology ([§5.1.2](#512-test-time-sync)). It is the check you run before or after a wired sync.
 
-**Slave selection:** On **Test** and **Wired**, the Slaves list is **multi-select** (click to toggle; selected count in the heading). All connected slaves start selected; disconnects prune the set. Only **selected** slave COM paths are armed and counted toward pulse **Complete** — deselect any USB-open slave that is **not** on the pin-33 bus, or the run stays **partial**.
+**Slave selection:** On **Test** and **Wired**, the Slaves list is **multi-select** (click to toggle; selected count in the heading). All connected slaves start selected; disconnects prune the set. Only **selected** slave COM paths are armed and counted toward pulse **Complete** — deselect any USB-open slave that is **not** on the pin-33 bus, or the run stays **partial**. The **PC** tab is [§5.1.5](#515-pc-time-sync).
 
 ### 5.1.1 RF (removed)
 
@@ -496,6 +497,28 @@ sequenceDiagram
 Each node has its own u-blox **NEO-M8N**. The PPS / TIMEPULSE edge on Teensy pin **36** is the shared UTC second. Serial8 sets the absolute second: pin **34 = RX8 ← GPS TX**, pin **35 = TX8 → GPS RX**, **9600** 8N1 NMEA. `LapTimerClock` aligns to that edge on each board, so nodes that are not on the wired hub share UTC without a LoRa packet and without the ~60 ms RF residual.
 
 NMEA without a PPS pin is not this method (millisecond-class). Hardware lock: `HARDWARE_DATASHEET` §7.5 / §11 (5-pin socket, VCC `+5V` or `+3V3` per breakout, UART/PPS at 3.3 V).
+
+### 5.1.5 PC time sync
+
+Sets the master’s soft clock from the desktop local time. A non-selectable **Master** chip (device code + COM) is on Test, Wired, and PC. Slave chips stay on Test and Wired only. The PC tab has one button, **Sync from PC**. It samples the PC local clock (`Date.getMilliseconds()` × 1000, range 0..999999) and sends `time set Y M D h m s us`. A spinner runs until the reply. **Synced** or **Failed** stays to the right of the button. Success also shows the ACK `ts_us` and Δ (ACK − sent). The command is master only. A slave answers `clock_set_fail` with `msg: master_only`. Success on the master is `clock_set_ok`, then `evt:time` with `wall` and `ts_us`. Slaves are unchanged until the next Wired sync. There is no Read button and no sync-event log.
+
+```mermaid
+sequenceDiagram
+  participant UI as Desktop
+  participant M as Master
+
+  UI->>UI: sample local Date
+  Note over UI: us equals milliseconds times 1000
+  UI->>M: time set Y M D h m s us
+  M->>M: setDateTime
+  M-->>UI: clock_set_ok
+  M-->>UI: evt time wall and ts_us
+  UI->>UI: hint Synced plus ACK and delta
+
+  Note over M: Slave role rejects the set
+  M-->>UI: clock_set_fail master_only
+  UI->>UI: hint Failed
+```
 
 ---
 
@@ -647,7 +670,7 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `lw linklost` | — | Print link-lost timeout |
 | `lw linklost <ms>` | `0` = off | Set/save ms without Ans before leave + re-OTAA |
 | `status` | — | Emit `status` snapshot (`step` / `hint`, `link_ok`, …) |
-| `time` / `time set Y M D h m s` | — | Soft wall clock |
+| `time` / `time set Y M D h m s [us]` | set is master only; `us` 0..999999, omit = 0 | Soft wall clock. Slave set → `clock_set_fail` `msg: master_only`. Success: `clock_set_ok` then `evt:time` |
 | `sync pathdelay [us]` | both | Get/set ED path-delay calibration |
 | `sync gpio arm\|fire\|disarm` | both / Master fire | Wired GPIO burst (pin 33) |
 | `radio` / `radio init` | — | Queue radio re-init |
@@ -667,7 +690,7 @@ Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `
 
 | Input | Format | Used for |
 |-------|--------|----------|
-| Soft wall time | `time set Y M D h m s` | Serial log timestamps |
+| Soft wall time | `time set Y M D h m s [us]` (master only) | Serial log timestamps |
 | Soft wall read | `time` → `evt:time` with `wall` (ms) + `ts_us` (µs) | Time Sync Test clocks |
 | Default anchor | 2026-01-01 00:00:00 until set | Boot |
 
@@ -723,7 +746,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
-| **Time Sync** view | **Test** ([§5.1.2](#512-test-time-sync)) \| **Wired** ([§5.1.3](#513-wired-time-sync)); Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot) |
+| **Time Sync** view | **Test** ([§5.1.2](#512-test-time-sync)) \| **Wired** ([§5.1.3](#513-wired-time-sync)) \| **PC** ([§5.1.5](#515-pc-time-sync)): Master chip (device code + COM) on every tab; **Sync from PC** spinner, then **Synced** or **Failed**, ACK `ts_us` and Δ; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot) |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 
 ### 8.1 Network settings (`appSettings.json`)
@@ -836,3 +859,5 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-02 | Init no longer reloads the card just because `initialized` became true. `device` and `role_set` are sent first, then `requestLoadSd()` |
 | 2026-12-02 | RF time sync **removed**: Desktop RF tab gone; firmware Phase B (SF5 pulse, arm/listen FSM, `sync arm|trigger|cancel`, `configureSyncPulse`) deleted. Wired Phase A (GPIO + FPort-3 `SYNC_TIME`) kept |
 | 2026-12-02 | Time sync split: §5.1.2 Test (measure-only) before §5.1.3 Wired; GNSS is §5.1.4. Headings in this file stop at ### |
+| 2026-12-02 | Time Sync **PC** tab: master-only `time set Y M D h m s [us]` from the desktop local clock; ACK is `evt:time` |
+| 2026-12-02 | §5.1.5 PC time sync: Master chip on every tab, Sync-only button, spinner, **Synced** / **Failed** hint, sequence diagram |

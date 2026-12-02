@@ -55,7 +55,8 @@ class SerialLog {
     static void eventSerialLineTooLong();
 
     static void eventClockSetOk();
-    static void eventClockSetFail();
+    /** Optional reason is JSON field "msg" (for example "master_only"). */
+    static void eventClockSetFail(const char* msg = nullptr);
     static void eventTime(const char* tsMs, const char* tsUs = nullptr);
     static void eventTimeError();
 
