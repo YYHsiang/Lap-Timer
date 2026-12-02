@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DriftChart } from '@/components/DriftChart'
 import { SamplingCountdownModal, type SampleModalPhase } from '@/components/SamplingCountdownModal'
+import { TimeSyncTopology } from '@/components/TimeSyncTopology'
 import {
   computeDriftFitStats,
   formatDriftRate1000,
@@ -1379,6 +1380,7 @@ export function TimeSyncView() {
   return (
     <div className="time-sync-view">
       <section className="time-sync-panel time-sync-chrome">
+        <div className="time-sync-chrome-main">
         <h2>Time sync</h2>
         <h3>Master</h3>
         {masterDevice && masterPath ? (
@@ -1473,6 +1475,10 @@ export function TimeSyncView() {
         )}
           </>
         ) : null}
+        </div>
+        <div className="time-sync-topology">
+          <TimeSyncTopology method={method} />
+        </div>
       </section>
 
       {method === 'test' ? (

@@ -931,6 +931,80 @@ button.ghost.active {
 
 .time-sync-chrome {
   grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) minmax(0, 1fr);
+  column-gap: 28px;
+  align-items: center;
+}
+
+.time-sync-chrome-main {
+  min-width: 0;
+}
+
+.time-sync-topology {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.time-sync-topology-svg {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  display: block;
+}
+
+.time-sync-wire {
+  fill: none;
+  stroke: #d4d4d4;
+  stroke-width: 1.75;
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+
+.time-sync-wire.is-dashed {
+  stroke-dasharray: 5 4;
+}
+
+.time-sync-node-shape {
+  fill: #1e1e1e;
+  stroke: #8a8a8a;
+  stroke-width: 1.5;
+}
+
+.time-sync-node-title {
+  fill: #e8e8e8;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: var(--font);
+}
+
+.time-sync-wire-label-bg {
+  fill: #121212;
+  stroke: #2a2a2a;
+  stroke-width: 1;
+}
+
+.time-sync-wire-label-text {
+  fill: #e8e8e8;
+  font-size: 9px;
+  font-weight: 600;
+  font-family: var(--font);
+}
+
+.time-sync-wire-label-sub {
+  fill: var(--text-muted);
+  font-size: 7px;
+  font-weight: 600;
+  font-family: var(--font);
+}
+
+@media (max-width: 860px) {
+  .time-sync-chrome {
+    grid-template-columns: 1fr;
+    row-gap: 8px;
+  }
 }
 
 .time-sync-capsule {
