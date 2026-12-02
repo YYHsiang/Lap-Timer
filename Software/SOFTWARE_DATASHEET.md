@@ -41,7 +41,7 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
-**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.2](#512-wired)). **RF Phase B** was **removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.3](#513-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§5.1](#51-time-sync).
+**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Test** is measure-only GPIO metrology ([§5.1.2](#512-test-time-sync)). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.3](#513-wired-time-sync)). **RF** time sync was **removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.4](#514-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§5.1](#51-time-sync).
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
@@ -356,79 +356,27 @@ Master and ED share a soft wall clock (`LapTimerClock`, µs, fold-on-read). LoRa
 | Method | What it is | Status |
 |--------|------------|--------|
 | **RF** | Proprietary SF5 trigger + FPort-3 `SYNC_TIME` | **Removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)) |
-| **Wired** | GPIO pin 33 burst + drift compensation | **Implemented.** What runs today ([§5.1.2](#512-wired)) |
-| **GNSS PPS** | Each device aligns `LapTimerClock` to its own PPS | **Intended** for every device. Firmware not implemented ([§5.1.3](#513-gnss-pps)) |
+| **Wired** | GPIO pin 33 burst + drift compensation | **Implemented.** What runs today ([§5.1.3](#513-wired-time-sync)) |
+| **GNSS PPS** | Each device aligns `LapTimerClock` to its own PPS | **Intended** for every device. Firmware not implemented ([§5.1.4](#514-gnss-pps)) |
 | **CAD** | Wake on CAD, then stamp RxDone | Roadmap ([§9](#9-future-functions)) |
 
-#### 5.1.1 RF (removed)
-
-**Status:** Phase B OTA sync is **gone** from the tree — no Desktop RF tab, no `sync arm` / `trigger` / `cancel`, no `LwPhy::configureSyncPulse`, no listen/arm FSM. Wired Phase A (GPIO + FPort-3 `SYNC_TIME`) remains.
-
-**Why it was removed.** A lab check after RF sync, compared with GPIO metrology, left a time difference of **~60 ms**. The frame that produced that residual was **13 bytes** stamped TX-start vs RX-done on AS923 **DR5 (SF7)**; calculated airtime ≈ **46.336 ms**, so the gap was mostly packet airtime plus stamp mismatch. Wired GPIO is microseconds-class, so RF is not the timing path. GNSS PPS ([§5.1.3](#513-gnss-pps)) remains the intended long-term sync.
-
-#### 5.1.2 Wired
-
-Current method. Test metrology, drift monitor, and Phase A offset sync.
-
-##### Test — GPIO lab (desktop)
+The desktop **Test** tab is measure-only lab metrology ([§5.1.2](#512-test-time-sync)). It is the check you run before or after a wired sync.
 
 **Slave selection:** On **Test** and **Wired**, the Slaves list is **multi-select** (click to toggle; selected count in the heading). All connected slaves start selected; disconnects prune the set. Only **selected** slave COM paths are armed and counted toward pulse **Complete** — deselect any USB-open slave that is **not** on the pin-33 bus, or the run stays **partial**.
 
-One-click **Send pulse**: USB-arm **selected** slaves + Master, fire pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at edge). Test does **not** apply `applyOffsetUs` — measure-only. Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper (Idle → Arming → Waiting → Complete) and signed duration Δ = slave − master. Δ table / chart series follow the **selected** set.
+### 5.1.1 RF (removed)
 
-##### 5.1.2.1 Continuous drift monitor (Test tab)
+**Status:** RF OTA sync is **gone** from the tree — no Desktop RF tab, no `sync arm` / `trigger` / `cancel`, no `LwPhy::configureSyncPulse`, no listen/arm FSM. Wired sync (GPIO + FPort-3 `SYNC_TIME`) remains.
 
-**Purpose:** Monitor **clock drift** between Master and each **selected** slave after a wired sync (or any time clocks are free-running). Wired Phase A applies a **one-time** offset via `applyOffsetUs`; it does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so slave − master Δ grows slowly over time (typically ppm-scale). Repeated Test pulses sample that Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before/after sync or across temperature.
+**Why it was removed.** A lab check after RF sync, compared with GPIO metrology, left a time difference of **~60 ms**. The frame that produced that residual was **13 bytes** stamped TX-start vs RX-done on AS923 **DR5 (SF7)**; calculated airtime ≈ **46.336 ms**, so the gap was mostly packet airtime plus stamp mismatch. Wired GPIO is microseconds-class, so RF is not the timing path. GNSS PPS ([§5.1.4](#514-gnss-pps)) remains the intended long-term sync.
 
-**Continuous mode:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**; editable on Test for ad-hoc metrology). Free-running — **no** countdown modal and **no** navigation lock (unlike Wired Mode 2 timed sampling). Measure-only — no offset applied. Same selection rules as a single **Send pulse**.
+### 5.1.2 Test time sync
 
-**Drift chart:** After each successful pulse, the desktop appends one point per **selected** slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). Selected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. The **same chart** is reused on Wired Mode 2 (§5.1.2.2).
+Measure-only lab check on the **Test** tab. It never writes an offset (`applyOffsetUs`) or a drift rate. Repeated pulses sample slave − master Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before or after a wired sync, or while the clocks free-run.
 
-**RANSAC fit:** Per-slave **RANSAC linear regression** (`ransacLinear.ts` / `driftFitStats.ts`) on (t, Δ) — robust to occasional bad samples (GPIO/IRQ jitter, USB serial backlog). Random two-point hypotheses (≤100 iterations); inlier if |residual| ≤ **50 µs**; best inlier set refit by least squares. Reported KPI: **slope** = drift **µs/s** at **3 decimals** (e.g. `+1.500 µs/s`), **n**, and approximate **SE(slope)**.
+Wired sync ([§5.1.3](#513-wired-time-sync)) applies a **one-time** offset via `applyOffsetUs` and does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so Δ grows slowly over time (typically ppm-scale).
 
-**Time difference table:** Columns include Slave / COM / Slave at edge / Δ / **Compensation** — the stored slave drift rate from SD (`drift_rate_1000`), shown as `±X.XXX µs/s` or `—`. Rows are the **selected** slaves for that run.
-
-**Why 3 decimal places (`1.500` µs/s, step 0.001):**
-
-- Over a **12 h** event day (`T = 43 200 s`), half-LSB rate error (`0.0005` µs/s) leaves at most **~21.6 µs** residual — enough for lap-timer metrology without over-fitting pulse noise.
-- **5 decimals** (`0.00001` µs/s) would need ~45–90 min of continuous sampling for a trustworthy RANSAC slope; too long for pit-lane workflow.
-- **2 decimals** (`0.01` µs/s) → half-LSB residual **~216 µs** over 12 h — too loose once Wired offset is already µs-class.
-- On-device storage: `drift_rate_1000` = µs/s × 10³ (int32) in `/settings.json`; soft clock applies `corr_us = rate1000 × (now − anchor) / 10⁹` in `LapTimerClock::nowUs()`.
-
-**Why 3 s sample interval (compensate / timed presets):**
-
-- For fixed wall time W, `SE(slope) ∝ √Δt` — shorter Δt helps slightly (more points), but **sub-3 s** (e.g. 1 s) triples USB/GPIO traffic and pulse-failure risk for little SE gain.
-- Longer intervals (5–10 s) need more wall time for the same SE; **3 s** balances Quick (~60 points / 3 min) and Precise (~300 points / 15 min).
-- Test tab may still allow a user-editable interval for ad-hoc metrology; Wired Mode 2 / timed presets lock **3 s**.
-
-**Sampling presets (Wired Mode 2 only):**
-
-| Preset | Duration | Interval | Quality |
-|--------|----------|----------|---------|
-| **Quick** (default) | **3 min** auto-stop | **3 s** fixed | Best-effort (~1–2 dp effective); **Low confidence** if SE > 0.0005 |
-| **Precise** | **10 / 15 / 20 min** (default 15) | **3 s** fixed | **Precise ready** when SE(slope) ≤ **0.0005** µs/s |
-
-Timed presets open a **countdown modal** that embeds the live **DriftChart** (same series as the page). Sidebar navigation and method tabs are blocked until Cancel or completion so the session is not lost.
-
-##### 5.1.2.2 Wired modes + drift compensation
-
-Desktop Wired tab offers two modes:
-
-| Mode | Behavior |
-|------|----------|
-| **Sync clocks only** | GPIO burst → `SYNC_TIME` **11 bytes** (T0 only) → `applyOffsetUs` on each **selected** slave. Existing drift on SD is left unchanged. |
-| **Drift compensate** | **Measure drift**: clear stale drift on selected slaves → timed Continuous (Quick/Precise) with countdown + chart. **Cancel** discards points. When the timer ends, modal **review**: **Apply compensation** (per-selected-slave rate → USB ACK → success) or **Discard**. Use **Sync clocks only** first for offset sync. |
-
-**SYNC_TIME payload (FPort 3, cmd `0x04`):**
-
-| Length | Fields |
-|--------|--------|
-| **11** | `cmd` \| `sync_id` u16 LE \| `T_master_us` u64 LE |
-| **15** | above + `drift_rate_1000` i32 LE |
-
-**Console:** `sync drift` (query), `sync drift pending <rate_1000>` (Master), `sync drift set <rate_1000> [anchor_us]` (Slave), `sync drift clear`. Events: `sync_commit` may include `drift_rate_1000` / `drift_anchor_us`; `sync_drift_applied` for USB set/clear/query.
-
-**Post-fire flow (firmware)**
+**Single pulse:** One-click **Send pulse** USB-arms the **selected** slaves and the Master, then fires pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at the edge). Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper: Idle → Arming → Waiting → Complete. Signed duration Δ = slave `ts_us` − master `ts_us`. The Δ table and chart series follow the **selected** set ([§5.1](#51-time-sync)).
 
 ```mermaid
 sequenceDiagram
@@ -453,28 +401,65 @@ sequenceDiagram
   S-->>UI: sync_gpio_disarm_ack timeout
 ```
 
-CLI split `arm` / `fire` still exists; Test UI uses one-button sequence only.
+CLI split `arm` / `fire` still exists. The Test UI uses the one-button sequence only.
 
-##### Phase A — wired
+**Continuous:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**; editable on Test for ad-hoc metrology). Free-running: no countdown modal and no navigation lock. Wired drift compensate ([§5.1.3](#513-wired-time-sync)) uses a countdown and blocks navigation. Same selection rules as a single **Send pulse**. Measure-only.
 
-1. Arm Master (OUT) + Slave(s) (CHANGE IRQ) on pin 33; common GND. Desktop **Sync now** (Wired tab): one-button USB arm of **all selected** slaves + Master, then `sync gpio fire` burst; horizontal stepper (Idle → Arming → Waiting → Done); T0 `ts_us` table (one row per selected slave) + signed duration Δ; `sync_commit` when each slave applies LoRa offset. No path-delay control on Wired UI (CLI `sync pathdelay` still available).
+**Drift chart:** After each successful pulse, the desktop appends one point per **selected** slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). Selected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. Wired drift compensate reuses this chart.
+
+**RANSAC fit:** Per-slave **RANSAC linear regression** (`ransacLinear.ts` / `driftFitStats.ts`) on (t, Δ) — robust to occasional bad samples (GPIO/IRQ jitter, USB serial backlog). Random two-point hypotheses (≤100 iterations); inlier if |residual| ≤ **50 µs**; best inlier set refit by least squares. Reported KPI: **slope** = drift **µs/s** at **3 decimals** (e.g. `+1.500 µs/s`), **n**, and approximate **SE(slope)**.
+
+**Time difference table:** Columns include Slave / COM / Slave at edge / Δ / **Compensation** — the stored slave drift rate from SD (`drift_rate_1000`), shown as `±X.XXX µs/s` or `—`. Rows are the **selected** slaves for that run. The Compensation column is read-only.
+
+**Why 3 decimal places (`1.500` µs/s, step 0.001):**
+
+- Over a **12 h** event day (`T = 43 200 s`), half-LSB rate error (`0.0005` µs/s) leaves at most **~21.6 µs** residual — enough for lap-timer metrology without over-fitting pulse noise.
+- **5 decimals** (`0.00001` µs/s) would need ~45–90 min of continuous sampling for a trustworthy RANSAC slope; too long for pit-lane workflow.
+- **2 decimals** (`0.01` µs/s) → half-LSB residual **~216 µs** over 12 h — too loose once Wired offset is already µs-class.
+- On-device storage: `drift_rate_1000` = µs/s × 10³ (int32) in `/settings.json`; soft clock applies `corr_us = rate1000 × (now − anchor) / 10⁹` in `LapTimerClock::nowUs()`.
+
+**Why 3 s sample interval:**
+
+- For fixed wall time W, `SE(slope) ∝ √Δt` — shorter Δt helps slightly (more points), but **sub-3 s** (e.g. 1 s) triples USB/GPIO traffic and pulse-failure risk for little SE gain.
+- Longer intervals (5–10 s) need more wall time for the same SE; **3 s** balances Quick (~60 points / 3 min) and Precise (~300 points / 15 min) on the Wired tab.
+- The Test tab leaves the interval editable. Wired drift compensate locks **3 s** ([§5.1.3](#513-wired-time-sync)).
+
+### 5.1.3 Wired time sync
+
+Pin 33 burst, **T0** only, then FPort 3. Each selected slave applies a one-time `applyOffsetUs`. An optional `drift_rate_1000` trims the rate afterward. This does **not** lock the crystal.
+
+**Modes:**
+
+| Mode | Behavior |
+|------|----------|
+| **Sync clocks only** | GPIO burst → `SYNC_TIME` **11 bytes** (T0 only) → `applyOffsetUs` on each **selected** slave. Existing drift on SD is left unchanged. |
+| **Drift compensate** | **Measure drift**: clear stale drift on selected slaves → timed sampling (Quick/Precise) with countdown + chart. **Cancel** discards points. When the timer ends, modal **review**: **Apply compensation** (per-selected-slave rate → USB ACK → success) or **Discard**. Use **Sync clocks only** first for offset sync. |
+
+**Sampling presets** (drift compensate only). Interval is locked at **3 s**. Chart and RANSAC are the same fit as [§5.1.2](#512-test-time-sync).
+
+| Preset | Duration | Interval | Quality |
+|--------|----------|----------|---------|
+| **Quick** (default) | **3 min** auto-stop | **3 s** fixed | Best-effort (~1–2 dp effective); **Low confidence** if SE > 0.0005 |
+| **Precise** | **10 / 15 / 20 min** (default 15) | **3 s** fixed | **Precise ready** when SE(slope) ≤ **0.0005** µs/s |
+
+Timed presets open a **countdown modal** that embeds the live **DriftChart** (same series as the page). Sidebar navigation and method tabs are blocked until Cancel or completion so the session is not lost.
+
+**Payload and commands (FPort 3):**
+
+| Cmd | Name | Direction | Payload |
+|-----|------|-----------|---------|
+| `0x03` | SYNC_TIME_REQ | UL | `sync_id` u16 |
+| `0x04` | SYNC_TIME | DL | **11 bytes:** `cmd` \| `sync_id` u16 LE \| `T_master_us` u64 LE. **15 bytes:** above + `drift_rate_1000` i32 LE |
+
+**Console:** `sync pathdelay`, `sync drift` (query), `sync drift pending <rate_1000>` (Master), `sync drift set <rate_1000> [anchor_us]` (Slave), `sync drift clear`, `sync gpio arm|fire|disarm`. Events: `sync_commit` may include `drift_rate_1000` / `drift_anchor_us`; `sync_drift_applied` for USB set/clear/query.
+
+**Sequence:**
+
+1. Arm Master (OUT) + Slave(s) (CHANGE IRQ) on pin 33; common GND. Desktop **Sync now** (Wired tab): one-button USB arm of **all selected** slaves + Master, then `sync gpio fire` burst; horizontal stepper (Idle → Arming → Waiting → Done); T0 `ts_us` table (one row per selected slave) + signed duration Δ; `sync_commit` when each slave applies the LoRa offset. No path-delay control on the Wired UI (CLI `sync pathdelay` still available).
 2. Master `sync gpio fire`: non-blocking `IntervalTimer` train (immediate first edge, then 10 ms gaps). Watchdog **500 ms** after first edge → `sync_gpio_timeout` if fewer than 16 edges (bad wiring).
 3. Master keeps **only** `T0` (wall epoch µs of edge 0). Implied schedule: `T_i = T0 + i × 10000`.
 4. Slave stores local `S_0…S_15`, sends FPort-3 `SYNC_TIME_REQ` (`0x03`).
-5. Master queues FPort-3 `SYNC_TIME` (`0x04 | sync_id | T0 u64` [, `drift_rate_1000` i32]). Slave applies mean of `(T0 + i×gap − S_i) − path_delay_us`. If drift field present, slave also stores rate on SD and applies frequency compensation in `LapTimerClock::nowUs()`.
-
-```mermaid
-sequenceDiagram
-  participant M as Master
-  participant ED as EndDevice
-  Note over M,ED: Arm GPIO pin 33
-  M->>ED: 8 pulses 10ms edge gap R and F
-  Note over M: Store T0 first edge only
-  Note over ED: Store S0 to S15
-  ED->>M: SYNC_TIME_REQ FPort3
-  M->>ED: SYNC_TIME sync_id T0
-  Note over ED: offset from T0 plus i times gap vs S_i
-```
+5. Master queues FPort-3 `SYNC_TIME` (`0x04 | sync_id | T0 u64` [, `drift_rate_1000` i32]). Slave applies mean of `(T0 + i×gap − S_i) − path_delay_us`. If the drift field is present, the slave also stores the rate on SD and applies frequency compensation in `LapTimerClock::nowUs()`.
 
 Constants are fixed in firmware (`SyncGpioLab::kPulses` / `kGapUs`); not sent over the air.
 
@@ -504,18 +489,7 @@ sequenceDiagram
   S-->>UI: sync_commit offset_us
 ```
 
-##### FPort 3 commands
-
-| Cmd | Name | Direction | Payload |
-|-----|------|-----------|---------|
-| <del>`0x01`</del> | <del>SYNC_ARM</del> | <del>DL</del> | <del>sync_id u16, window_ms u32, listen_delay_ms u32</del> |
-| <del>`0x02`</del> | <del>SYNC_ARMED</del> | <del>UL</del> | <del>sync_id u16</del> |
-| `0x03` | SYNC_TIME_REQ | UL | sync_id u16 |
-| `0x04` | SYNC_TIME | DL | sync_id u16, T_master_us u64 [, drift_rate_1000 i32] — 11 or 15 bytes |
-
-Console: `sync pathdelay`, `sync drift …`, `sync gpio arm|fire|disarm`.
-
-#### 5.1.3 GNSS PPS
+### 5.1.4 GNSS PPS
 
 **Status:** intended sync for **every** device (master and each slave). Firmware is not implemented.
 
@@ -529,7 +503,7 @@ NMEA without a PPS pin is not this method (millisecond-class). Hardware lock: `H
 
 Proprietary ping (`msgType` `0x10`/`0x11`) is **removed**. RF link test uses LoRaWAN **LinkCheck** (CID `0x02`) plus a small app payload. MAC command bytes are [§4.7](#47-mac-commands-fport-0).
 
-#### 5.2.1 Flow
+### 5.2.1 Flow
 
 ```mermaid
 sequenceDiagram
@@ -546,7 +520,7 @@ sequenceDiagram
 
 Loss counting is **desktop-side** from `seq` gaps (`lost += seq - lastSeq - 1`). ED does not uplink a loss counter.
 
-#### 5.2.2 FPort 2 probe payload (8 bytes, little-endian)
+### 5.2.2 FPort 2 probe payload (8 bytes, little-endian)
 
 Periodic proof-of-link while the slave is joined. The payload carries metrics from the previous LinkCheckAns. `seq` starts at 1 after join or ABP. The uplink is unconfirmed; LinkCheckReq rides in FOpts. The packet flow is [§5.2.1](#521-flow).
 
@@ -558,7 +532,7 @@ Periodic proof-of-link while the slave is joined. The payload carries metrics fr
 | 6 | `ansOk` u8 | 1 if previous probe got LinkCheckAns in RX1/RX2 |
 | 7 | `reserved` | 0 |
 
-#### 5.2.3 Interval and link-lost
+### 5.2.3 Interval and link-lost
 
 | Setting | Behavior |
 |---------|----------|
@@ -590,7 +564,7 @@ Join starts the Ans timer. A LinkCheckAns in RX1 or RX2 resets it, and the next 
 
 Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or desktop **LinkCheck** default (writes `lw linkcheck …` to the **selected** device’s COM port — use on the **slave**).
 
-#### 5.2.4 Implementation pointers
+### 5.2.4 Implementation pointers
 
 | Piece | Location |
 |-------|----------|
@@ -675,7 +649,7 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `status` | — | Emit `status` snapshot (`step` / `hint`, `link_ok`, …) |
 | `time` / `time set Y M D h m s` | — | Soft wall clock |
 | `sync pathdelay [us]` | both | Get/set ED path-delay calibration |
-| `sync gpio arm\|fire\|disarm` | both / Master fire | Phase A GPIO burst (pin 33) |
+| `sync gpio arm\|fire\|disarm` | both / Master fire | Wired GPIO burst (pin 33) |
 | `radio` / `radio init` | — | Queue radio re-init |
 | `role` / `role master\|slave` | — | Print / save role |
 | `device` | — | Device info event |
@@ -749,7 +723,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
-| **Time Sync** view | **Test \| Wired**; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot) |
+| **Time Sync** view | **Test** ([§5.1.2](#512-test-time-sync)) \| **Wired** ([§5.1.3](#513-wired-time-sync)); Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot) |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 
 ### 8.1 Network settings (`appSettings.json`)
@@ -815,14 +789,14 @@ Reserved ideas (not implemented):
 | Additional Skidpad / track gates | Extra `gateId` values beyond S/F (`0`); multi-sensor layouts |
 | Dual SX1262 Master listen | Hear both AS923 defaults; then ED can rotate among multi-bit `chMask`; move toward strict AS923 (keep both defaults, RX2=923.2) |
 | Other RP002 regions | UI already lists §2.1 names as not implemented |
-| DeviceTime (`0x0D`) | Optional LoRaWAN MAC DeviceTime; **not** the wired FPort-3 path ([§5.1.2](#512-wired)). Absolute time is GNSS PPS ([§5.1.3](#513-gnss-pps)) |
+| DeviceTime (`0x0D`) | Optional LoRaWAN MAC DeviceTime; **not** the wired FPort-3 path ([§5.1.3](#513-wired-time-sync)). Absolute time is GNSS PPS ([§5.1.4](#514-gnss-pps)) |
 | Phase C — CAD wake | Map CadDone/CadDetected to DIO1; CAD loop instead of continuous RX in arm window; CadDetected → startReceive → stamp **RxDone** (not CadDetected alone). Energy win; expect worse edge jitter until GPIO-characterized |
 | Confirmed uplink retransmission | TS001 §4.3.1.3 (Join path already uses Ch.7 back-off) |
 | Class C | Continuous RX on ED for low-latency downlinks |
 | CFList on Join-accept | Optional; not used in private single-radio flow |
 | Idle ED slot reclaim | Slots persist for Master boot; same DevEUI reuses `findByDevEui_` |
 
-When implementing, update §§2–8 and move items out of this list. GNSS PPS sync is [§5.1.3](#513-gnss-pps), not this list.
+When implementing, update §§2–8 and move items out of this list. GNSS PPS sync is [§5.1.4](#514-gnss-pps), not this list.
 
 ---
 
@@ -861,3 +835,4 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-02 | §1.1 firmware boot FSM: LoadSd retries the card without clearing `initialized`; WaitSetup only after a successful read; StartRadio then Run |
 | 2026-12-02 | Init no longer reloads the card just because `initialized` became true. `device` and `role_set` are sent first, then `requestLoadSd()` |
 | 2026-12-02 | RF time sync **removed**: Desktop RF tab gone; firmware Phase B (SF5 pulse, arm/listen FSM, `sync arm|trigger|cancel`, `configureSyncPulse`) deleted. Wired Phase A (GPIO + FPort-3 `SYNC_TIME`) kept |
+| 2026-12-02 | Time sync split: §5.1.2 Test (measure-only) before §5.1.3 Wired; GNSS is §5.1.4. Headings in this file stop at ### |
