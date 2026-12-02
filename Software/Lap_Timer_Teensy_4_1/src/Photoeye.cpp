@@ -6,7 +6,6 @@
 #include "SettingsStore.h"
 #include "lorawan/LwStack.h"
 #include "lorawan/mac/LwEndDevice.h"
-#include "lorawan/mac/LwTimeSync.h"
 
 #include <Arduino.h>
 #include <string.h>
@@ -104,10 +103,6 @@ void poll() {
     const uint64_t edgeComp = LapTimerClock::applyDriftToEpochUs(edgeRaw);
 
     SerialLog::eventGateEdgeLocal(kGateStartFinish, rawUs, edgeRaw, edgeComp);
-
-    if (LwTimeSync::edSyncListening() || LwTimeSync::edSuppressClassA()) {
-        return;
-    }
 
     auto& ed = LwStack::instance().endDevice();
     if (!ed.isJoined() || ed.state() != LwEndDevice::State::Ready) {

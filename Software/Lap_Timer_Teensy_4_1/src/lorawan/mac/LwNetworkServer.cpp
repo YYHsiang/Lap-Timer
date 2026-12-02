@@ -250,16 +250,11 @@ void LwNetworkServer::startListen_() {
 }
 
 void LwNetworkServer::onRadioIrq() {
-    LwTimeSync::onRadioIrqEdge();
     irqFlag_ = true;
 }
 
 void LwNetworkServer::handleTxDone_() {
     txPending_ = false;
-    if (LwTimeSync::masterTriggerBusy()) {
-        LwTimeSync::onMasterTxDone(*this, *phy_);
-        return;
-    }
     startListen_();
 }
 
@@ -720,10 +715,8 @@ void LwNetworkServer::poll() {
             }
         }
     }
-    if (!LwTimeSync::masterFreezeDownlinks()) {
-        pollJoinAcceptTx_();
-        pollDownlinkTx_();
-    }
+    pollJoinAcceptTx_();
+    pollDownlinkTx_();
 }
 
 size_t LwNetworkServer::lastUplink(uint8_t* out, size_t cap, uint8_t& fPort, uint32_t& devAddr) const {

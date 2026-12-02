@@ -74,15 +74,7 @@ class SerialLog {
     static void eventSyncGpioDisarmAck(bool isMaster, const char* reason);
     static void eventSyncGpioTimeout(uint8_t edgesGot, bool isMaster);
     static void eventSyncGpioBurstDone(uint8_t edges, bool isMaster);
-    static void eventSyncArmStart(uint16_t syncId, uint32_t windowMs, uint32_t listenDelayMs, uint32_t armDeadlineMs);
-    static void eventSyncArmQueued(uint32_t devAddr, uint16_t syncId);
-    static void eventSyncArmRecv(uint16_t syncId, uint32_t windowMs, uint32_t listenDelayMs);
-    static void eventSyncArmedConfirm(uint32_t devAddr, uint16_t syncId, uint32_t confirmed, uint32_t total);
-    static void eventSyncListenEnter(uint16_t syncId, uint32_t windowMs);
-    static void eventSyncListenExit(const char* reason);
-    static void eventSyncTriggerTx(uint16_t syncId, uint64_t tMasterUs);
     static void eventSyncTimeTx(uint16_t syncId, uint64_t tMasterUs);
-    static void eventSyncMasterTxDone(uint16_t syncId, uint32_t tUs);
     static void eventSyncCommit(uint16_t syncId, uint32_t tUs, uint64_t tMasterUs, uint64_t tEdUs, int64_t offsetUs,
                                 uint32_t pathDelayUs, bool hasDrift = false, int32_t driftRate1000 = 0,
                                 uint64_t driftAnchorUs = 0);

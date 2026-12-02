@@ -126,14 +126,6 @@ async function waitForSlaveEvent(
   return undefined
 }
 
-async function sendLine(path: string | undefined, cmd: string) {
-  if (!path) {
-    alert('No serial path for this device.')
-    return
-  }
-  await window.lapTimer.serial.writeLine(path, cmd)
-}
-
 /** Arm slaves first, then Master, then pulse — one user action, pin 33 edge. */
 async function runWiredTestPulse(masterPath: string, slavePaths: string[]) {
   for (const path of slavePaths) {
@@ -151,7 +143,7 @@ async function runWiredBurstSync(masterPath: string, slavePaths: string[]) {
   await window.lapTimer.serial.writeLine(masterPath, 'sync gpio fire')
 }
 
-type SyncMethod = 'wired' | 'rf' | 'test'
+type SyncMethod = 'wired' | 'test'
 
 type WiredMode = 'sync_only' | 'sync_drift'
 
@@ -263,7 +255,7 @@ export function TimeSyncView() {
   const wiredDriftActiveRef = useRef(false)
   const methodRef = useRef(method)
   const wiredModeRef = useRef(wiredMode)
-  /** Multi-select for Test/Wired; RF uses the first (or sole) selected code. */
+  /** Multi-select for Test/Wired. */
   const [selectedSlaveCodes, setSelectedSlaveCodes] = useState<string[]>([])
   const [pulsePhase, setPulsePhase] = useState<PulsePhase>('idle')
   const [testEpoch, setTestEpoch] = useState(0)
@@ -291,8 +283,6 @@ export function TimeSyncView() {
   const prevPulsePhaseRef = useRef<PulsePhase>('idle')
   const onSendPulseRef = useRef<() => Promise<void>>(async () => {})
 
-  const allowMultiSlaveSelect = method === 'test' || method === 'wired'
-
   // Keep selection in sync with live COM slaves; default to all when empty.
   useEffect(() => {
     setSelectedSlaveCodes((prev) => {
@@ -314,29 +304,19 @@ export function TimeSyncView() {
     return connectedSlaves.filter((d) => set.has(d.deviceCode))
   }, [connectedSlaves, selectedSlaveCodes])
 
-  /** Primary slave for RF path-delay and single-target fallbacks. */
-  const selectedSlave = selectedSlaves[0] ?? null
-  const selectedSlavePath = selectedSlave?.comPath
   const selectedSlavePaths = useMemo(
     () => selectedSlaves.map((d) => d.comPath).filter(Boolean) as string[],
     [selectedSlaves]
   )
 
-  const toggleSlaveSelection = useCallback(
-    (code: string) => {
-      if (!allowMultiSlaveSelect) {
-        setSelectedSlaveCodes([code])
-        return
+  const toggleSlaveSelection = useCallback((code: string) => {
+    setSelectedSlaveCodes((prev) => {
+      if (prev.includes(code)) {
+        return prev.filter((c) => c !== code)
       }
-      setSelectedSlaveCodes((prev) => {
-        if (prev.includes(code)) {
-          return prev.filter((c) => c !== code)
-        }
-        return [...prev, code]
-      })
-    },
-    [allowMultiSlaveSelect]
-  )
+      return [...prev, code]
+    })
+  }, [])
 
   const samplingDurationMs = useMemo(
     () => (samplingPreset === 'quick' ? 180000 : preciseMinutes * 60000),
@@ -363,11 +343,6 @@ export function TimeSyncView() {
     }
     return map
   }, [devices])
-
-  const [windowMs, setWindowMs] = useState(60000)
-  const [listenDelayMs, setListenDelayMs] = useState(0)
-  const [armDeadlineMs, setArmDeadlineMs] = useState(120000)
-  const [pathDelayUs, setPathDelayUs] = useState(0)
 
   const expectedTestPaths = useMemo(() => {
     return masterPath ? [masterPath, ...selectedSlavePaths] : selectedSlavePaths
@@ -1343,19 +1318,12 @@ export function TimeSyncView() {
     return undefined
   }, [events])
 
-  const armedConfirms = useMemo(() => {
-    return events.filter((e) => str(e, 'evt') === 'sync_armed_confirm').slice(-16)
-  }, [events])
-
   return (
     <div className="time-sync-view">
       <section className="time-sync-panel time-sync-chrome">
         <h2>Time sync</h2>
         <p className="muted">
-          Master: {masterPath ?? 'not connected'}.{' '}
-          {allowMultiSlaveSelect
-            ? 'Click slaves to multi-select for Test/Wired.'
-            : 'Pick a slave for RF path delay.'}
+          Master: {masterPath ?? 'not connected'}. Click slaves to multi-select for Test/Wired.
         </p>
 
         <div className="time-sync-capsule" role="tablist" aria-label="Sync method">
@@ -1378,16 +1346,6 @@ export function TimeSyncView() {
             onClick={() => setMethod('wired')}
           >
             Wired
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={method === 'rf'}
-            className={method === 'rf' ? 'active' : ''}
-            disabled={samplingSessionActive}
-            onClick={() => setMethod('rf')}
-          >
-            RF
           </button>
         </div>
 
@@ -1778,104 +1736,7 @@ export function TimeSyncView() {
             </div>
           ) : null}
         </section>
-      ) : (
-        <section className="time-sync-panel">
-          <h2>RF (SF5 short pulse)</h2>
-          <p className="muted">
-            Class A arm via LinkCheck, then SF5 stamp-only pulse. <code>T_master</code> arrives later
-            on FPort-3 <code>SYNC_TIME</code> (TX-done aligned). Selected slave should be joined and
-            probing.
-          </p>
-          <p className="muted">
-            Selected: {selectedSlave ? selectedSlave.deviceCode : 'any / all confirming EDs'}
-          </p>
-          <div className="time-sync-row">
-            <label>
-              window_ms
-              <input
-                type="number"
-                value={windowMs}
-                onChange={(e) => setWindowMs(Number(e.target.value) || 60000)}
-              />
-            </label>
-            <label>
-              listen_delay_ms
-              <input
-                type="number"
-                value={listenDelayMs}
-                onChange={(e) => setListenDelayMs(Number(e.target.value) || 0)}
-              />
-            </label>
-            <label>
-              arm_deadline_ms
-              <input
-                type="number"
-                value={armDeadlineMs}
-                onChange={(e) => setArmDeadlineMs(Number(e.target.value) || 120000)}
-              />
-            </label>
-          </div>
-          <div className="time-sync-actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={!masterPath}
-              onClick={() =>
-                void sendLine(masterPath, `sync arm ${windowMs} ${listenDelayMs} ${armDeadlineMs}`)
-              }
-            >
-              Start arm
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              disabled={!masterPath}
-              onClick={() => void sendLine(masterPath, 'sync trigger')}
-            >
-              Force trigger
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              disabled={!masterPath}
-              onClick={() => void sendLine(masterPath, 'sync cancel')}
-            >
-              Cancel
-            </button>
-          </div>
-          <div className="time-sync-row">
-            <label>
-              path_delay_us
-              <input
-                type="number"
-                value={pathDelayUs}
-                onChange={(e) => setPathDelayUs(Number(e.target.value) || 0)}
-              />
-            </label>
-            <button
-              type="button"
-              className="ghost"
-              disabled={!selectedSlavePath}
-              onClick={() => void sendLine(selectedSlavePath, `sync pathdelay ${pathDelayUs}`)}
-            >
-              Set path delay on slave
-            </button>
-          </div>
-          <h3>Armed confirms</h3>
-          <ul className="time-sync-list">
-            {armedConfirms.length === 0 ? (
-              <li className="muted">None yet</li>
-            ) : (
-              armedConfirms.map((e, i) => (
-                <li key={i}>
-                  dev_addr={num(e, 'dev_addr')} confirmed={num(e, 'confirmed')}/{num(e, 'total')}{' '}
-                  sync_id={num(e, 'sync_id')}
-                </li>
-              ))
-            )}
-          </ul>
-        </section>
-      )}
+      ) : null}
 
       <section className="time-sync-panel time-sync-log">
         <h2>Sync events</h2>

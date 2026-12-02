@@ -33,7 +33,7 @@ void LwEndDevice::begin(LwPhy* phy, const LwRegion::Plan& plan) {
 }
 
 bool LwEndDevice::isRadioBusy() const {
-    return txPending_ || awaitingRx_ || LwTimeSync::edSyncListening();
+    return txPending_ || awaitingRx_;
 }
 
 /**
@@ -292,18 +292,11 @@ LwMac::Status LwEndDevice::sendUplinkInternal_(const uint8_t* payload, size_t le
 }
 
 void LwEndDevice::onRadioIrq() {
-    LwTimeSync::onRadioIrqEdge();
     irqFlag_ = true;
 }
 
 void LwEndDevice::handleTxDone_() {
     txPending_ = false;
-    if (LwTimeSync::edSuppressClassA()) {
-        state_ = State::Ready;
-        awaitingRx_ = false;
-        LwTimeSync::onEdTxDone(*this);
-        return;
-    }
     uint32_t now = millis();
     classA_.armAfterUplink(now, session_, plan_, lastUplinkFreq_, lastUplinkDr_, windowKind_);
     if (windowKind_ == LwClassA::WindowKind::JoinAccept) {
@@ -312,7 +305,6 @@ void LwEndDevice::handleTxDone_() {
         state_ = State::UplinkWindows;
     }
     awaitingRx_ = false;
-    LwTimeSync::onEdTxDone(*this);
 }
 
 void LwEndDevice::openCurrentWindow_() {
@@ -431,14 +423,6 @@ void LwEndDevice::handleRxDone_() {
 }
 
 void LwEndDevice::poll() {
-    if (LwTimeSync::edSyncListening()) {
-        if (irqFlag_) {
-            irqFlag_ = false;
-            LwTimeSync::onEdSyncRxDone(*this, *phy_);
-        }
-        return;
-    }
-
     if (irqFlag_) {
         irqFlag_ = false;
         if (txPending_) {

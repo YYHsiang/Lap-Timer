@@ -6,7 +6,6 @@ LwPhy::LwPhy()
     : module_(new Module(LwPhyConfig::kPinNss, LwPhyConfig::kPinDio1, LwPhyConfig::kPinNrst, LwPhyConfig::kPinBusy)),
       radio_(module_),
       ready_(false),
-      syncPulseMode_(false),
       band_(LwRegion::Band::AS923),
       currentDr_(5),
       currentFreqHz_(923200000UL),
@@ -208,42 +207,4 @@ uint32_t LwPhy::estimateAirtimeMs(size_t payloadLen, uint8_t dataRate) const {
         return 0;
     }
     return estimateAirtimeMs_(payloadLen, dr.sf, dr.bwKhz, false);
-}
-
-uint32_t LwPhy::estimateSyncPulseAirtimeMs(size_t payloadLen) const {
-    return estimateAirtimeMs_(payloadLen, 5, 125.0f, true);
-}
-
-int16_t LwPhy::configureSyncPulse() {
-    if (!ready_) {
-        return RADIOLIB_ERR_WRONG_MODEM;
-    }
-    int16_t state = radio_.setFrequency(currentFreqHz_ / 1000000.0f);
-    if (state != RADIOLIB_ERR_NONE) {
-        return state;
-    }
-    state = radio_.setBandwidth(125.0f);
-    if (state != RADIOLIB_ERR_NONE) {
-        return state;
-    }
-    state = radio_.setSpreadingFactor(5);
-    if (state != RADIOLIB_ERR_NONE) {
-        return state;
-    }
-    state = radio_.implicitHeader(4);
-    if (state != RADIOLIB_ERR_NONE) {
-        return state;
-    }
-    state = radio_.setCRC(2);
-    if (state != RADIOLIB_ERR_NONE) {
-        return state;
-    }
-    syncPulseMode_ = true;
-    return RADIOLIB_ERR_NONE;
-}
-
-int16_t LwPhy::restoreNormal(uint8_t dataRate) {
-    (void)radio_.explicitHeader();
-    syncPulseMode_ = false;
-    return configureChannel(currentFreqHz_, dataRate);
 }

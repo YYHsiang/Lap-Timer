@@ -501,87 +501,6 @@ void SerialLog::eventSyncGpioBurstDone(uint8_t edges, bool isMaster) {
     emitDoc(doc);
 }
 
-void SerialLog::eventSyncArmStart(uint16_t syncId, uint32_t windowMs, uint32_t listenDelayMs, uint32_t armDeadlineMs) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "sync_arm_start";
-    appendTs(doc);
-    doc["sync_id"] = syncId;
-    doc["window_ms"] = windowMs;
-    doc["listen_delay_ms"] = listenDelayMs;
-    doc["arm_deadline_ms"] = armDeadlineMs;
-    emitDoc(doc);
-}
-
-void SerialLog::eventSyncArmQueued(uint32_t devAddr, uint16_t syncId) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "sync_arm_queued";
-    appendTs(doc);
-    doc["dev_addr"] = devAddr;
-    doc["sync_id"] = syncId;
-    emitDoc(doc);
-}
-
-void SerialLog::eventSyncArmRecv(uint16_t syncId, uint32_t windowMs, uint32_t listenDelayMs) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "sync_arm_recv";
-    appendTs(doc);
-    doc["sync_id"] = syncId;
-    doc["window_ms"] = windowMs;
-    doc["listen_delay_ms"] = listenDelayMs;
-    emitDoc(doc);
-}
-
-void SerialLog::eventSyncArmedConfirm(uint32_t devAddr, uint16_t syncId, uint32_t confirmed, uint32_t total) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "sync_armed_confirm";
-    appendTs(doc);
-    doc["dev_addr"] = devAddr;
-    doc["sync_id"] = syncId;
-    doc["confirmed"] = confirmed;
-    doc["total"] = total;
-    emitDoc(doc);
-}
-
-void SerialLog::eventSyncListenEnter(uint16_t syncId, uint32_t windowMs) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "sync_listen_enter";
-    appendTs(doc);
-    doc["sync_id"] = syncId;
-    doc["window_ms"] = windowMs;
-    emitDoc(doc);
-}
-
-void SerialLog::eventSyncListenExit(const char* reason) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "sync_listen_exit";
-    appendTs(doc);
-    doc["reason"] = reason != nullptr ? reason : "";
-    emitDoc(doc);
-}
-
-void SerialLog::eventSyncTriggerTx(uint16_t syncId, uint64_t tMasterUs) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "sync_trigger_tx";
-    appendTs(doc);
-    doc["sync_id"] = syncId;
-    doc["T_master_us"] = static_cast<unsigned long long>(tMasterUs);
-    emitDoc(doc);
-}
-
 void SerialLog::eventSyncTimeTx(uint16_t syncId, uint64_t tMasterUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
@@ -590,17 +509,6 @@ void SerialLog::eventSyncTimeTx(uint16_t syncId, uint64_t tMasterUs) {
     appendTs(doc);
     doc["sync_id"] = syncId;
     doc["T_master_us"] = static_cast<unsigned long long>(tMasterUs);
-    emitDoc(doc);
-}
-
-void SerialLog::eventSyncMasterTxDone(uint16_t syncId, uint32_t tUs) {
-    JsonDocument doc;
-    doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
-    doc["evt"] = "sync_master_tx_done";
-    appendTs(doc);
-    doc["sync_id"] = syncId;
-    doc["t_us"] = tUs;
     emitDoc(doc);
 }
 
@@ -656,8 +564,7 @@ void SerialLog::eventHelp() {
     cmds.add("lw set dr [0-5] | lw set txpower [0-7] | lw set nbtrans [1-15]");
     cmds.add("lw provision otaa <deveui16hex>");
     cmds.add("time | time set Y M D h m s");
-    cmds.add("sync arm [window_ms] [listen_delay_ms] [arm_deadline_ms]");
-    cmds.add("sync trigger | sync cancel | sync pathdelay [us]");
+    cmds.add("sync pathdelay [us]");
     cmds.add("sync drift | sync drift pending <measured_slope_1000> | sync drift set <measured_slope_1000> | sync drift clear");
     cmds.add("(drift pending/set: host sends Δ(slave-master) µs/s×1000; board stores correction=-slope)");
     cmds.add("sync gpio arm [test] | sync gpio fire [once] | sync gpio disarm");

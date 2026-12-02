@@ -41,7 +41,7 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
-**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.2](#512-wired)). **RF** is retained and struck ([§5.1.1](#511-rf)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.3](#513-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§5.1](#51-time-sync).
+**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.2](#512-wired)). **RF Phase B** was **removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.3](#513-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§5.1](#51-time-sync).
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
@@ -319,7 +319,7 @@ Ref: TS001 §5.2 LinkADRReq / LinkADRAns; RP002-1.0.3 §2.10.3 AS923 Data Rate /
 
 Operational tip: bring Master up first; keep LinkCheck interval ≥ 5 s unless testing range.
 
-**Time sync** (RF, wired, GNSS PPS) is [§5.1](#51-time-sync).
+**Time sync** (wired, GNSS PPS; RF removed) is [§5.1](#51-time-sync).
 
 ---
 
@@ -355,44 +355,16 @@ Master and ED share a soft wall clock (`LapTimerClock`, µs, fold-on-read). LoRa
 
 | Method | What it is | Status |
 |--------|------------|--------|
-| **RF** | Proprietary trigger, then FPort-3 `SYNC_TIME` | **Not used.** Protocol kept in [§5.1.1](#511-rf), crossed out |
+| **RF** | Proprietary SF5 trigger + FPort-3 `SYNC_TIME` | **Removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)) |
 | **Wired** | GPIO pin 33 burst + drift compensation | **Implemented.** What runs today ([§5.1.2](#512-wired)) |
 | **GNSS PPS** | Each device aligns `LapTimerClock` to its own PPS | **Intended** for every device. Firmware not implemented ([§5.1.3](#513-gnss-pps)) |
 | **CAD** | Wake on CAD, then stamp RxDone | Roadmap ([§9](#9-future-functions)) |
 
-#### 5.1.1 RF
+#### 5.1.1 RF (removed)
 
-**Why RF sync is not used.** A lab check after RF sync, compared with GPIO metrology, left a time difference of **~60 ms**.
+**Status:** Phase B OTA sync is **gone** from the tree — no Desktop RF tab, no `sync arm` / `trigger` / `cancel`, no `LwPhy::configureSyncPulse`, no listen/arm FSM. Wired Phase A (GPIO + FPort-3 `SYNC_TIME`) remains.
 
-The frame that produced that residual was **13 bytes**: `MHDR` + magic `0xA55A` + `sync_id` + `T_master_us`. The master stamped **TX start** and the slave stamped **RX done**, with `path_delay` default **0**, so the offset included the whole packet. Calculated time-on-air at **SF7 / 125 kHz / CR 4/5 / preamble 8 / CRC on**: 12.544 ms preamble + 33 payload symbols × 1.024 ms = **46.336 ms**. `LwPhy::estimateAirtimeMs_` rounds that to **46 ms**. That check put AS923 **DR5** in the ~45–55 ms range; the ~60 ms GPIO-lab gap is that airtime plus the TX-start vs RX-done mismatch.
-
-**Why SF7, not SF5.** That 13-byte trigger went out on the normal AS923 data rate. DR5 is SF7 / 125 kHz. SF5 exists only inside the later sync-pulse window (`LwPhy::configureSyncPulse`), added after this lab check to shrink the airtime. The same 13-byte payload at SF5 is about **14 ms**, which cannot be the ~60 ms residual. The crossed-out protocol below is that later SF5 pulse. Wired GPIO is microseconds, so this radio delay is why RF is not the timing path.
-
-<del>
-
-##### Phase B — RF short trigger
-
-```mermaid
-sequenceDiagram
-  participant M as Master
-  participant ED as EndDevice
-  Note over M,ED: Arm plus confirm Class A LinkCheck
-  ED->>M: LinkCheck UL
-  M->>ED: LinkCheckAns plus SYNC_ARM
-  ED->>M: SYNC_ARMED confirm
-  Note over ED: Continuous RX at SF5
-  M->>ED: Short SF5 pulse magic plus sync_id
-  Note over M: TX-done stamp T_master_us
-  Note over ED: RX-done stamp t_ed AwaitTime Class A
-  ED->>M: SYNC_TIME_REQ UL
-  M->>ED: RX1 FPort3 SYNC_TIME T_master_us
-  Note over ED: offset apply exit
-```
-
-- SF5 / 125 kHz / implicit header (4) **only** for the sync pulse window (`LwPhy::configureSyncPulse` / `restoreNormal`). Join / LinkCheck stay on regional DR (default DR5 = SF7).
-- Path delay: `sync pathdelay <us>` on the ED (GPIO+RF lab calibration).
-
-</del>
+**Why it was removed.** A lab check after RF sync, compared with GPIO metrology, left a time difference of **~60 ms**. The frame that produced that residual was **13 bytes** stamped TX-start vs RX-done on AS923 **DR5 (SF7)**; calculated airtime ≈ **46.336 ms**, so the gap was mostly packet airtime plus stamp mismatch. Wired GPIO is microseconds-class, so RF is not the timing path. GNSS PPS ([§5.1.3](#513-gnss-pps)) remains the intended long-term sync.
 
 #### 5.1.2 Wired
 
@@ -400,7 +372,7 @@ Current method. Test metrology, drift monitor, and Phase A offset sync.
 
 ##### Test — GPIO lab (desktop)
 
-**Slave selection:** On **Test** and **Wired**, the Slaves list is **multi-select** (click to toggle; selected count in the heading). All connected slaves start selected; disconnects prune the set. **RF** uses single-select (path delay / primary). Only **selected** slave COM paths are armed and counted toward pulse **Complete** — deselect any USB-open slave that is **not** on the pin-33 bus, or the run stays **partial**.
+**Slave selection:** On **Test** and **Wired**, the Slaves list is **multi-select** (click to toggle; selected count in the heading). All connected slaves start selected; disconnects prune the set. Only **selected** slave COM paths are armed and counted toward pulse **Complete** — deselect any USB-open slave that is **not** on the pin-33 bus, or the run stays **partial**.
 
 One-click **Send pulse**: USB-arm **selected** slaves + Master, fire pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at edge). Test does **not** apply `applyOffsetUs` — measure-only. Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper (Idle → Arming → Waiting → Complete) and signed duration Δ = slave − master. Δ table / chart series follow the **selected** set.
 
@@ -485,7 +457,7 @@ CLI split `arm` / `fire` still exists; Test UI uses one-button sequence only.
 
 ##### Phase A — wired
 
-1. Arm Master (OUT) + Slave(s) (CHANGE IRQ) on pin 33; common GND. Desktop **Sync now** (Wired tab): one-button USB arm of **all selected** slaves + Master, then `sync gpio fire` burst; horizontal stepper (Idle → Arming → Waiting → Done); T0 `ts_us` table (one row per selected slave) + signed duration Δ; `sync_commit` when each slave applies LoRa offset. No path-delay control on Wired (RF tab / CLI `sync pathdelay` unchanged).
+1. Arm Master (OUT) + Slave(s) (CHANGE IRQ) on pin 33; common GND. Desktop **Sync now** (Wired tab): one-button USB arm of **all selected** slaves + Master, then `sync gpio fire` burst; horizontal stepper (Idle → Arming → Waiting → Done); T0 `ts_us` table (one row per selected slave) + signed duration Δ; `sync_commit` when each slave applies LoRa offset. No path-delay control on Wired UI (CLI `sync pathdelay` still available).
 2. Master `sync gpio fire`: non-blocking `IntervalTimer` train (immediate first edge, then 10 ms gaps). Watchdog **500 ms** after first edge → `sync_gpio_timeout` if fewer than 16 edges (bad wiring).
 3. Master keeps **only** `T0` (wall epoch µs of edge 0). Implied schedule: `T_i = T0 + i × 10000`.
 4. Slave stores local `S_0…S_15`, sends FPort-3 `SYNC_TIME_REQ` (`0x03`).
@@ -541,7 +513,7 @@ sequenceDiagram
 | `0x03` | SYNC_TIME_REQ | UL | sync_id u16 |
 | `0x04` | SYNC_TIME | DL | sync_id u16, T_master_us u64 [, drift_rate_1000 i32] — 11 or 15 bytes |
 
-Console: <del>`sync arm …`, `sync trigger`, `sync cancel`</del>, `sync pathdelay`, `sync drift …`, `sync gpio arm|fire|disarm`.
+Console: `sync pathdelay`, `sync drift …`, `sync gpio arm|fire|disarm`.
 
 #### 5.1.3 GNSS PPS
 
@@ -702,8 +674,6 @@ Line-oriented, CRLF or LF terminated. Baud **115200**.
 | `lw linklost <ms>` | `0` = off | Set/save ms without Ans before leave + re-OTAA |
 | `status` | — | Emit `status` snapshot (`step` / `hint`, `link_ok`, …) |
 | `time` / `time set Y M D h m s` | — | Soft wall clock |
-| <del>`sync arm [window_ms] [listen_delay_ms] [arm_deadline_ms]`</del> | <del>Master</del> | <del>Start RF sync arm session (Phase B)</del> |
-| <del>`sync trigger` / `sync cancel`</del> | <del>Master</del> | <del>Force SF5 pulse / cancel session</del> |
 | `sync pathdelay [us]` | both | Get/set ED path-delay calibration |
 | `sync gpio arm\|fire\|disarm` | both / Master fire | Phase A GPIO burst (pin 33) |
 | `radio` / `radio init` | — | Queue radio re-init |
@@ -761,7 +731,7 @@ NDJSON, one object per line (`evt` field). Selection:
 | `radio_init` / init attempt events | both | SX1262 bring-up (boot, auto-retry, or after `radio_spi_lost`) |
 | `radio_auto_retry` / `radio_init_stopped` | both | Init retry cadence when `radioOk` is false |
 | `help` | both | Command list |
-| `sync_*` | both | Time sync: `sync_arm_*`, `sync_listen_*`, `sync_pulse` / `sync_trigger_*`, `sync_time_tx`, `sync_commit`, `sync_gpio_*`, `sync_gpio_timeout`, … |
+| `sync_*` | both | Time sync: `sync_time_ready` / `sync_time_tx` / `sync_time_req`, `sync_commit`, `sync_gpio_*`, `sync_gpio_timeout`, `sync_drift_*`, … |
 
 Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates route to slaves by `dev_eui` (preferred) then `dev_addr`, with a single-slave fallback (slave USB not required). `dev_eui` enables Master-only attribution after re-join when DevAddr changes.
 
@@ -779,7 +749,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
-| **Time Sync** view | **Test \| Wired \| RF**; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot); RF = arm/trigger |
+| **Time Sync** view | **Test \| Wired**; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot) |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 
 ### 8.1 Network settings (`appSettings.json`)
@@ -890,3 +860,4 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-02 | Layers: §2 implementation map, §3 PHY, §4 data link, §5 application (5.1 time sync, 5.2 LinkCheck, 5.3 photoeye). Diagrams for LinkADR, activation keys, SPI health, LinkCheck flow, link-lost, and auto-join |
 | 2026-12-02 | §1.1 firmware boot FSM: LoadSd retries the card without clearing `initialized`; WaitSetup only after a successful read; StartRadio then Run |
 | 2026-12-02 | Init no longer reloads the card just because `initialized` became true. `device` and `role_set` are sent first, then `requestLoadSd()` |
+| 2026-12-02 | RF time sync **removed**: Desktop RF tab gone; firmware Phase B (SF5 pulse, arm/listen FSM, `sync arm|trigger|cancel`, `configureSyncPulse`) deleted. Wired Phase A (GPIO + FPort-3 `SYNC_TIME`) kept |

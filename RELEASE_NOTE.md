@@ -1,5 +1,34 @@
 # Release notes
 
+## RF time sync removed
+
+**Scope:** `Lap_Timer_Teensy_4_1` (firmware) + `Lap_Timer_Desktop` (host UI)  
+**Theme:** Drop OTA RF / Phase B time sync; keep Wired GPIO + LoRa `SYNC_TIME`.
+
+### Why
+
+Lab RF sync left ~**60 ms** residual vs GPIO metrology (mostly SF7 airtime + stamp mismatch). Wired is the supported path; GNSS PPS remains the intended long-term sync.
+
+### Removed
+
+| Layer | What went away |
+|-------|----------------|
+| Desktop | Time Sync **RF** tab (arm / trigger / cancel / path-delay UI) |
+| Console | `sync arm`, `sync trigger`, `sync cancel` |
+| Firmware | Phase B arm/listen FSM, SF5 sync pulse (`configureSyncPulse`), RF IRQ stamp / suppress hooks |
+
+### Unchanged
+
+- **Test** GPIO metrology (`sync gpio arm test` / `fire once`)
+- **Wired Sync now** (`sync gpio arm` / `fire` → FPort-3 `SYNC_TIME` → `sync_commit`)
+- `sync pathdelay`, `sync drift …`
+
+### Action
+
+Flash **master and slaves** with the updated firmware; reload Desktop.
+
+---
+
 ## Firmware boot and device init
 
 **Scope:** `Lap_Timer_Teensy_4_1` (firmware)  
@@ -42,7 +71,7 @@ Flash the Teensy, then restart Desktop. This fix does not change Desktop behavio
 
 | Change | Behavior |
 |--------|----------|
-| **Multi-select** | On **Test** and **Wired**, click slave chips to toggle selection (multiple highlighted). **RF** stays single-select (path delay / primary). |
+| **Multi-select** | On **Test** and **Wired**, click slave chips to toggle selection (multiple highlighted). |
 | **Default** | All currently connected slaves start selected; disconnects prune the set. |
 | **Test / Continuous** | Arm and “complete” only for **selected** slave paths (+ Master). Deselect any COM slave not wired to pin 33. |
 | **Wired → Sync now** | Arms **all selected** slaves, then Master, then one burst; waits for `sync_commit` per selected path. Δ table shows one row per selected slave. |

@@ -459,39 +459,6 @@ void LapTimerConsole::trySync_(char* args) {
         SerialLog::eventSerialUnknown();
         return;
     }
-    if (lineStartsWith_(args, "arm")) {
-        args = skipSpaces_(args + 3);
-        uint32_t windowMs = LwTimeSync::kDefaultWindowMs;
-        uint32_t listenDelayMs = LwTimeSync::kDefaultListenDelayMs;
-        uint32_t armDeadlineMs = 120000;
-        if (*args != '\0') {
-            windowMs = static_cast<uint32_t>(strtoul(args, &args, 10));
-            args = skipSpaces_(args);
-        }
-        if (*args != '\0') {
-            listenDelayMs = static_cast<uint32_t>(strtoul(args, &args, 10));
-            args = skipSpaces_(args);
-        }
-        if (*args != '\0') {
-            armDeadlineMs = static_cast<uint32_t>(strtoul(args, &args, 10));
-        }
-        if (!LwTimeSync::masterStartArm(windowMs, listenDelayMs, armDeadlineMs)) {
-            SerialLog::eventMsg("sync_arm", "master_only");
-        }
-        return;
-    }
-    if (lineStartsWith_(args, "trigger")) {
-        if (!LwTimeSync::masterTriggerNow()) {
-            SerialLog::eventMsg("sync_trigger", "not_ready");
-        } else {
-            SerialLog::eventMsg("sync_trigger", "pending");
-        }
-        return;
-    }
-    if (lineStartsWith_(args, "cancel")) {
-        LwTimeSync::masterCancel();
-        return;
-    }
     if (lineStartsWith_(args, "pathdelay")) {
         args = skipSpaces_(args + 9);
         if (*args == '\0') {
