@@ -21,6 +21,13 @@ constexpr uint32_t kDebounceUs = 10000; // 10 ms
 void begin();
 void poll();
 
+/**
+ * setEpochUs / applyOffsetUs / setDateTime replaced the wall-clock anchor pair.
+ * A latched ISR stamp is taken with the previous pair, the new pair is frozen
+ * before interrupts are enabled, then that stamp is emitted. No-op until begin().
+ */
+void onWallClockReplaced();
+
 } // namespace Photoeye
 
 #endif

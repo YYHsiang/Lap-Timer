@@ -1,5 +1,24 @@
 # Release notes
 
+## Photoeye stamp follows the wall clock
+
+**Scope:** `Lap_Timer_Teensy_4_1` (firmware, slave)  
+**Theme:** The first gate after a time set uses wall time, not `2026-01-01` plus uptime.
+
+### What was wrong
+
+The slave photoeye copies the clock pair when the pin is armed and converts each beam break with that copy. `time set`, PC sync, and Wired offset updated the live clock and left the copy alone. The copy was replaced only after a gate had already been stamped. The first edge of a run could read `2026-01-01` plus how long the board had been up. Later edges, stamped after that refresh, were real wall time. A lap split from those two stamps was the gap between the two clocks.
+
+### What it does now
+
+`setEpochUs`, `applyOffsetUs`, and `setDateTime` tell the photoeye the wall clock changed. If a beam break is already waiting, that stamp is sent with the old pair, then the new pair is taken before interrupts are enabled. The next gate uses the new clock. Converting a waiting stamp with the new `micros()` anchor would add about **71 min 35 s** (`2³²` µs). The boot seed and the ordinary clock fold do not refresh the pair. The photoeye snapshots when it arms.
+
+### Action
+
+Flash the **slave**. The master does not stamp the photoeye.
+
+---
+
 ## PC time sync
 
 **Scope:** `Lap_Timer_Teensy_4_1` (firmware) + `Lap_Timer_Desktop` (host UI)  

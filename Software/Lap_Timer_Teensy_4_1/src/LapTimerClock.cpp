@@ -1,5 +1,6 @@
 #include "LapTimerClock.h"
 
+#include "Photoeye.h"
 #include "SerialLog.h"
 #include "SettingsStore.h"
 
@@ -26,6 +27,14 @@ void padToFieldWidth(char* out) {
     out[LapTimerClock::kTimestampFieldBytes] = '\0';
 }
 
+void notifyPhotoeyeAnchors_() {
+    Photoeye::onWallClockReplaced();
+}
+
+// Boot seed only. Photoeye snapshots when it arms. foldRaw_ keeps a frozen pair
+// valid by advancing epoch and micros together. Do not notify from here:
+// snapshot() can call this with interrupts masked (fold → ensureSoftClock_),
+// and the photoeye hook's interrupts() would turn them back on.
 void seedDefault2026_(void) {
     struct tm tm = {};
     tm.tm_year = 2026 - 1900;
@@ -126,6 +135,7 @@ void LapTimerClock::setEpochUs(uint64_t epochUs) {
     g_micros0 = micros();
     g_softClockValid = true;
     g_userWallTimeSet = true;
+    notifyPhotoeyeAnchors_();
 }
 
 void LapTimerClock::applyOffsetUs(int64_t offsetUs) {
@@ -144,6 +154,7 @@ void LapTimerClock::applyOffsetUs(int64_t offsetUs) {
     g_micros0 = micros();
     g_userWallTimeSet = true;
     g_softClockValid = true;
+    notifyPhotoeyeAnchors_();
 }
 
 void LapTimerClock::setDriftCompensation(int32_t rate1000, uint64_t anchorEpochUs, bool save) {
@@ -307,5 +318,6 @@ bool LapTimerClock::setDateTime(int year, int month, int day, int hour, int minu
     g_micros0 = micros();
     g_softClockValid = true;
     g_userWallTimeSet = true;
+    notifyPhotoeyeAnchors_();
     return true;
 }

@@ -54,6 +54,38 @@ void detachIfAttached_() {
     }
 }
 
+/** Log and uplink one edge. Caller passes the pair that was current when the ISR ran. Does not snapshot. */
+bool publishEdge_(uint32_t rawUs, uint64_t epoch0, uint32_t micros0) {
+    const uint64_t edgeRaw = LapTimerClock::epochUsFromRawMicros(rawUs, epoch0, micros0);
+    const uint64_t edgeComp = LapTimerClock::applyDriftToEpochUs(edgeRaw);
+
+    SerialLog::eventGateEdgeLocal(kGateStartFinish, rawUs, edgeRaw, edgeComp);
+
+    auto& ed = LwStack::instance().endDevice();
+    if (!ed.isJoined() || ed.state() != LwEndDevice::State::Ready) {
+        return false;
+    }
+
+    uint8_t payload[kPayloadLen];
+    payload[0] = kCmdGateEdge;
+    payload[1] = kGateStartFinish;
+    writeU64Le_(payload + 2, edgeComp);
+    writeU64Le_(payload + 10, edgeRaw);
+
+    if (!RadioCommands::pushUplink(kFPort, payload, kPayloadLen, true)) {
+        SerialLog::eventRadioCmdDropped();
+    }
+    return true;
+}
+
+void snapshotArmIfIdle_() {
+    noInterrupts();
+    if (!pending_) {
+        LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
+    }
+    interrupts();
+}
+
 } // namespace
 
 void begin() {
@@ -71,9 +103,46 @@ void begin() {
     }
 
     pinMode(kPin, INPUT_PULLUP);
+    // Anchors and pinReady_ publish together so a clock commit cannot observe
+    // an armed pin that still has a zero pair, and cannot sneak in before the snapshot.
+    noInterrupts();
     LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
-    attachInterrupt(digitalPinToInterrupt(kPin), isrFalling_, FALLING);
     pinReady_ = true;
+    interrupts();
+    attachInterrupt(digitalPinToInterrupt(kPin), isrFalling_, FALLING);
+}
+
+void onWallClockReplaced() {
+    if (!pinReady_) {
+        return;
+    }
+
+    uint32_t rawUs = 0;
+    uint64_t epoch0 = 0;
+    uint32_t micros0 = 0;
+    bool hadPending = false;
+
+    noInterrupts();
+    if (pending_) {
+        // This stamp was latched against the pair still stored in armEpoch*/armMicros0_.
+        rawUs = pendingRawUs_;
+        pending_ = false;
+        epoch0 = armEpochUs0_;
+        micros0 = armMicros0_;
+        hadPending = true;
+    }
+    // Slot is empty and IRQ is still off: the new micros0 cannot be newer than a
+    // raw micros() that still has to be converted (that underflow adds ~2^32 µs).
+    LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
+    interrupts();
+
+    if (!hadPending) {
+        return;
+    }
+
+    // Convert the extracted stamp with the pre-change pair. armEpoch* is already
+    // the new wall clock, so a gate that arrives after this uses that clock.
+    (void)publishEdge_(rawUs, epoch0, micros0);
 }
 
 void poll() {
@@ -82,44 +151,27 @@ void poll() {
     }
 
     uint32_t rawUs = 0;
+    uint64_t epoch0 = 0;
+    uint32_t micros0 = 0;
     noInterrupts();
-    const bool pending = pending_;
-    if (pending) {
-        rawUs = pendingRawUs_;
-        pending_ = false;
+    if (!pending_) {
+        interrupts();
+        return;
     }
+    // Copy the pair in the same critical section that claims the stamp so a clock
+    // commit cannot replace armEpoch* between the read and the clear.
+    rawUs = pendingRawUs_;
+    pending_ = false;
+    epoch0 = armEpochUs0_;
+    micros0 = armMicros0_;
     interrupts();
 
-    if (!pending) {
+    if (!publishEdge_(rawUs, epoch0, micros0)) {
         return;
     }
-
-    // Refresh anchors periodically so long uptimes stay accurate for micros wrap.
-    if (armEpochUs0_ == 0 && armMicros0_ == 0) {
-        LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
-    }
-
-    const uint64_t edgeRaw = LapTimerClock::epochUsFromRawMicros(rawUs, armEpochUs0_, armMicros0_);
-    const uint64_t edgeComp = LapTimerClock::applyDriftToEpochUs(edgeRaw);
-
-    SerialLog::eventGateEdgeLocal(kGateStartFinish, rawUs, edgeRaw, edgeComp);
-
-    auto& ed = LwStack::instance().endDevice();
-    if (!ed.isJoined() || ed.state() != LwEndDevice::State::Ready) {
-        return;
-    }
-
-    uint8_t payload[kPayloadLen];
-    payload[0] = kCmdGateEdge;
-    payload[1] = kGateStartFinish;
-    writeU64Le_(payload + 2, edgeComp);
-    writeU64Le_(payload + 10, edgeRaw);
-
-    if (!RadioCommands::pushUplink(kFPort, payload, kPayloadLen, true)) {
-        SerialLog::eventRadioCmdDropped();
-    }
-
-    LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
+    // Same post-edge refresh as before (joined path only). Skip it while a newer
+    // ISR stamp still needs the pair that was current when it was latched.
+    snapshotArmIfIdle_();
 }
 
 } // namespace Photoeye

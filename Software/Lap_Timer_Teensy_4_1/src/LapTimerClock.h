@@ -7,6 +7,7 @@
 
 // Microsecond soft wall clock for Serial logs, sync, and RF timestamp headers.
 // Software clock: default anchor 2026-01-01 00:00:00 local until `time set` / sync replaces it.
+// setEpochUs / applyOffsetUs / setDateTime notify Photoeye to refresh its frozen copy.
 // Monotonic base: micros() with fold-on-read (wrap ~71.6 min). Ref: https://www.pjrc.com/teensy/td_timing_millis.html
 class LapTimerClock {
   public:
@@ -35,10 +36,10 @@ class LapTimerClock {
     /** Snapshot folded raw anchors for converting a later ISR micros() stamp (arm before edges). */
     static void snapshotAnchors(uint64_t& epochUs0, uint32_t& micros0);
 
-    /** Set absolute wall epoch µs (e.g. after sync). Refreshes micros anchor. */
+    /** Set absolute wall epoch µs (e.g. after sync). Refreshes the micros anchor and Photoeye. */
     static void setEpochUs(uint64_t epochUs);
 
-    /** Apply signed offset to wall clock (ED sync). Positive means local was behind Master. */
+    /** Apply signed offset to wall clock (ED sync). Positive means local was behind Master. Refreshes Photoeye. */
     static void applyOffsetUs(int64_t offsetUs);
 
     /**
@@ -67,7 +68,7 @@ class LapTimerClock {
     static void printNow();
 
     // Set wall clock (libc local time). year full, month 1-12, day 1-31, hour 0-23, min/sec 0-59.
-    // microsecond is 0..999999 and is added after mktime (default 0).
+    // microsecond is 0..999999 and is added after mktime (default 0). Refreshes Photoeye on success.
     static bool setDateTime(int year, int month, int day, int hour, int minute, int second,
                             int microsecond = 0);
 };

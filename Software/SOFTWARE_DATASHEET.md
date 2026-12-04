@@ -603,6 +603,8 @@ Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or d
 
 Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **~10 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink.
 
+The photoeye freezes a clock pair when the pin is armed and converts each edge with that pair. `setEpochUs`, `applyOffsetUs`, and `setDateTime` (PC `time set` and Wired offset) call `Photoeye::onWallClockReplaced()`. A beam break already latched is emitted with the pair from when the IRQ ran. The new pair is snapshotted before interrupts are enabled, so the next gate uses the new wall clock. The boot seed (`2026-01-01 00:00:00`) does not notify: the photoeye snapshots when it arms. Folding the soft clock does not notify either. It advances epoch and `micros()` together, so a frozen pair stays valid. Taking a past `micros()` stamp with a later `micros0` underflows `uint32` and adds about **71 min 35 s** (`2³²` µs). The refresh copies the latched stamp out before the new anchor is stored.
+
 ```mermaid
 sequenceDiagram
   participant S as Slave
@@ -692,7 +694,7 @@ Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `
 |-------|--------|----------|
 | Soft wall time | `time set Y M D h m s [us]` (master only) | Serial log timestamps |
 | Soft wall read | `time` → `evt:time` with `wall` (ms) + `ts_us` (µs) | Time Sync Test clocks |
-| Default anchor | 2026-01-01 00:00:00 until set | Boot |
+| Default anchor | 2026-01-01 00:00:00 until set | Boot. Photoeye copies this at arm, then refreshes on `time set` / Wired offset ([§5.3](#53-photoeye--gate-edge-skidpad)) |
 
 ---
 
@@ -861,3 +863,4 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-02 | Time sync split: §5.1.2 Test (measure-only) before §5.1.3 Wired; GNSS is §5.1.4. Headings in this file stop at ### |
 | 2026-12-02 | Time Sync **PC** tab: master-only `time set Y M D h m s [us]` from the desktop local clock; ACK is `evt:time` |
 | 2026-12-02 | §5.1.5 PC time sync: Master chip on every tab, Sync-only button, spinner, **Synced** / **Failed** hint, sequence diagram |
+| 2026-12-04 | §5.3 photoeye refreshes its frozen clock pair on `time set` / Wired offset. A latched edge keeps the old pair so the stamp does not jump by `2³²` µs |
