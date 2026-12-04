@@ -1,4 +1,14 @@
 import { create } from 'zustand'
+import {
+  applySkidpadGate,
+  createSkidpadSession,
+  gateEdgeMatchesSlave,
+  gateEdgeTagKey,
+  parseTsUsToEpochUs,
+  pruneSkidpadTags,
+  resetSkidpadLive as resetSkidpadLiveState,
+  type SkidpadSession
+} from '../lib/skidpadRun'
 
 export type DeviceStatus = 'ready' | 'needs_init' | 'error' | 'probing'
 
@@ -137,7 +147,9 @@ type AppState = {
   view: 'devices' | 'logs' | 'command' | 'settings' | 'timesync' | 'skidpad'
   devices: Device[]
   events: NdjsonEvent[]
-  /** Cumulative count of events dropped by the ring buffer (slice -500). */
+  /** Absolute path of this launch's NDJSON log. Empty until the main process answers. */
+  eventLogPath: string
+  /** Cumulative count of events dropped when a session file passes its ceiling. */
   eventsDroppedTotal: number
   /** True while Time Sync drift sampling countdown is active — blocks leaving the view. */
   samplingSessionActive: boolean
@@ -156,12 +168,15 @@ type AppState = {
   removeDevice: (deviceCode: string) => void
   removeDevicesByComPath: (comPath: string) => void
   ingestEvent: (evt: NdjsonEvent) => void
+  loadEventLogPath: () => Promise<void>
   persistDevices: () => Promise<void>
   loadDevices: () => Promise<void>
   loadAppSettings: () => Promise<void>
   saveAppSettings: (settings: AppSettings) => Promise<void>
   loadSkidpadSettings: () => Promise<void>
   saveSkidpadSettings: (settings: SkidpadSettings) => Promise<void>
+  skidpadSession: SkidpadSession
+  resetSkidpadLive: () => void
 }
 
 function numField(obj: NdjsonEvent, key: string): number | undefined {
@@ -274,10 +289,54 @@ function normalizeDevice(raw: Partial<Device> & { deviceCode: string }): Device 
   }
 }
 
+function noteSkidpadGate(
+  state: Pick<AppState, 'skidpadSession' | 'skidpadSettings' | 'devices'>,
+  evt: NdjsonEvent,
+  events: NdjsonEvent[]
+): SkidpadSession {
+  const retain = new Set<string>()
+  for (const event of events) {
+    if (event.evt !== 'gate_edge') {
+      continue
+    }
+    const ts = strField(event, 'ts_us')
+    if (!ts) {
+      continue
+    }
+    retain.add(
+      gateEdgeTagKey(ts, strField(event, 'dev_eui'), numField(event, 'dev_addr'), strField(event, 'device_code'))
+    )
+  }
+
+  let session = state.skidpadSession
+  const tsUs = strField(evt, 'ts_us')
+  const slave = state.devices.find(
+    (device) =>
+      device.deviceCode === state.skidpadSettings.startFinishDeviceCode && device.role === 'slave'
+  )
+  if (tsUs && gateEdgeMatchesSlave(evt, slave)) {
+    const edgeUs = parseTsUsToEpochUs(tsUs)
+    if (edgeUs != null) {
+      session = applySkidpadGate(
+        session,
+        edgeUs,
+        Date.now(),
+        gateEdgeTagKey(tsUs, strField(evt, 'dev_eui'), numField(evt, 'dev_addr'), strField(evt, 'device_code'))
+      )
+    }
+  }
+  return pruneSkidpadTags(session, retain)
+}
+
+/** On-screen list only. The session file is append-only and keeps every line. */
+const EVENT_LOG_LIMIT = 100_000
+const EVENT_LOG_KEEP = 99_000
+
 export const useAppStore = create<AppState>((set, get) => ({
   view: 'devices',
   devices: [],
   events: [],
+  eventLogPath: '',
   eventsDroppedTotal: 0,
   samplingSessionActive: false,
   setSamplingSessionActive: (samplingSessionActive) => set({ samplingSessionActive }),
@@ -296,6 +355,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     startFinishDeviceCode: null,
     startFinishDevEui: null
   },
+  skidpadSession: createSkidpadSession(),
+  resetSkidpadLive: () => set({ skidpadSession: resetSkidpadLiveState(get().skidpadSession) }),
   selectedDeviceCode: null,
   showAddFlow: false,
   connectedPaths: [],
@@ -446,14 +507,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const prev = get().events
-    const combined = [...prev, evt]
-    const overflow = combined.length - 500
-    const dropped = overflow > 0 ? overflow : 0
-    const events = combined.slice(-500)
+    let events = [...prev, evt]
+    let dropped = 0
+    if (events.length > EVENT_LOG_LIMIT) {
+      dropped = events.length - EVENT_LOG_KEEP
+      events = events.slice(dropped)
+    }
+    void window.lapTimer.events.append(evt)
     set({
       events,
       eventsDroppedTotal: get().eventsDroppedTotal + dropped
     })
+
+    if (evtNameEarly === 'gate_edge') {
+      set({ skidpadSession: noteSkidpadGate(get(), evt, events) })
+    }
 
     const evtName = evtNameEarly
     const ts = strField(evt, 'ts')
@@ -762,6 +830,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     void get().persistDevices()
   },
 
+  loadEventLogPath: async () => {
+    const eventLogPath = await window.lapTimer.events.path()
+    set({ eventLogPath })
+  },
   persistDevices: async () => {
     const devices = get().devices.map(
       ({ lastActivityAtMs: _a, lastActivityKind: _k, ...rest }) => rest

@@ -2,9 +2,13 @@ import { useAppStore } from '@/store/appStore'
 
 export function LogsView() {
   const events = useAppStore((s) => s.events)
+  const eventLogPath = useAppStore((s) => s.eventLogPath)
 
   return (
     <div className="logs-view">
+      <p className="logs-file-path">
+        Log file <span>{eventLogPath || '…'}</span>
+      </p>
       <table>
         <thead>
           <tr>

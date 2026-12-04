@@ -50,6 +50,10 @@ declare global {
           linkCheckIntervalMs: number
         }) => Promise<{ ok: boolean }>
       }
+      events: {
+        path: () => Promise<string>
+        append: (evt: Record<string, unknown>) => Promise<{ ok: boolean }>
+      }
       skidpadSettings: {
         load: () => Promise<{
           startFinishDeviceCode: string | null

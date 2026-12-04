@@ -37,6 +37,7 @@ export function AppShell() {
     void loadDevices()
     void loadAppSettings()
     void useAppStore.getState().loadSkidpadSettings()
+    void useAppStore.getState().loadEventLogPath()
     const unsubLine = window.lapTimer.serial.onLine((obj) => ingestEvent(obj))
     const unsubStatus = window.lapTimer.serial.onStatus((status) => setPortStatus(status))
     void window.lapTimer.serial.list().then(setPorts)

@@ -627,7 +627,7 @@ The uplink is sent only when the slave is joined, the end-device state is `Ready
 | 2…9 | `ts_us` u64 LE | Compensated wall epoch µs |
 | 10…17 | `ts_us_raw` u64 LE | Raw epoch µs (pre-drift) |
 
-Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`gate_id`, `dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain: "compensated"`). Slave may also emit `gate_edge_local` on its USB for lab. Desktop **Skidpad** view runs the D4 state machine (5 S/F crossings → R1/R2/AvgR + L1/L2/AvgL, display `SS.UUU`).
+Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`gate_id`, `dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain: "compensated"`). Slave may also emit `gate_edge_local` on its USB for lab. Desktop **Skidpad** listens for these edges, tags the five used for a lap (`start`, `R1`, `R2`, `L1`, `L2`), and lists every `gate_edge` on Raw data ([§8.2](#82-skidpad)).
 
 | Piece | Location |
 |-------|----------|
@@ -750,6 +750,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
 | **Time Sync** view | **Test** ([§5.1.2](#512-test-time-sync)) \| **Wired** ([§5.1.3](#513-wired-time-sync)) \| **PC** ([§5.1.5](#515-pc-time-sync)): Master chip (device code + COM) on every tab; **Sync from PC** spinner, then **Synced** or **Failed**, ACK `ts_us` and Δ; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot) |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
+| **Skidpad** view | Cone figure-eight; live `SS.UUU`; **Time History** \| **Raw data**. Listens with no Start button. See [§8.2](#82-skidpad) |
 
 ### 8.1 Network settings (`appSettings.json`)
 
@@ -788,6 +789,73 @@ Desktop Settings UI categories:
 If region / frequency / DR / TX / NbTrans (or credentials) change, the app confirms before pushing and warns that devices may need to **rejoin** or wait for LinkADR after Master updates. Do **not** push operating channel / DR / TX over USB to every slave for the production path — slaves get those via LinkADR after join.
 
 Connect Master USB to receive `link_probe_ul` while slaves probe over LoRa (slave USB optional for metrics).
+
+### 8.2 Skidpad
+
+Assign the start/finish slave on the sensor button. The choice is saved in `skidpadSettings.json` (`startFinishDeviceCode`). With no slave assigned, gate edges are still listed and none are tagged, and the run line reads **Idle**.
+
+The track is the cone figure-eight (`src/assets/skidpad-diagram.svg`). Live lap stacks use `SS.UUU` (capped at `99.999`). LEFT / RIGHT labels and the sensor button stay on the drawing.
+
+The side pane is **Time History** | **Raw data**. Time History keeps the last **24** runs (`SKIDPAD_HISTORY_LIMIT`). Each run shows right 1, right 2, average right, left 1, left 2, and average left. Raw data cards take wall time from `ts_us`: `HH:MM` and `SS.mmm` (first three digits of the microseconds). `YYYY-MM-DD` is shown only when that date differs from the newer card. The device label is `device_code` sliced to 8 characters, the same cut Logs uses. The tooltip is the full `ts_us`.
+
+There is no Start button. The page listens as soon as it is open (`phase: armed`, label **Ready** when a slave is assigned). Desktop debounce is **100 ms** of PC accept time (`DESKTOP_DEBOUNCE_MS`). That is separate from the firmware ~10 ms debounce in [§5.3](#53-photoeye--gate-edge-skidpad). There is no 1.5 s minimum lap. **Reset** clears the live stopwatch and the open-run count only. History rows and raw edges stay. The next accepted edge is tag `start`.
+
+The live run, the history rows, and the tag map live in the app store for this launch. A tag is written when the `gate_edge` is appended. They are not a second file. Each app opening creates `logs/YYYY-MM-DD_HHMMSS.ndjson` under the desktop user-data folder. Logs and Raw data share that file. The Logs page shows its full path. Older openings stay in the `logs` folder and are not loaded back. Quit does not delete the file. The file is append-only for the whole launch and keeps every line. The on-screen Logs and Raw data lists keep up to **100,000** lines. Past that, the oldest lines drop down to **99,000** on screen only. Other disk files stay `devices.json`, `appSettings.json`, and `skidpadSettings.json`.
+
+**How Raw data picks a row**
+
+The source is the on-screen list, the same array Logs shows. It is not a second list. That list keeps this session's events up to **100,000** lines. The file on disk keeps every line from the launch.
+
+A row is kept only when `evt` is `gate_edge`. Link probes, clock, and sync events stay on Logs. Order is newest first, the same reverse Logs uses.
+
+Membership is not “accepted edges.” An edge is listed when no start/finish slave is assigned, when it came from another device, or when the 100 ms debounce rejected it.
+
+The tag is a lookup, not a filter. At append time, an edge is tagged only if it matches the assigned slave (`dev_eui` against `devEui` or `uid64`, otherwise `dev_addr`) and passes the 100 ms accept check. The mark is stored under `ts_us|EUI|addr|device_code`. The card reads that key. No mark means the row stays, with no chip and no run number. Tags are `start`, `R1`, `R2`, `L1`, and `L2`. The run number `#` matches Time History.
+
+RSSI and the JSON detail stay on Logs. The card shows wall time, the tag if any, and the 8-character device code.
+
+The rail is drawn from tags already on the listed rows. It spans the newest-first indexes of one `runId`. Untagged rows inside that span sit on the line. The number sits on the middle index. A single tagged edge shows the number and no line. When the on-screen list drops an old line past the 100,000 ceiling, that row leaves Raw data and its tag is pruned. The line stays in the session file.
+
+```mermaid
+flowchart TD
+  listen[Listening]
+  edge[gate_edge arrives]
+  slave{Assigned slave?}
+  debounce{Within 100 ms of last accept?}
+  listed[Listed, no tag]
+  which{Open run?}
+  startTag[Tag start, new run]
+  r1[Tag R1]
+  r2[Tag R2]
+  l1[Tag L1]
+  l2[Tag L2, run finished]
+  reset[Reset clears live stopwatch]
+  listen --> edge
+  edge --> slave
+  slave -->|no| listed
+  slave -->|yes| debounce
+  debounce -->|yes| listed
+  debounce -->|no| which
+  which -->|none or finished| startTag
+  which -->|one edge| r1
+  which -->|two| r2
+  which -->|three| l1
+  which -->|four| l2
+  startTag --> listen
+  r1 --> listen
+  r2 --> listen
+  l1 --> listen
+  l2 --> listen
+  reset --> listen
+  listed --> listen
+```
+
+| Piece | Location |
+|-------|----------|
+| View | `src/views/SkidpadView.tsx` |
+| Run, tags, debounce | `src/lib/skidpadRun.ts` |
+| Ingest | `noteSkidpadGate` in `src/store/appStore.ts` |
+| Diagram | `src/assets/skidpad-diagram.svg`, `src/components/SkidpadTrackSvg.tsx` |
 
 ---
 
@@ -863,4 +931,7 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-02 | Time sync split: §5.1.2 Test (measure-only) before §5.1.3 Wired; GNSS is §5.1.4. Headings in this file stop at ### |
 | 2026-12-02 | Time Sync **PC** tab: master-only `time set Y M D h m s [us]` from the desktop local clock; ACK is `evt:time` |
 | 2026-12-02 | §5.1.5 PC time sync: Master chip on every tab, Sync-only button, spinner, **Synced** / **Failed** hint, sequence diagram |
+| 2026-12-04 | §8.2 Skidpad: no Start button, Reset clears the live stopwatch only, Time History / Raw data, how Raw data picks `gate_edge` rows, listen / tag flowchart |
+| 2026-12-04 | One `logs/YYYY-MM-DD_HHMMSS.ndjson` per app launch, shared by Logs and Raw data. Logs shows the path. Session ceiling 100,000 lines |
+| 2026-12-04 | Session log is append-only. The 100,000-line trim drops rows on screen only |
 | 2026-12-04 | §5.3 photoeye refreshes its frozen clock pair on `time set` / Wired offset. A latched edge keeps the old pair so the stamp does not jump by `2³²` µs |

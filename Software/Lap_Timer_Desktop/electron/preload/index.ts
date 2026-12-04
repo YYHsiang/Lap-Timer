@@ -84,6 +84,10 @@ contextBridge.exposeInMainWorld('lapTimer', {
       linkCheckIntervalMs: number
     }): Promise<{ ok: boolean }> => ipcRenderer.invoke('settings:save', settings)
   },
+  events: {
+    path: (): Promise<string> => ipcRenderer.invoke('events:path'),
+    append: (evt: NdjsonEvent): Promise<{ ok: boolean }> => ipcRenderer.invoke('events:append', evt)
+  },
   skidpadSettings: {
     load: (): Promise<{
       startFinishDeviceCode: string | null

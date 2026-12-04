@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs'
+import { appendFileSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs'
 import { SerialPort } from 'serialport'
 import { ReadlineParser } from '@serialport/parser-readline'
 
@@ -178,6 +178,50 @@ function saveSkidpadSettingsFile(settings: SkidpadSettings): void {
   writeFileSync(skidpadSettingsPath(), JSON.stringify(settings, null, 2), 'utf8')
 }
 
+/** One NDJSON file per app launch. Logs and Raw data share this session file. */
+let sessionLogPath = ''
+let logFileChain: Promise<void> = Promise.resolve()
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function createSessionLog(): string {
+  const dir = join(app.getPath('userData'), 'logs')
+  mkdirSync(dir, { recursive: true })
+  const now = new Date()
+  const stamp = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`
+  let path = join(dir, `${stamp}.ndjson`)
+  let n = 2
+  while (existsSync(path)) {
+    path = join(dir, `${stamp}_${n}.ndjson`)
+    n += 1
+  }
+  writeFileSync(path, '', 'utf8')
+  sessionLogPath = path
+  return path
+}
+
+function enqueueLogWrite(task: () => void): Promise<void> {
+  const run = logFileChain.then(() => {
+    task()
+  })
+  logFileChain = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run
+}
+
+function appendSessionLog(evt: unknown): Promise<void> {
+  return enqueueLogWrite(() => {
+    if (!sessionLogPath) {
+      createSessionLog()
+    }
+    appendFileSync(sessionLogPath, `${JSON.stringify(evt)}\n`, 'utf8')
+  })
+}
+
 function sendToRenderer(channel: string, payload: unknown): void {
   mainWindow?.webContents.send(channel, payload)
 }
@@ -347,6 +391,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  createSessionLog()
   ipcMain.handle('serial:list', async () => listPorts())
   ipcMain.handle('serial:open', async (_e, path: string) => openPort(path))
   ipcMain.handle('serial:close', async (_e, path?: string) => closePort(path))
@@ -364,6 +409,12 @@ app.whenReady().then(() => {
   ipcMain.handle('settings:load', async () => loadAppSettingsFile())
   ipcMain.handle('settings:save', async (_e, settings: AppSettings) => {
     saveAppSettingsFile(settings)
+    return { ok: true }
+  })
+
+  ipcMain.handle('events:path', async () => sessionLogPath)
+  ipcMain.handle('events:append', async (_e, evt: unknown) => {
+    await appendSessionLog(evt)
     return { ok: true }
   })
 

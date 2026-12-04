@@ -47,11 +47,10 @@ export const EMPTY_TIMES: SkidpadTimes = {
   avgLeftMs: null
 }
 
-/** Desktop validation: ignore edges closer than this after last accept. */
+/** Desktop validation: a second edge this soon is the same break of the beam. */
 export const DESKTOP_DEBOUNCE_MS = 100
-/** Optional sanity: reject sub-min lap after first trigger (except start). */
-export const MIN_LAP_MS = 1500
-export const RESET_AFTER_FINISH_MS = 15_000
+/** Time-history table keeps this many runs. The raw list is the log ring, not this cap. */
+export const SKIDPAD_HISTORY_LIMIT = 24
 
 export function createIdleLive(): SkidpadLiveState {
   return {
@@ -63,6 +62,97 @@ export function createIdleLive(): SkidpadLiveState {
     lapStartedAtMs: null,
     lapStartEdgeUs: null
   }
+}
+
+/** Listening for the next gate edge. The first accepted edge is tag `start`. */
+export function createListeningLive(): SkidpadLiveState {
+  return { ...createIdleLive(), phase: 'armed' }
+}
+
+export type SkidpadGateTag = 'start' | 'R1' | 'R2' | 'L1' | 'L2'
+
+export type SkidpadTagMark = {
+  runId: number
+  tag: SkidpadGateTag
+}
+
+export type SkidpadSession = {
+  live: SkidpadLiveState
+  history: SkidpadRunRow[]
+  nextRunId: number
+  tags: Record<string, SkidpadTagMark>
+}
+
+export function createSkidpadSession(): SkidpadSession {
+  return {
+    live: createListeningLive(),
+    history: [],
+    nextRunId: 1,
+    tags: {}
+  }
+}
+
+/** Blank the stopwatch. History rows and tag marks stay. The next edge is tag `start`. */
+export function resetSkidpadLive(session: SkidpadSession): SkidpadSession {
+  return { ...session, live: createListeningLive() }
+}
+
+export function tagForTrigger(trigger: number): SkidpadGateTag | null {
+  if (trigger === 1) return 'start'
+  if (trigger === 2) return 'R1'
+  if (trigger === 3) return 'R2'
+  if (trigger === 4) return 'L1'
+  if (trigger === 5) return 'L2'
+  return null
+}
+
+export type GateWallParts = {
+  date: string
+  hm: string
+  ssMmm: string
+  full: string
+}
+
+/** Split a `ts_us` wall stamp. Milliseconds are the first three digits of the microseconds. */
+export function formatGateWall(tsUs: string): GateWallParts | null {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}):(\d{2})\.(\d{3})\d{3}$/.exec(tsUs.trim())
+  if (!m) {
+    return null
+  }
+  return {
+    date: m[1],
+    hm: `${m[2]}:${m[3]}`,
+    ssMmm: `${m[4]}.${m[5]}`,
+    full: tsUs.trim()
+  }
+}
+
+export function gateEdgeTagKey(
+  tsUs: string,
+  devEui?: string,
+  devAddr?: number,
+  deviceCode?: string
+): string {
+  return `${tsUs}|${(devEui ?? '').toUpperCase()}|${devAddr ?? ''}|${deviceCode ?? ''}`
+}
+
+export function gateEdgeMatchesSlave(
+  evt: { dev_eui?: unknown; dev_addr?: unknown },
+  slave: { devEui?: string | null; uid64?: string | null; devAddr?: number | null } | null | undefined
+): boolean {
+  if (!slave) {
+    return false
+  }
+  const eui = typeof evt.dev_eui === 'string' ? evt.dev_eui.toUpperCase() : undefined
+  const addr = typeof evt.dev_addr === 'number' ? evt.dev_addr : undefined
+  const slaveEui = (slave.devEui ?? slave.uid64)?.toUpperCase()
+  if (eui && slaveEui && eui === slaveEui) {
+    return true
+  }
+  if (addr != null && slave.devAddr != null && addr === slave.devAddr) {
+    return true
+  }
+  return false
 }
 
 /** Format milliseconds as SS.UUU (seconds.milliseconds). Caps display at 99.999. */
@@ -106,21 +196,19 @@ function avgMs(a: number, b: number): number {
 }
 
 export type GateAcceptResult =
-  | { ok: false; reason: 'debounce' | 'min_lap' | 'wrong_phase' }
+  | { ok: false; reason: 'debounce' | 'wrong_phase' }
   | { ok: true; state: SkidpadLiveState; finished: boolean; startedNewRun: boolean }
 
 /**
- * Apply one accepted gate edge. When phase is `finished`, the edge resets and becomes trigger 1 of a new run.
+ * Apply one gate edge from the assigned slave.
+ * Idle and linking listen the same way as armed: the edge is trigger 1.
+ * When phase is `finished`, the edge opens trigger 1 of the next run.
  */
 export function acceptGateEdge(
   state: SkidpadLiveState,
   edgeUs: bigint,
   nowMs: number
 ): GateAcceptResult {
-  if (state.phase === 'idle' || state.phase === 'linking') {
-    return { ok: false, reason: 'wrong_phase' }
-  }
-
   if (state.lastAcceptedAtMs > 0 && nowMs - state.lastAcceptedAtMs < DESKTOP_DEBOUNCE_MS) {
     return { ok: false, reason: 'debounce' }
   }
@@ -128,19 +216,16 @@ export function acceptGateEdge(
   let working = state
   let startedNewRun = false
 
+  if (state.phase === 'idle' || state.phase === 'linking') {
+    working = { ...state, phase: 'armed' }
+  }
+
   if (state.phase === 'finished') {
     working = {
-      ...createIdleLive(),
-      phase: 'armed',
+      ...createListeningLive(),
       lastAcceptedAtMs: 0
     }
     startedNewRun = true
-  }
-
-  if (working.triggerCount >= 1 && working.phase !== 'armed') {
-    if (working.lastAcceptedAtMs > 0 && nowMs - working.lastAcceptedAtMs < MIN_LAP_MS) {
-      return { ok: false, reason: 'min_lap' }
-    }
   }
 
   const next: SkidpadLiveState = {
@@ -210,7 +295,7 @@ export function phaseLabel(phase: SkidpadPhase): string {
     case 'linking':
       return 'Link check…'
     case 'armed':
-      return 'Armed — waiting for start'
+      return 'Ready'
     case 'lap1':
       return 'Lap 1 (Right)'
     case 'lap2':
@@ -224,6 +309,69 @@ export function phaseLabel(phase: SkidpadPhase): string {
     default:
       return phase
   }
+}
+
+export function applySkidpadGate(
+  session: SkidpadSession,
+  edgeUs: bigint,
+  nowMs: number,
+  tagKey: string
+): SkidpadSession {
+  const result = acceptGateEdge(session.live, edgeUs, nowMs)
+  if (!result.ok) {
+    return session
+  }
+
+  const tag = tagForTrigger(result.state.triggerCount)
+  let nextRunId = session.nextRunId
+  let history = session.history
+  let runId = history[0]?.id ?? nextRunId
+
+  if (result.startedNewRun || result.state.triggerCount === 1) {
+    runId = nextRunId
+    nextRunId += 1
+    history = [
+      {
+        id: runId,
+        animKey: nowMs,
+        ...EMPTY_TIMES,
+        ...result.state.times
+      },
+      ...history
+    ].slice(0, SKIDPAD_HISTORY_LIMIT)
+  } else if (history.length > 0) {
+    history = [{ ...history[0], ...result.state.times, animKey: nowMs }, ...history.slice(1)]
+  } else {
+    runId = nextRunId
+    nextRunId += 1
+    history = [
+      {
+        id: runId,
+        animKey: nowMs,
+        ...result.state.times
+      }
+    ]
+  }
+
+  const tags = tag ? { ...session.tags, [tagKey]: { runId, tag } } : session.tags
+  return { live: result.state, history, nextRunId, tags }
+}
+
+/** Drop tag marks whose gate edge is no longer in the log ring. */
+export function pruneSkidpadTags(
+  session: SkidpadSession,
+  retainKeys: ReadonlySet<string>
+): SkidpadSession {
+  const tags: Record<string, SkidpadTagMark> = {}
+  for (const [key, mark] of Object.entries(session.tags)) {
+    if (retainKeys.has(key)) {
+      tags[key] = mark
+    }
+  }
+  if (Object.keys(tags).length === Object.keys(session.tags).length) {
+    return session
+  }
+  return { ...session, tags }
 }
 
 export function liveRunningMs(state: SkidpadLiveState, nowMs: number): number | null {

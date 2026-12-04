@@ -15,7 +15,28 @@ The slave photoeye copies the clock pair when the pin is armed and converts each
 
 ### Action
 
-Flash the **slave**. The master does not stamp the photoeye.
+Flash the **slave**. The master does not stamp the photoeye. Reload Desktop only if you also want the Skidpad UI changes below.
+
+---
+
+## Skidpad
+
+**Scope:** `Lap_Timer_Desktop` (host UI)  
+**Theme:** The page listens on its own. Raw data lists every gate edge. A tag marks the edges used for a lap.
+
+### What you do
+
+Open Skidpad. There is no Start button. Assign the start/finish slave. The first accepted edge from that slave is tag `start` and opens the run. The next edges are `R1`, `R2`, `L1`, and `L2`. After `L2`, the next accepted edge is `start` of the next run.
+
+**Reset** blanks the live stopwatch only. Time History and the raw edges stay. The next accepted edge is `start` again.
+
+The side pane switches between **Time History** and **Raw data**. The run number `#` matches Time History. A rail groups the tagged edges of one run. The track is the cone figure-eight. Lap times, LEFT/RIGHT, and the sensor button stay.
+
+Raw data uses the same event file as Logs. Each time the app opens it creates a new file, `logs/YYYY-MM-DD_HHMMSS.ndjson`, in the desktop user-data folder. The Logs page shows that path. The file is append-only and keeps every line from this launch. The on-screen list keeps up to 100,000 lines, then drops the oldest rows from the page only. Quit leaves the file in place. Raw data keeps `gate_edge` only, newest first. An edge is still listed when no slave is assigned, when it came from another device, or when the 100 ms desktop debounce rejected it. The tag is a lookup on that list: only an accepted edge from the assigned slave gets `start`, `R1`, `R2`, `L1`, or `L2`. RSSI and the JSON detail stay on Logs.
+
+### Action
+
+Reload Desktop. No firmware flash.
 
 ---
 

@@ -1,3 +1,4 @@
+import diagramUrl from '@/assets/skidpad-diagram.svg'
 import { formatSsUuu, type SkidpadTimes } from '@/lib/skidpadRun'
 
 export type SensorUiState = 'unassigned' | 'assigned' | 'offline'
@@ -71,71 +72,41 @@ export function SkidpadTrackSvg({
   const avgR = formatSsUuu(times.avgRightMs)
   const avgL = formatSsUuu(times.avgLeftMs)
 
-  // ∞ geometry: each outer ring tangent to the near mid-lane wall.
-  // Short mid-lane stubs so circles dominate the viewBox.
+  // Circle centers in the exported skidpad_diagram.svg (viewBox 650×455).
+  const diagramW = 650
+  const diagramH = 455
+  const diagramLeftCx = 185.457
+  const diagramRightCx = 464.265
+  const diagramCy = 238.804
+  const diagramRingTop = 66.35
   const midX = 500
   const cy = 320
-  const outerR = 210
-  const innerR = 148
-  const laneHalf = 30
-  const laneLeft = midX - laneHalf
-  const laneRight = midX + laneHalf
-  const leftCx = midX + laneHalf - outerR
-  const rightCx = midX - laneHalf + outerR
-  const laneExt = 28
-  const laneTop = cy - outerR - laneExt
-  const laneBot = cy + outerR + laneExt
+  const leftCx = 320
+  const rightCx = 680
+  const scale = (rightCx - leftCx) / (diagramRightCx - diagramLeftCx)
+  const diagramX = leftCx - diagramLeftCx * scale
+  const diagramY = cy - diagramCy * scale
+  const labelY = diagramY + diagramRingTop * scale - 10
 
   return (
     <svg
       className="skidpad-track-svg"
       viewBox="0 0 1000 660"
       role="img"
-      aria-label="Formula Student Skidpad infinity track with mid lane"
+      aria-label="Formula Student Skidpad cone figure-eight"
     >
-      <defs>
-        <pattern
-          id="skidpad-checkered"
-          patternUnits="userSpaceOnUse"
-          width="10"
-          height="10"
-          patternTransform="translate(-5 -5)"
-        >
-          <rect width="5" height="5" className="skidpad-check-a" />
-          <rect x="5" y="5" width="5" height="5" className="skidpad-check-a" />
-          <rect x="5" width="5" height="5" className="skidpad-check-b" />
-          <rect y="5" width="5" height="5" className="skidpad-check-b" />
-        </pattern>
-      </defs>
-
-      <line x1={laneLeft} y1={laneTop} x2={laneLeft} y2={laneBot} className="skidpad-track-stroke" />
-      <line
-        x1={laneRight}
-        y1={laneTop}
-        x2={laneRight}
-        y2={laneBot}
-        className="skidpad-track-stroke"
+      <image
+        href={diagramUrl}
+        x={diagramX}
+        y={diagramY}
+        width={diagramW * scale}
+        height={diagramH * scale}
       />
 
-      <circle cx={leftCx} cy={cy} r={outerR} className="skidpad-track-stroke" />
-      <circle cx={rightCx} cy={cy} r={outerR} className="skidpad-track-stroke" />
-      <circle cx={leftCx} cy={cy} r={innerR} className="skidpad-track-stroke" />
-      <circle cx={rightCx} cy={cy} r={innerR} className="skidpad-track-stroke" />
-
-      <rect
-        x={midX - 36}
-        y={cy - 7}
-        width={72}
-        height={14}
-        fill="url(#skidpad-checkered)"
-        className="skidpad-sf-bar"
-        rx={1}
-      />
-
-      <text x={leftCx} y={cy - outerR - 22} textAnchor="middle" className="skidpad-side-label">
+      <text x={leftCx} y={labelY} textAnchor="middle" className="skidpad-side-label">
         LEFT
       </text>
-      <text x={rightCx} y={cy - outerR - 22} textAnchor="middle" className="skidpad-side-label">
+      <text x={rightCx} y={labelY} textAnchor="middle" className="skidpad-side-label">
         RIGHT
       </text>
 

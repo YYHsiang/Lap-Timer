@@ -1,16 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { SkidpadTrackSvg } from '@/components/SkidpadTrackSvg'
 import {
-  acceptGateEdge,
-  createIdleLive,
-  EMPTY_TIMES,
+  formatGateWall,
   formatSsUuu,
+  gateEdgeTagKey,
   liveRunningMs,
-  parseTsUsToEpochUs,
   phaseLabel,
-  RESET_AFTER_FINISH_MS,
+  type SkidpadGateTag,
   type SkidpadLiveState,
-  type SkidpadRunRow
+  type SkidpadTagMark
 } from '@/lib/skidpadRun'
 import {
   deriveLoraConnected,
@@ -18,7 +16,8 @@ import {
   isSyntheticDeviceCode,
   shortDeviceCode,
   useAppStore,
-  type Device
+  type Device,
+  type NdjsonEvent
 } from '@/store/appStore'
 
 function activeSlotFromPhase(
@@ -31,20 +30,140 @@ function activeSlotFromPhase(
   return null
 }
 
-function matchesAssignedSlave(evt: Record<string, unknown>, slave: Device | undefined): boolean {
-  if (!slave) {
-    return false
+function tagTone(tag: SkidpadGateTag): string {
+  if (tag === 'start') return 'start'
+  if (tag === 'L1' || tag === 'L2') return 'l'
+  return 'r'
+}
+
+function edgeDeviceLabel(evt: NdjsonEvent): string {
+  return typeof evt.device_code === 'string' ? evt.device_code.slice(0, 8).toUpperCase() : '—'
+}
+
+function edgeTagKey(evt: NdjsonEvent): string | null {
+  const tsUs = typeof evt.ts_us === 'string' ? evt.ts_us : undefined
+  if (!tsUs) {
+    return null
   }
-  const eui = typeof evt.dev_eui === 'string' ? evt.dev_eui.toUpperCase() : undefined
-  const addr = typeof evt.dev_addr === 'number' ? evt.dev_addr : undefined
-  const slaveEui = (slave.devEui ?? slave.uid64)?.toUpperCase()
-  if (eui && slaveEui && eui === slaveEui) {
-    return true
+  return gateEdgeTagKey(
+    tsUs,
+    typeof evt.dev_eui === 'string' ? evt.dev_eui : undefined,
+    typeof evt.dev_addr === 'number' ? evt.dev_addr : undefined,
+    typeof evt.device_code === 'string' ? evt.device_code : undefined
+  )
+}
+
+type RawRow = {
+  key: string
+  evt: NdjsonEvent
+  mark?: SkidpadTagMark
+  date: string | null
+  hm: string
+  ssMmm: string
+  full: string
+  device: string
+}
+
+function RawEdgeList(props: { events: NdjsonEvent[]; tags: Record<string, SkidpadTagMark> }) {
+  const rows = useMemo(() => {
+    const built: RawRow[] = []
+    let previousDate: string | null = null
+    for (const evt of [...props.events].reverse()) {
+      if (evt.evt !== 'gate_edge') {
+        continue
+      }
+      const tsUs = typeof evt.ts_us === 'string' ? evt.ts_us : ''
+      const wall = tsUs ? formatGateWall(tsUs) : null
+      const key = edgeTagKey(evt) ?? `edge-${built.length}`
+      const date = wall && wall.date !== previousDate ? wall.date : null
+      if (wall) {
+        previousDate = wall.date
+      }
+      built.push({
+        key,
+        evt,
+        mark: props.tags[key],
+        date,
+        hm: wall?.hm ?? '',
+        ssMmm: wall?.ssMmm ?? tsUs,
+        full: wall?.full ?? tsUs,
+        device: edgeDeviceLabel(evt)
+      })
+    }
+    return built
+  }, [props.events, props.tags])
+
+  const spans = useMemo(() => {
+    const found = new Map<number, { start: number; end: number }>()
+    rows.forEach((row, index) => {
+      if (!row.mark) {
+        return
+      }
+      const span = found.get(row.mark.runId)
+      if (!span) {
+        found.set(row.mark.runId, { start: index, end: index })
+      } else {
+        span.start = Math.min(span.start, index)
+        span.end = Math.max(span.end, index)
+      }
+    })
+    return found
+  }, [rows])
+
+  if (rows.length === 0) {
+    return <p className="muted skidpad-raw-empty">No gate edges yet</p>
   }
-  if (addr != null && slave.devAddr != null && addr === slave.devAddr) {
-    return true
-  }
-  return false
+
+  return (
+    <div className="skidpad-raw">
+      <div className="skidpad-raw-head">
+        <span>#</span>
+        <span>tag</span>
+      </div>
+      <ul className="skidpad-raw-list">
+        {rows.map((row, index) => {
+          let span: { runId: number; start: number; end: number } | null = null
+          for (const [runId, range] of spans) {
+            if (index >= range.start && index <= range.end) {
+              span = { runId, ...range }
+              break
+            }
+          }
+          const inSpan = span != null && span.start !== span.end
+          const isEdge = span != null && (index === span.start || index === span.end)
+          const isCenter = span != null && index === Math.floor((span.start + span.end) / 2)
+          return (
+            <li key={row.key} className="skidpad-raw-row">
+              <div
+                className={`skidpad-raw-rail${inSpan ? ' in-span' : ''}${
+                  inSpan && index === span?.start ? ' is-start' : ''
+                }${inSpan && index === span?.end ? ' is-end' : ''}`}
+              >
+                {isCenter && span ? (
+                  <span className="skidpad-raw-num">{span.runId}</span>
+                ) : isEdge ? (
+                  <span className="skidpad-raw-dot" />
+                ) : null}
+              </div>
+              <article className="skidpad-raw-card" title={row.full || undefined}>
+                {row.date && <div className="skidpad-raw-date">{row.date}</div>}
+                <div className="skidpad-raw-time-row">
+                  <div className="skidpad-raw-time">
+                    {row.hm && <span className="skidpad-raw-hm">{row.hm}</span>}
+                    <span className="skidpad-raw-ss">{row.ssMmm || '—'}</span>
+                  </div>
+                  {row.mark && (
+                    <span className={`skidpad-tag ${tagTone(row.mark.tag)}`}>{row.mark.tag}</span>
+                  )}
+                </div>
+                <div className="skidpad-raw-device">{row.device}</div>
+              </article>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
 }
 
 export function SkidpadView() {
@@ -54,23 +173,20 @@ export function SkidpadView() {
   const masterDeviceCode = useAppStore((s) => s.masterDeviceCode)
   const skidpadSettings = useAppStore((s) => s.skidpadSettings)
   const saveSkidpadSettings = useAppStore((s) => s.saveSkidpadSettings)
+  const session = useAppStore((s) => s.skidpadSession)
+  const resetSkidpadLive = useAppStore((s) => s.resetSkidpadLive)
 
-  const [live, setLive] = useState<SkidpadLiveState>(() => createIdleLive())
-  const [history, setHistory] = useState<SkidpadRunRow[]>([])
   const [assignOpen, setAssignOpen] = useState(false)
-  const [linkError, setLinkError] = useState<string | null>(null)
+  const [pane, setPane] = useState<'history' | 'raw'>('history')
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const [flashCells, setFlashCells] = useState(0)
-  const processedLenRef = useRef(0)
-  const runIdRef = useRef(0)
-  const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const liveRef = useRef(live)
-  liveRef.current = live
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 50)
+    return () => window.clearInterval(id)
+  }, [])
 
   const master = devices.find((d) => d.deviceCode === masterDeviceCode)
-  const masterConnected = Boolean(
-    master?.comPath && connectedPaths.includes(master.comPath)
-  )
+  const masterConnected = Boolean(master?.comPath && connectedPaths.includes(master.comPath))
 
   const assignedSlave = useMemo(() => {
     const code = skidpadSettings.startFinishDeviceCode
@@ -89,142 +205,17 @@ export function SkidpadView() {
   )
 
   const slaveOnline = assignedSlave ? deriveLoraConnected(assignedSlave) : false
+  const sensorState = !assignedSlave ? 'unassigned' : slaveOnline ? 'assigned' : 'offline'
+  const sensorLabel = assignedSlave ? shortDeviceCode(assignedSlave.deviceCode) || 'S/F' : 'Assign'
 
-  const sensorState = !assignedSlave
-    ? 'unassigned'
-    : slaveOnline
-      ? 'assigned'
-      : 'offline'
-
-  const sensorLabel = assignedSlave
-    ? shortDeviceCode(assignedSlave.deviceCode) || 'S/F'
-    : 'Assign'
-
-  const clearFinishTimer = () => {
-    if (finishTimerRef.current) {
-      clearTimeout(finishTimerRef.current)
-      finishTimerRef.current = null
-    }
-  }
-
-  const resetDiagram = useCallback(() => {
-    clearFinishTimer()
-    setLive(createIdleLive())
-    setLinkError(null)
-  }, [])
-
-  const scheduleAutoReset = useCallback(() => {
-    clearFinishTimer()
-    finishTimerRef.current = setTimeout(() => {
-      setLive(createIdleLive())
-    }, RESET_AFTER_FINISH_MS)
-  }, [])
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 50)
-    return () => {
-      window.clearInterval(id)
-      clearFinishTimer()
-    }
-  }, [])
-
-  // Skip backlog on mount / when not listening for edges
-  useEffect(() => {
-    processedLenRef.current = events.length
-  }, [])
-
-  const applyEdge = useCallback(
-    (tsUs: string) => {
-      const edgeUs = parseTsUsToEpochUs(tsUs)
-      if (edgeUs == null) {
-        return
-      }
-      const now = Date.now()
-      const result = acceptGateEdge(liveRef.current, edgeUs, now)
-      if (!result.ok) {
-        return
-      }
-
-      setLive(result.state)
-      setFlashCells((n) => n + 1)
-
-      if (result.startedNewRun || result.state.triggerCount === 1) {
-        // Starting a new live row
-      }
-
-      const times = result.state.times
-      setHistory((prev) => {
-        const copy = [...prev]
-        if (result.startedNewRun || result.state.triggerCount === 1) {
-          runIdRef.current += 1
-          copy.unshift({
-            id: runIdRef.current,
-            animKey: Date.now(),
-            ...EMPTY_TIMES,
-            ...times
-          })
-        } else if (copy.length > 0) {
-          copy[0] = {
-            ...copy[0],
-            ...times,
-            animKey: Date.now()
-          }
-        } else {
-          runIdRef.current += 1
-          copy.unshift({
-            id: runIdRef.current,
-            animKey: Date.now(),
-            ...times
-          })
-        }
-        return copy.slice(0, 24)
-      })
-
-      if (result.finished) {
-        scheduleAutoReset()
-      } else {
-        clearFinishTimer()
-      }
-    },
-    [scheduleAutoReset]
-  )
-
-  // Process new gate_edge events
-  useEffect(() => {
-    const phase = live.phase
-    if (
-      phase !== 'armed' &&
-      phase !== 'lap1' &&
-      phase !== 'lap2' &&
-      phase !== 'lap3' &&
-      phase !== 'lap4' &&
-      phase !== 'finished'
-    ) {
-      processedLenRef.current = events.length
-      return
-    }
-
-    if (events.length < processedLenRef.current) {
-      processedLenRef.current = 0
-    }
-
-    const slice = events.slice(processedLenRef.current)
-    processedLenRef.current = events.length
-
-    for (const evt of slice) {
-      if (evt.evt !== 'gate_edge') {
-        continue
-      }
-      if (!matchesAssignedSlave(evt, assignedSlave)) {
-        continue
-      }
-      const tsUs = typeof evt.ts_us === 'string' ? evt.ts_us : undefined
-      if (!tsUs) {
-        continue
-      }
-      applyEdge(tsUs)
-    }
-  }, [events, live.phase, assignedSlave, applyEdge])
+  const live = session.live
+  const history = session.history
+  const runningMs = liveRunningMs(live, nowMs)
+  const runText =
+    !assignedSlave && (live.phase === 'armed' || live.phase === 'idle')
+      ? 'Idle'
+      : phaseLabel(live.phase)
+  const resetEnabled = live.phase !== 'armed' || live.triggerCount !== 0
 
   const handleAssign = async (device: Device) => {
     await saveSkidpadSettings({
@@ -233,59 +224,6 @@ export function SkidpadView() {
     })
     setAssignOpen(false)
   }
-
-  const handleStart = async () => {
-    setLinkError(null)
-    if (!assignedSlave) {
-      setLinkError('Assign a start/finish slave first.')
-      return
-    }
-    if (!masterConnected || !master?.comPath) {
-      setLinkError('Connect the master over USB.')
-      return
-    }
-
-    setLive({ ...createIdleLive(), phase: 'linking' })
-
-    if (assignedSlave.comPath && connectedPaths.includes(assignedSlave.comPath)) {
-      await window.lapTimer.serial.writeLine(assignedSlave.comPath, 'lw linkcheck 5000')
-    }
-
-    const deadline = Date.now() + 8000
-    const waitLink = async (): Promise<boolean> => {
-      while (Date.now() < deadline) {
-        const fresh = useAppStore.getState().devices.find((d) => d.deviceCode === assignedSlave.deviceCode)
-        if (fresh && deriveLoraConnected(fresh)) {
-          return true
-        }
-        await new Promise((r) => setTimeout(r, 200))
-      }
-      return deriveLoraConnected(
-        useAppStore.getState().devices.find((d) => d.deviceCode === assignedSlave.deviceCode) ??
-          assignedSlave
-      )
-    }
-
-    const ok = await waitLink()
-    if (!ok) {
-      setLive(createIdleLive())
-      setLinkError('Link check failed — assigned slave not seen over LoRa.')
-      return
-    }
-
-    processedLenRef.current = useAppStore.getState().events.length
-    setLive({ ...createIdleLive(), phase: 'armed' })
-  }
-
-  const handleReset = () => {
-    resetDiagram()
-  }
-
-  const runningMs = liveRunningMs(live, nowMs)
-  const canStart =
-    Boolean(assignedSlave) &&
-    masterConnected &&
-    (live.phase === 'idle' || live.phase === 'finished')
 
   return (
     <div className="skidpad-view">
@@ -299,9 +237,7 @@ export function SkidpadView() {
         <span>
           S/F:{' '}
           <strong>
-            {assignedSlave
-              ? formatDeviceCodeForDisplay(assignedSlave.deviceCode)
-              : '—'}
+            {assignedSlave ? formatDeviceCodeForDisplay(assignedSlave.deviceCode) : '—'}
           </strong>
         </span>
         <span>
@@ -311,7 +247,7 @@ export function SkidpadView() {
           </strong>
         </span>
         <span>
-          Run: <strong>{phaseLabel(live.phase)}</strong>
+          Run: <strong>{runText}</strong>
         </span>
       </div>
 
@@ -326,73 +262,80 @@ export function SkidpadView() {
             onSensorClick={() => setAssignOpen(true)}
           />
           <div className="skidpad-controls">
-            <button
-              type="button"
-              className="primary"
-              disabled={!canStart || live.phase === 'linking'}
-              onClick={() => void handleStart()}
-            >
-              {live.phase === 'linking' ? 'Checking link…' : 'Start'}
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              disabled={live.phase === 'idle' && history.length === 0}
-              onClick={handleReset}
-            >
+            <button type="button" className="ghost" disabled={!resetEnabled} onClick={resetSkidpadLive}>
               Reset
             </button>
-            {linkError && <span className="skidpad-link-error">{linkError}</span>}
           </div>
         </section>
 
-        <aside className="skidpad-history-pane" data-flash={flashCells}>
-          <h2>Time history</h2>
-          <div className="skidpad-history-scroll">
-            <table className="skidpad-history-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Right 1</th>
-                  <th>Right 2</th>
-                  <th>Left 1</th>
-                  <th>Left 2</th>
-                </tr>
-                <tr className="skidpad-th-avg-row">
-                  <th />
-                  <th colSpan={2}>Avg Right</th>
-                  <th colSpan={2}>Avg Left</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.length === 0 ? (
+        <aside className="skidpad-history-pane" data-flash={history[0]?.animKey ?? 0}>
+          <div className="time-sync-capsule skidpad-pane-switch">
+            <button
+              type="button"
+              className={pane === 'history' ? 'active' : ''}
+              onClick={() => setPane('history')}
+            >
+              Time History
+            </button>
+            <button
+              type="button"
+              className={pane === 'raw' ? 'active' : ''}
+              onClick={() => setPane('raw')}
+            >
+              Raw data
+            </button>
+          </div>
+          {pane === 'history' ? (
+            <div className="skidpad-history-scroll">
+              <table className="skidpad-history-table">
+                <thead>
                   <tr>
-                    <td colSpan={5} className="muted">
-                      No runs yet
-                    </td>
+                    <th>#</th>
+                    <th>Right 1</th>
+                    <th>Right 2</th>
+                    <th>Left 1</th>
+                    <th>Left 2</th>
                   </tr>
-                ) : (
-                  history.flatMap((row) => [
-                    <tr key={`${row.id}-laps-${row.animKey}`} className="skidpad-history-row">
-                      <td rowSpan={2}>{row.id}</td>
-                      <td>{row.right1Ms != null ? formatSsUuu(row.right1Ms) : '—'}</td>
-                      <td>{row.right2Ms != null ? formatSsUuu(row.right2Ms) : '—'}</td>
-                      <td>{row.left1Ms != null ? formatSsUuu(row.left1Ms) : '—'}</td>
-                      <td>{row.left2Ms != null ? formatSsUuu(row.left2Ms) : '—'}</td>
-                    </tr>,
-                    <tr key={`${row.id}-avg-${row.animKey}`} className="skidpad-history-avg-row">
-                      <td colSpan={2} className="avg">
-                        {row.avgRightMs != null ? formatSsUuu(row.avgRightMs) : '—'}
-                      </td>
-                      <td colSpan={2} className="avg">
-                        {row.avgLeftMs != null ? formatSsUuu(row.avgLeftMs) : '—'}
+                  <tr className="skidpad-th-avg-row">
+                    <th />
+                    <th colSpan={2}>Avg Right</th>
+                    <th colSpan={2}>Avg Left</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="muted">
+                        No runs yet
                       </td>
                     </tr>
-                  ])
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ) : (
+                    history.flatMap((row) => [
+                      <tr key={`${row.id}-laps-${row.animKey}`} className="skidpad-history-row">
+                        <td rowSpan={2}>{row.id}</td>
+                        <td>{row.right1Ms != null ? formatSsUuu(row.right1Ms) : '—'}</td>
+                        <td>{row.right2Ms != null ? formatSsUuu(row.right2Ms) : '—'}</td>
+                        <td>{row.left1Ms != null ? formatSsUuu(row.left1Ms) : '—'}</td>
+                        <td>{row.left2Ms != null ? formatSsUuu(row.left2Ms) : '—'}</td>
+                      </tr>,
+                      <tr key={`${row.id}-avg-${row.animKey}`} className="skidpad-history-avg-row">
+                        <td colSpan={2} className="avg">
+                          {row.avgRightMs != null ? formatSsUuu(row.avgRightMs) : '—'}
+                        </td>
+                        <td colSpan={2} className="avg">
+                          {row.avgLeftMs != null ? formatSsUuu(row.avgLeftMs) : '—'}
+                        </td>
+                      </tr>
+                    ])
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="skidpad-history-scroll">
+              <RawEdgeList events={events} tags={session.tags} />
+            </div>
+          )}
         </aside>
       </div>
 
@@ -441,4 +384,3 @@ export function SkidpadView() {
     </div>
   )
 }
-
