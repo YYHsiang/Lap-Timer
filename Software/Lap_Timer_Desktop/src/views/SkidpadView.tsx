@@ -30,10 +30,51 @@ function activeSlotFromPhase(
   return null
 }
 
+const TAG_CHOICES: SkidpadGateTag[] = ['start', 'R1', 'R2', 'L1', 'L2']
+
 function tagTone(tag: SkidpadGateTag): string {
   if (tag === 'start') return 'start'
   if (tag === 'L1' || tag === 'L2') return 'l'
   return 'r'
+}
+
+function TagMenu(props: {
+  mark?: SkidpadTagMark
+  open: boolean
+  onToggle: () => void
+  onPick: (tag: SkidpadGateTag | null) => void
+}) {
+  return (
+    <div className="skidpad-tag-slot">
+      <div className="skidpad-tag-anchor" data-open={props.open ? 'true' : undefined}>
+        <button
+          type="button"
+          className={props.mark ? `skidpad-tag ${tagTone(props.mark.tag)}` : 'skidpad-tag skidpad-tag-empty'}
+          aria-expanded={props.open}
+          aria-label={props.mark ? `Tag ${props.mark.tag}` : 'Assign tag'}
+          onClick={props.onToggle}
+        >
+          {props.mark ? props.mark.tag : 'Tag'}
+        </button>
+        {props.open && (
+          <ul className="skidpad-tag-list">
+            {TAG_CHOICES.map((tag) => (
+              <li key={tag}>
+                <button type="button" className={`skidpad-tag ${tagTone(tag)}`} onClick={() => props.onPick(tag)}>
+                  {tag}
+                </button>
+              </li>
+            ))}
+            <li>
+              <button type="button" className="skidpad-tag skidpad-tag-empty" onClick={() => props.onPick(null)}>
+                none
+              </button>
+            </li>
+          </ul>
+        )}
+      </div>
+    </div>
+  )
 }
 
 function edgeDeviceLabel(evt: NdjsonEvent): string {
@@ -64,7 +105,12 @@ type RawRow = {
   device: string
 }
 
-function RawEdgeList(props: { events: NdjsonEvent[]; tags: Record<string, SkidpadTagMark> }) {
+function RawEdgeList(props: {
+  events: NdjsonEvent[]
+  tags: Record<string, SkidpadTagMark>
+  onReassign: (edgeKey: string, tag: SkidpadGateTag | null, spanRunId: number | null) => void
+}) {
+  const [openKey, setOpenKey] = useState<string | null>(null)
   const rows = useMemo(() => {
     const built: RawRow[] = []
     let previousDate: string | null = null
@@ -110,6 +156,19 @@ function RawEdgeList(props: { events: NdjsonEvent[]; tags: Record<string, Skidpa
     return found
   }, [rows])
 
+  useEffect(() => {
+    if (openKey == null) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      const anchor = document.querySelector('.skidpad-tag-anchor[data-open="true"]')
+      if (anchor?.contains(target)) return
+      setOpenKey(null)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [openKey])
+
   if (rows.length === 0) {
     return <p className="muted skidpad-raw-empty">No gate edges yet</p>
   }
@@ -119,6 +178,7 @@ function RawEdgeList(props: { events: NdjsonEvent[]; tags: Record<string, Skidpa
       <div className="skidpad-raw-head">
         <span>#</span>
         <span>tag</span>
+        <span />
       </div>
       <ul className="skidpad-raw-list">
         {rows.map((row, index) => {
@@ -145,6 +205,15 @@ function RawEdgeList(props: { events: NdjsonEvent[]; tags: Record<string, Skidpa
                   <span className="skidpad-raw-dot" />
                 ) : null}
               </div>
+              <TagMenu
+                mark={row.mark}
+                open={openKey === row.key}
+                onToggle={() => setOpenKey((current) => (current === row.key ? null : row.key))}
+                onPick={(tag) => {
+                  props.onReassign(row.key, tag, row.mark?.runId ?? span?.runId ?? null)
+                  setOpenKey(null)
+                }}
+              />
               <article className="skidpad-raw-card" title={row.full || undefined}>
                 {row.date && <div className="skidpad-raw-date">{row.date}</div>}
                 <div className="skidpad-raw-time-row">
@@ -152,9 +221,6 @@ function RawEdgeList(props: { events: NdjsonEvent[]; tags: Record<string, Skidpa
                     {row.hm && <span className="skidpad-raw-hm">{row.hm}</span>}
                     <span className="skidpad-raw-ss">{row.ssMmm || '—'}</span>
                   </div>
-                  {row.mark && (
-                    <span className={`skidpad-tag ${tagTone(row.mark.tag)}`}>{row.mark.tag}</span>
-                  )}
                 </div>
                 <div className="skidpad-raw-device">{row.device}</div>
               </article>
@@ -175,15 +241,24 @@ export function SkidpadView() {
   const saveSkidpadSettings = useAppStore((s) => s.saveSkidpadSettings)
   const session = useAppStore((s) => s.skidpadSession)
   const resetSkidpadLive = useAppStore((s) => s.resetSkidpadLive)
+  const reassignSkidpadTag = useAppStore((s) => s.reassignSkidpadTag)
 
   const [assignOpen, setAssignOpen] = useState(false)
   const [pane, setPane] = useState<'history' | 'raw'>('history')
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const [debounceText, setDebounceText] = useState(String(skidpadSettings.debounceMs))
+  const [debounceFocused, setDebounceFocused] = useState(false)
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 50)
     return () => window.clearInterval(id)
   }, [])
+
+  useEffect(() => {
+    if (!debounceFocused) {
+      setDebounceText(String(skidpadSettings.debounceMs))
+    }
+  }, [skidpadSettings.debounceMs, debounceFocused])
 
   const master = devices.find((d) => d.deviceCode === masterDeviceCode)
   const masterConnected = Boolean(master?.comPath && connectedPaths.includes(master.comPath))
@@ -220,9 +295,26 @@ export function SkidpadView() {
   const handleAssign = async (device: Device) => {
     await saveSkidpadSettings({
       startFinishDeviceCode: device.deviceCode,
-      startFinishDevEui: device.devEui ?? device.uid64 ?? null
+      startFinishDevEui: device.devEui ?? device.uid64 ?? null,
+      debounceMs: skidpadSettings.debounceMs
     })
     setAssignOpen(false)
+  }
+
+  const handleDebounceChange = (value: string) => {
+    setDebounceText(value)
+    if (!/^\d+$/.test(value)) {
+      return
+    }
+    const debounceMs = Number(value)
+    if (debounceMs === skidpadSettings.debounceMs) {
+      return
+    }
+    void saveSkidpadSettings({
+      startFinishDeviceCode: skidpadSettings.startFinishDeviceCode,
+      startFinishDevEui: skidpadSettings.startFinishDevEui,
+      debounceMs
+    })
   }
 
   return (
@@ -249,6 +341,22 @@ export function SkidpadView() {
         <span>
           Run: <strong>{runText}</strong>
         </span>
+        <label className="skidpad-debounce">
+          Debounce
+          <input
+            type="text"
+            inputMode="numeric"
+            aria-label="Debounce milliseconds"
+            value={debounceText}
+            onFocus={() => setDebounceFocused(true)}
+            onBlur={() => {
+              setDebounceFocused(false)
+              setDebounceText(String(skidpadSettings.debounceMs))
+            }}
+            onChange={(event) => handleDebounceChange(event.target.value)}
+          />
+          ms
+        </label>
       </div>
 
       <div className="skidpad-body">
@@ -333,7 +441,11 @@ export function SkidpadView() {
             </div>
           ) : (
             <div className="skidpad-history-scroll">
-              <RawEdgeList events={events} tags={session.tags} />
+              <RawEdgeList
+                events={events}
+                tags={session.tags}
+                onReassign={reassignSkidpadTag}
+              />
             </div>
           )}
         </aside>

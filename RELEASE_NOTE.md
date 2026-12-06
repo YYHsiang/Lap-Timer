@@ -1,5 +1,54 @@
 # Release notes
 
+## A moved tag replaces the current one
+
+**Scope:** `Lap_Timer_Desktop`  
+**Theme:** Putting `L2` on the edge you want clears the `L2` that was on the wrong edge, and the split uses the new stamp.
+
+### What it does
+
+Choosing a tag writes that chip and clears the other chip that already has it. The raw row stays. The split and the timer use the new stamp. **none** clears that chip. A run left with no tags stays in Time History with empty splits. If that edge was the open lap and the run now has `L2`, the top-right clock stops and Run shows Finished. On the open run, changing `R2` to `R1` moves the running clock to Right 2, and the next edge is tagged `R2`. Putting `L2` back on the earlier edge makes the later edge the start of the next run.
+
+### Action
+
+Reload the desktop app. No firmware flash.
+
+---
+
+## Raw data tag sits beside the run number
+
+**Scope:** `Lap_Timer_Desktop`  
+**Theme:** A wrong cone tag can be reassigned, and that run's splits follow the new order.
+
+### What it does
+
+On Raw data the tag chip is between the run number and the time card. The chip opens a menu: `start`, `R1`, `R2`, `L1`, `L2`, or none. Choosing a tag that the run already uses takes it from the other edge. The splits are rebuilt from the photoeye stamps. A missing end leaves that split empty.
+
+### Action
+
+Reload the desktop app. No firmware flash.
+
+---
+
+## Skidpad debounce is the photoeye gap
+
+**Scope:** `Lap_Timer_Desktop`  
+**Theme:** The next skidpad tag waits until the beam breaks are farther apart than the Debounce field.
+
+### What was wrong
+
+The desktop check used the time the PC received the line, and the window was a fixed 100 ms. A bounce that the radio delivered about a second later still took the next tag.
+
+### What it does now
+
+Skidpad shows **Debounce** to the right of Run. The default is 500 ms, saved in `skidpadSettings.json`. The next tag is added only when the photoeye hit gap is greater than that value. A rejected edge stays on Raw data and has no tag.
+
+### Action
+
+Reload the desktop app. No firmware flash.
+
+---
+
 ## Gate edges queue across an uplink
 
 **Scope:** `Lap_Timer_Teensy_4_1` (firmware, master and slave)  

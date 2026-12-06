@@ -5,6 +5,9 @@ import {
   createSkidpadSession,
   formatGateWall,
   formatSsUuu,
+  gateEdgeTagKey,
+  parseTsUsToEpochUs,
+  reassignSkidpadTag,
   resetSkidpadLive,
   tagForTrigger
 } from '../src/lib/skidpadRun'
@@ -49,12 +52,21 @@ if (s.phase !== 'finished') throw new Error(`phase ${s.phase}`)
 
 const short = acceptGateEdge(createSkidpadSession().live, t0, 20_000)
 if (!short.ok) throw new Error('auto-start rejected')
-const short2 = acceptGateEdge(short.state, t0 + 400_000n, 20_400)
+const short2 = acceptGateEdge(short.state, t0 + 400_000n, 20_400, 100)
 if (!short2.ok) throw new Error('short lap rejected')
 if (short2.state.times.right1Ms !== 400) throw new Error(`short R1 ${short2.state.times.right1Ms}`)
 
 const debounced = acceptGateEdge(short.state, t0 + 50_000n, 20_050)
 if (debounced.ok) throw new Error('debounce should reject')
+
+const insideDefault = acceptGateEdge(short.state, t0 + 400_000n, 20_400)
+if (insideDefault.ok) throw new Error('400 ms gap must stay inside the 500 ms default')
+const equalDefault = acceptGateEdge(short.state, t0 + 500_000n, 20_500)
+if (equalDefault.ok) throw new Error('equal gap must not tag')
+const aboveDefault = acceptGateEdge(short.state, t0 + 501_000n, 20_501)
+if (!aboveDefault.ok || aboveDefault.state.times.right1Ms !== 501) {
+  throw new Error('501 ms gap should tag')
+}
 
 const done = feed()
 if (done.history.length !== 1 || done.history[0].id !== 1) throw new Error('history run 1')
@@ -73,6 +85,95 @@ if (reset.live.phase !== 'armed' || reset.live.triggerCount !== 0) throw new Err
 const again = applySkidpadGate(reset, t0 + 9_000_000n, 50_000, 'k9')
 if (again.tags.k9?.tag !== 'start' || again.tags.k9?.runId !== 2) throw new Error('reset then start')
 if (again.history.length !== 2) throw new Error('reset did not keep the partial row')
+
+function stampAt(extraMs: number): string {
+  const sec = Math.floor(extraMs / 1000)
+  const ms = extraMs % 1000
+  return `2026-12-06 12:00:${String(sec).padStart(2, '0')}.${String(ms).padStart(3, '0')}000`
+}
+
+let tagged = createSkidpadSession()
+let taggedNow = 10_000
+for (const extraMs of [0, 5120, 10200]) {
+  const stamp = stampAt(extraMs)
+  const us = parseTsUsToEpochUs(stamp)
+  if (us == null) throw new Error(`stamp ${stamp}`)
+  taggedNow += 2000
+  tagged = applySkidpadGate(tagged, us, taggedNow, gateEdgeTagKey(stamp))
+}
+if (tagged.history[0]?.right1Ms !== 5120 || tagged.history[0]?.right2Ms !== 5080) {
+  throw new Error(`before reassign ${tagged.history[0]?.right1Ms} ${tagged.history[0]?.right2Ms}`)
+}
+const r2Key = gateEdgeTagKey(stampAt(10200))
+const r1Key = gateEdgeTagKey(stampAt(5120))
+const moved = reassignSkidpadTag(tagged, r2Key, 'R1', null)
+if (moved.tags[r1Key]) throw new Error('old R1 should lose the tag')
+if (moved.tags[r2Key]?.tag !== 'R1') throw new Error('R2 edge should become R1')
+if (moved.history[0]?.right1Ms !== 10200 || moved.history[0]?.right2Ms != null) {
+  throw new Error(`rebuilt ${moved.history[0]?.right1Ms} ${moved.history[0]?.right2Ms}`)
+}
+if (moved.live.times.right1Ms !== 10200) throw new Error('live times not rebuilt')
+
+let crossed = createSkidpadSession()
+let crossedNow = 10_000
+for (const extraMs of [0, 5120, 10200, 15400, 20550, 30550]) {
+  const stamp = stampAt(extraMs)
+  const us = parseTsUsToEpochUs(stamp)
+  if (us == null) throw new Error(`stamp ${stamp}`)
+  crossedNow += 2000
+  crossed = applySkidpadGate(crossed, us, crossedNow, gateEdgeTagKey(stamp))
+}
+const oldL2 = gateEdgeTagKey(stampAt(20550))
+const newL2 = gateEdgeTagKey(stampAt(30550))
+if (crossed.tags[oldL2]?.tag !== 'L2' || crossed.tags[newL2]?.tag !== 'start') {
+  throw new Error('cross setup')
+}
+const replaced = reassignSkidpadTag(crossed, newL2, 'L2', null)
+if (replaced.tags[oldL2]) throw new Error('original L2 should be cleared')
+if (replaced.tags[newL2]?.tag !== 'L2' || replaced.tags[newL2]?.runId !== 1) {
+  throw new Error('new edge should be run 1 L2')
+}
+const keptRun2 = replaced.history.find((row) => row.id === 2)
+if (!keptRun2) throw new Error('run 2 should stay in history')
+if (keptRun2.left2Ms != null || keptRun2.right1Ms != null) throw new Error('empty run keeps blank splits')
+if (replaced.history.find((row) => row.id === 1)?.left2Ms !== 15150) throw new Error(`left2 ${replaced.history[0]?.left2Ms}`)
+if (replaced.live.times.left2Ms !== 15150) throw new Error('live left2 not rebuilt')
+if (replaced.live.phase !== 'finished' || replaced.live.lapStartedAtMs != null) {
+  throw new Error(`clock still running ${replaced.live.phase}`)
+}
+const cleared = reassignSkidpadTag(replaced, newL2, null, null)
+if (cleared.tags[newL2]) throw new Error('none should clear the chip')
+const restored = reassignSkidpadTag(replaced, oldL2, 'L2', 1)
+if (restored.tags[oldL2]?.tag !== 'L2' || restored.tags[oldL2]?.runId !== 1) {
+  throw new Error('earlier edge should be L2 again')
+}
+if (restored.tags[newL2]?.tag !== 'start' || restored.tags[newL2]?.runId !== 2) {
+  throw new Error('later edge should be start of run 2')
+}
+if (restored.history.find((row) => row.id === 1)?.left2Ms !== 5150) {
+  throw new Error('run 1 left2 should use the restored L2')
+}
+
+let lap = createSkidpadSession()
+let lapNow = 10_000
+for (const extraMs of [0, 3000, 5500]) {
+  const stamp = stampAt(extraMs)
+  const us = parseTsUsToEpochUs(stamp)
+  if (us == null) throw new Error(`stamp ${stamp}`)
+  lapNow += 2000
+  lap = applySkidpadGate(lap, us, lapNow, gateEdgeTagKey(stamp))
+}
+if (lap.live.phase !== 'lap3' || lap.live.triggerCount !== 3) throw new Error('expected lap3 before retag')
+const retagR1 = reassignSkidpadTag(lap, gateEdgeTagKey(stampAt(5500)), 'R1', null)
+if (retagR1.tags[gateEdgeTagKey(stampAt(3000))]) throw new Error('old R1 should be cleared')
+if (retagR1.live.phase !== 'lap2' || retagR1.live.triggerCount !== 2) {
+  throw new Error(`next tag phase ${retagR1.live.phase} ${retagR1.live.triggerCount}`)
+}
+if (retagR1.history[0]?.right1Ms !== 5500 || retagR1.history[0]?.right2Ms != null) {
+  throw new Error(`right times ${retagR1.history[0]?.right1Ms} ${retagR1.history[0]?.right2Ms}`)
+}
+const after = applySkidpadGate(retagR1, parseTsUsToEpochUs(stampAt(8000))!, lapNow + 3000, gateEdgeTagKey(stampAt(8000)))
+if (after.tags[gateEdgeTagKey(stampAt(8000))]?.tag !== 'R2') throw new Error('next tag should be R2')
 
 const wall = formatGateWall('2026-12-03 18:20:15.213456')
 if (!wall || wall.date !== '2026-12-03' || wall.hm !== '18:20' || wall.ssMmm !== '15.213') {

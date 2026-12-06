@@ -5,7 +5,7 @@
 
 /**
  * Slave photoeye on Teensy A6 (pin 20): falling-edge IRQ with INPUT_PULLUP,
- * ~10 ms debounce, compensated LapTimerClock stamp, confirmed FPort-1 uplink.
+ * 300 ms debounce, compensated LapTimerClock stamp, confirmed FPort-1 uplink.
  * Up to 16 edges are held while the radio is not Ready and sent one at a time.
  * Master decodes FPort 1 in LwNetworkServer and emits USB `gate_edge`.
  */
@@ -16,7 +16,7 @@ constexpr uint8_t kFPort = 1;
 constexpr uint8_t kCmdGateEdge = 0x01;
 /** cmd | ts_comp u64 | ts_raw u64 */
 constexpr uint8_t kPayloadLen = 17;
-constexpr uint32_t kDebounceUs = 10000; // 10 ms
+constexpr uint32_t kDebounceUs = 300000; // 300 ms
 
 void begin();
 void poll();

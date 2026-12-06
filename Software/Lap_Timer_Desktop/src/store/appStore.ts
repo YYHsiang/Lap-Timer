@@ -1,12 +1,16 @@
 import { create } from 'zustand'
 import {
   applySkidpadGate,
+  DEFAULT_SKIDPAD_DEBOUNCE_MS,
+  normalizeSkidpadDebounceMs,
   createSkidpadSession,
   gateEdgeMatchesSlave,
   gateEdgeTagKey,
   parseTsUsToEpochUs,
   pruneSkidpadTags,
+  reassignSkidpadTag as reassignSkidpadTagState,
   resetSkidpadLive as resetSkidpadLiveState,
+  type SkidpadGateTag,
   type SkidpadSession
 } from '../lib/skidpadRun'
 
@@ -141,6 +145,8 @@ export function displayDeviceTitle(device: Device): string {
 export type SkidpadSettings = {
   startFinishDeviceCode: string | null
   startFinishDevEui: string | null
+  /** Next tag only when the photoeye hit gap is greater than this many milliseconds. */
+  debounceMs: number
 }
 
 type AppState = {
@@ -177,6 +183,7 @@ type AppState = {
   saveSkidpadSettings: (settings: SkidpadSettings) => Promise<void>
   skidpadSession: SkidpadSession
   resetSkidpadLive: () => void
+  reassignSkidpadTag: (edgeKey: string, tag: SkidpadGateTag | null, spanRunId: number | null) => void
 }
 
 function numField(obj: NdjsonEvent, key: string): number | undefined {
@@ -321,7 +328,8 @@ function noteSkidpadGate(
         session,
         edgeUs,
         Date.now(),
-        gateEdgeTagKey(tsUs, strField(evt, 'dev_eui'), numField(evt, 'dev_addr'), strField(evt, 'device_code'))
+        gateEdgeTagKey(tsUs, strField(evt, 'dev_eui'), numField(evt, 'dev_addr'), strField(evt, 'device_code')),
+        state.skidpadSettings.debounceMs
       )
     }
   }
@@ -353,10 +361,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   skidpadSettings: {
     startFinishDeviceCode: null,
-    startFinishDevEui: null
+    startFinishDevEui: null,
+    debounceMs: DEFAULT_SKIDPAD_DEBOUNCE_MS
   },
   skidpadSession: createSkidpadSession(),
   resetSkidpadLive: () => set({ skidpadSession: resetSkidpadLiveState(get().skidpadSession) }),
+  reassignSkidpadTag: (edgeKey, tag, spanRunId) =>
+    set({
+      skidpadSession: reassignSkidpadTagState(get().skidpadSession, edgeKey, tag, spanRunId)
+    }),
   selectedDeviceCode: null,
   showAddFlow: false,
   connectedPaths: [],
@@ -879,7 +892,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       skidpadSettings: {
         startFinishDeviceCode: raw.startFinishDeviceCode ?? null,
-        startFinishDevEui: raw.startFinishDevEui ?? null
+        startFinishDevEui: raw.startFinishDevEui ?? null,
+        debounceMs: normalizeSkidpadDebounceMs(raw.debounceMs)
       }
     })
   },

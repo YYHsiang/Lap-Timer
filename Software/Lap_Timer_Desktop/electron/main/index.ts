@@ -3,6 +3,10 @@ import { join } from 'path'
 import { appendFileSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs'
 import { SerialPort } from 'serialport'
 import { ReadlineParser } from '@serialport/parser-readline'
+import {
+  DEFAULT_SKIDPAD_DEBOUNCE_MS,
+  normalizeSkidpadDebounceMs
+} from '../../src/lib/skidpadRun'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -142,11 +146,13 @@ function saveAppSettingsFile(settings: AppSettings): void {
 type SkidpadSettings = {
   startFinishDeviceCode: string | null
   startFinishDevEui: string | null
+  debounceMs: number
 }
 
 const DEFAULT_SKIDPAD_SETTINGS: SkidpadSettings = {
   startFinishDeviceCode: null,
-  startFinishDevEui: null
+  startFinishDevEui: null,
+  debounceMs: DEFAULT_SKIDPAD_DEBOUNCE_MS
 }
 
 function skidpadSettingsPath(): string {
@@ -163,7 +169,8 @@ function loadSkidpadSettingsFile(): SkidpadSettings {
     return {
       startFinishDeviceCode:
         typeof raw.startFinishDeviceCode === 'string' ? raw.startFinishDeviceCode : null,
-      startFinishDevEui: typeof raw.startFinishDevEui === 'string' ? raw.startFinishDevEui : null
+      startFinishDevEui: typeof raw.startFinishDevEui === 'string' ? raw.startFinishDevEui : null,
+      debounceMs: normalizeSkidpadDebounceMs(raw.debounceMs)
     }
   } catch {
     return { ...DEFAULT_SKIDPAD_SETTINGS }

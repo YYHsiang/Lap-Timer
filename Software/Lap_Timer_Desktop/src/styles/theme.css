@@ -1807,6 +1807,22 @@ button.ghost.active {
   color: var(--accent-danger);
 }
 
+.skidpad-debounce {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.skidpad-debounce input {
+  width: 4.5rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid #333;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+}
+
 .skidpad-body {
   flex: 1;
   min-height: 0;
@@ -1975,17 +1991,14 @@ button.ghost.active {
 
 .skidpad-raw-head {
   display: grid;
-  grid-template-columns: 28px 1fr;
+  grid-template-columns: 28px 56px 1fr;
   align-items: center;
+  gap: 6px;
   margin: 0 0 0.4rem;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: rgba(235, 235, 245, 0.6);
-}
-
-.skidpad-raw-head span:last-child {
-  text-align: right;
 }
 
 .skidpad-raw-list {
@@ -1999,7 +2012,7 @@ button.ghost.active {
 
 .skidpad-raw-row {
   display: grid;
-  grid-template-columns: 28px 1fr;
+  grid-template-columns: 28px 56px 1fr;
   gap: 6px;
   align-items: stretch;
 }
@@ -2103,6 +2116,22 @@ button.ghost.active {
   font-variant-numeric: tabular-nums;
 }
 
+.skidpad-tag-slot {
+  display: flex;
+  align-items: center;
+  width: 56px;
+}
+
+.skidpad-tag-anchor {
+  position: relative;
+  width: 100%;
+}
+
+.skidpad-raw-row:has(.skidpad-tag-anchor[data-open='true']) {
+  position: relative;
+  z-index: 4;
+}
+
 .skidpad-tag {
   display: inline-flex;
   align-items: center;
@@ -2114,6 +2143,33 @@ button.ghost.active {
   line-height: 16px;
   letter-spacing: -0.01em;
   flex-shrink: 0;
+  box-sizing: border-box;
+  width: 100%;
+  justify-content: center;
+  background: transparent;
+}
+
+.skidpad-tag-empty {
+  color: var(--text-muted);
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+}
+
+.skidpad-tag-list {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 2px);
+  left: -4px;
+  width: calc(100% + 8px);
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  box-shadow: var(--shadow);
 }
 
 .skidpad-tag.start {

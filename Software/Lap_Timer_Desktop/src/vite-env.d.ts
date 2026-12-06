@@ -58,10 +58,12 @@ declare global {
         load: () => Promise<{
           startFinishDeviceCode: string | null
           startFinishDevEui: string | null
+          debounceMs: number
         }>
         save: (settings: {
           startFinishDeviceCode: string | null
           startFinishDevEui: string | null
+          debounceMs: number
         }) => Promise<{ ok: boolean }>
       }
     }

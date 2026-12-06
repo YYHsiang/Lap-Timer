@@ -601,7 +601,7 @@ Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or d
 
 ### 5.3 Photoeye / gate edge (Skidpad)
 
-Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **~10 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink. One photoeye per slave.
+Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **300 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink. One photoeye per slave.
 
 The IRQ keeps up to **16** edges. Each slot stores the raw `micros()` stamp and the clock anchors copied at the edge. `poll()` converts a slot once, writes `gate_edge_local` (USB and SD), and pushes one FPort-1 uplink when the end device is joined and `Ready`. Edges that arrive during TX or the Class A windows stay in the ring and go out on later `Ready` periods, about one edge every 2 s at the default 1 s `RECEIVE_DELAY1`. A 17th edge in one burst is dropped and counted in `gate_edge_drop`.
 
@@ -613,7 +613,7 @@ sequenceDiagram
   participant M as Master
 
   S->>S: A6 falling IRQ
-  Note over S: debounce about 10 ms
+  Note over S: debounce 300 ms
   Note over S: USB gate_edge_local
   S->>M: confirmed DataUp FPort 1
   Note over M: ACK in RX1 or RX2
@@ -880,7 +880,7 @@ The track is the cone figure-eight (`src/assets/skidpad-diagram.svg`). Live lap 
 
 The side pane is **Time History** | **Raw data**. Time History keeps the last **24** runs (`SKIDPAD_HISTORY_LIMIT`). Each run shows right 1, right 2, average right, left 1, left 2, and average left. Raw data cards take wall time from `ts_us`: `HH:MM` and `SS.mmm` (first three digits of the microseconds). `YYYY-MM-DD` is shown only when that date differs from the newer card. The device label is `device_code` sliced to 8 characters, the same cut Logs uses. The tooltip is the full `ts_us`.
 
-There is no Start button. The page listens as soon as it is open (`phase: armed`, label **Ready** when a slave is assigned). Desktop debounce is **100 ms** of PC accept time (`DESKTOP_DEBOUNCE_MS`). That is separate from the firmware ~10 ms debounce in [§5.3](#53-photoeye--gate-edge-skidpad). There is no 1.5 s minimum lap. **Reset** clears the live stopwatch and the open-run count only. History rows and raw edges stay. The next accepted edge is tag `start`.
+There is no Start button. The page listens as soon as it is open (`phase: armed`, label **Ready** when a slave is assigned). **Debounce** sits to the right of Run. It is a whole number of milliseconds, default **500**, saved as `debounceMs` in `skidpadSettings.json`. The next tag is added only when the photoeye hit gap (`ts_us`) is greater than that value. An equal gap does not tag. This is separate from the firmware debounce in [§5.3](#53-photoeye--gate-edge-skidpad). There is no 1.5 s minimum lap. **Reset** clears the live stopwatch and the open-run count only. History rows and raw edges stay. The next accepted edge is tag `start`.
 
 The live run, the history rows, and the tag map live in the app store for this launch. A tag is written when the `gate_edge` is appended. They are not a second file. Each app opening creates `logs/YYYY-MM-DD_HHMMSS.ndjson` under the desktop user-data folder. Logs and Raw data share that file. The Logs page shows its full path. Older openings stay in the `logs` folder and are not loaded back. Quit does not delete the file. The file is append-only for the whole launch and keeps every line. The on-screen Logs and Raw data lists keep up to **100,000** lines. Past that, the oldest lines drop down to **99,000** on screen only. Other disk files stay `devices.json`, `appSettings.json`, and `skidpadSettings.json`.
 
@@ -890,11 +890,13 @@ The source is the on-screen list, the same array Logs shows. It is not a second 
 
 A row is kept only when `evt` is `gate_edge`. Link probes, clock, and sync events stay on Logs. Order is newest first, the same reverse Logs uses.
 
-Membership is not “accepted edges.” An edge is listed when no start/finish slave is assigned, when it came from another device, or when the 100 ms debounce rejected it.
+Membership is not “accepted edges.” An edge is listed when no start/finish slave is assigned, when it came from another device, or when the in-app debounce rejected it.
 
-The tag is a lookup, not a filter. At append time, an edge is tagged only if it matches the assigned slave (`dev_eui` against `devEui` or `uid64`, otherwise `dev_addr`) and passes the 100 ms accept check. The mark is stored under `ts_us|EUI|addr|device_code`. The card reads that key. No mark means the row stays, with no chip and no run number. Tags are `start`, `R1`, `R2`, `L1`, and `L2`. The run number `#` matches Time History.
+The tag is a lookup, not a filter. At append time, an edge is tagged only if it matches the assigned slave (`dev_eui` against `devEui` or `uid64`, otherwise `dev_addr`) and the photoeye hit gap is greater than the in-app debounce. The mark is stored under `ts_us|EUI|addr|device_code`. The chip sits between the run number and the time card. No mark means the row stays, with an empty tag slot and no run number. Tags are `start`, `R1`, `R2`, `L1`, and `L2`. The run number `#` matches Time History.
 
-RSSI and the JSON detail stay on Logs. The card shows wall time, the tag if any, and the 8-character device code.
+The chip opens a menu with those tags and **none**. Choosing a tag writes that edge. The raw row stays. The other chip that already has that tag is cleared, including when it sits on another run, and the new edge joins that run. The splits are rebuilt from the new stamp: right 1 is `R1` minus `start`, right 2 is `R2` minus `R1`, left 1 is `L1` minus `R2`, left 2 is `L2` minus `L1`. A missing end leaves that split empty. **none** clears that chip and the split that used it. A run that gave up its only edge stays in Time History with empty splits. When that edge was the open lap and the run now has `L2`, the stopwatch stops and Run shows Finished. On the open run, the running clock and the next automatic tag follow the tags that remain, in order from `start`. Putting `L2` back on the earlier edge makes the later edge `start` of the next run. An untagged edge inside a run's rail joins that run. An edge outside every run starts a new one when the chosen tag is not already in use. The open live run takes the same times.
+
+RSSI and the JSON detail stay on Logs. The card shows wall time and the 8-character device code.
 
 The rail is drawn from tags already on the listed rows. It spans the newest-first indexes of one `runId`. Untagged rows inside that span sit on the line. The number sits on the middle index. A single tagged edge shows the number and no line. When the on-screen list drops an old line past the 100,000 ceiling, that row leaves Raw data and its tag is pruned. The line stays in the session file.
 
@@ -903,7 +905,7 @@ flowchart TD
   listen[Listening]
   edge[gate_edge arrives]
   slave{Assigned slave?}
-  debounce{Within 100 ms of last accept?}
+  debounce{Hit gap greater than debounce?}
   listed[Listed, no tag]
   which{Open run?}
   startTag[Tag start, new run]
@@ -916,8 +918,8 @@ flowchart TD
   edge --> slave
   slave -->|no| listed
   slave -->|yes| debounce
-  debounce -->|yes| listed
-  debounce -->|no| which
+  debounce -->|no| listed
+  debounce -->|yes| which
   which -->|none or finished| startTag
   which -->|one edge| r1
   which -->|two| r2
@@ -1019,3 +1021,8 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-06 | §5.3 photoeye keeps up to 16 edges across an uplink and sends one FPort-1 frame per `Ready` period. Payload is 17 bytes (`cmd`, compensated µs, raw µs). `src` and `gate_id` are gone from USB and SD log lines |
 | 2026-12-06 | §7 serial log: `gate_edge_local` payload frame (character offsets and value lengths), example line, and possible values for `evt`, `v`, `ts`, `role`, `ts_domain`, and `initialized` |
 | 2026-12-06 | §7 field descriptions live in the field tables. "Possible values" headings removed |
+| 2026-12-06 | §5.3 photoeye debounce is 300 ms. Captured bounce gaps were 20–167 ms; the shortest separate pass was 1445 ms |
+| 2026-12-06 | §8.2 Skidpad Debounce sits to the right of Run. Default 500 ms, saved in `skidpadSettings.json`. The next tag needs a photoeye hit gap greater than that value |
+| 2026-12-06 | §8.2 Raw data tag sits between the run number and the time card. Its menu reassigns the edge and rebuilds that run's splits |
+| 2026-12-06 | §8.2 Choosing a tag clears the current edge that already has it, even on another run. The new edge joins that run and the split uses the new stamp |
+| 2026-12-06 | §8.2 none clears that chip. The raw row stays. An empty run stays in Time History. On the open run the clock and the next tag follow the tags that remain, and putting L2 back on the earlier edge makes the later edge the next start |

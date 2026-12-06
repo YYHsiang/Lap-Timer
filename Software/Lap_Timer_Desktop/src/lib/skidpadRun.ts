@@ -47,8 +47,15 @@ export const EMPTY_TIMES: SkidpadTimes = {
   avgLeftMs: null
 }
 
-/** Desktop validation: a second edge this soon is the same break of the beam. */
-export const DESKTOP_DEBOUNCE_MS = 100
+/** Default in-app gap. The next tag needs a photoeye hit gap greater than this. */
+export const DEFAULT_SKIDPAD_DEBOUNCE_MS = 500
+
+/** Whole milliseconds, or the default when the saved value is missing or not a whole number. */
+export function normalizeSkidpadDebounceMs(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : DEFAULT_SKIDPAD_DEBOUNCE_MS
+}
 /** Time-history table keeps this many runs. The raw list is the log ring, not this cap. */
 export const SKIDPAD_HISTORY_LIMIT = 24
 
@@ -104,6 +111,286 @@ export function tagForTrigger(trigger: number): SkidpadGateTag | null {
   if (trigger === 4) return 'L1'
   if (trigger === 5) return 'L2'
   return null
+}
+
+const TAG_ORDER: SkidpadGateTag[] = ['start', 'R1', 'R2', 'L1', 'L2']
+
+function edgeUsFromTagKey(key: string): bigint | null {
+  const ts = key.split('|')[0]
+  return ts ? parseTsUsToEpochUs(ts) : null
+}
+
+function emptyRunId(tags: Record<string, SkidpadTagMark>, history: SkidpadRunRow[]): number | null {
+  for (const row of history) {
+    if (!Object.values(tags).some((mark) => mark.runId === row.id)) {
+      return row.id
+    }
+  }
+  return null
+}
+
+function lowestFreeRunId(tags: Record<string, SkidpadTagMark>, history: SkidpadRunRow[]): number {
+  const used = new Set<number>()
+  for (const row of history) {
+    used.add(row.id)
+  }
+  for (const mark of Object.values(tags)) {
+    used.add(mark.runId)
+  }
+  let id = 1
+  while (used.has(id)) {
+    id += 1
+  }
+  return id
+}
+
+const LIVE_PHASE_BY_COUNT = ['lap1', 'lap2', 'lap3', 'lap4'] as const
+
+/** Open-run phase follows the tags still on that run, in order from `start`. */
+function phaseFromRunTags(
+  tags: Record<string, SkidpadTagMark>,
+  runId: number
+): Pick<SkidpadLiveState, 'phase' | 'triggerCount' | 'times' | 'lapStartedAtMs' | 'lapStartEdgeUs' | 'lastEdgeUs'> | null {
+  const at = new Map<SkidpadGateTag, bigint>()
+  for (const [key, mark] of Object.entries(tags)) {
+    if (mark.runId !== runId) {
+      continue
+    }
+    const us = edgeUsFromTagKey(key)
+    if (us != null) {
+      at.set(mark.tag, us)
+    }
+  }
+  let count = 0
+  for (const tag of TAG_ORDER) {
+    if (!at.has(tag)) {
+      break
+    }
+    count += 1
+  }
+  if (count === 0) {
+    return null
+  }
+  const times = timesFromRunTags(tags, runId)
+  const lastUs = at.get(TAG_ORDER[count - 1]) ?? null
+  if (count >= TAG_ORDER.length) {
+    return {
+      phase: 'finished',
+      triggerCount: TAG_ORDER.length,
+      times,
+      lapStartedAtMs: null,
+      lapStartEdgeUs: null,
+      lastEdgeUs: lastUs
+    }
+  }
+  const ageMs = lastUs == null ? 0 : Number((BigInt(Date.now()) * 1000n - lastUs) / 1000n)
+  return {
+    phase: LIVE_PHASE_BY_COUNT[count - 1],
+    triggerCount: count,
+    times,
+    lapStartEdgeUs: lastUs,
+    lapStartedAtMs: Date.now() - Math.max(0, ageMs),
+    lastEdgeUs: lastUs
+  }
+}
+
+function timesFromRunTags(tags: Record<string, SkidpadTagMark>, runId: number): SkidpadTimes {
+  const at = new Map<SkidpadGateTag, bigint>()
+  for (const [key, mark] of Object.entries(tags)) {
+    if (mark.runId !== runId) {
+      continue
+    }
+    const us = edgeUsFromTagKey(key)
+    if (us == null) {
+      continue
+    }
+    at.set(mark.tag, us)
+  }
+  const start = at.get('start')
+  const r1 = at.get('R1')
+  const r2 = at.get('R2')
+  const l1 = at.get('L1')
+  const l2 = at.get('L2')
+  const right1Ms = start != null && r1 != null ? deltaMs(start, r1) : null
+  const right2Ms = r1 != null && r2 != null ? deltaMs(r1, r2) : null
+  const left1Ms = r2 != null && l1 != null ? deltaMs(r2, l1) : null
+  const left2Ms = l1 != null && l2 != null ? deltaMs(l1, l2) : null
+  return {
+    right1Ms,
+    right2Ms,
+    avgRightMs: right1Ms != null && right2Ms != null ? avgMs(right1Ms, right2Ms) : null,
+    left1Ms,
+    left2Ms,
+    avgLeftMs: left1Ms != null && left2Ms != null ? avgMs(left1Ms, left2Ms) : null
+  }
+}
+
+/** Latest other edge with this tag. The edge's own run wins when it already has the tag. */
+function otherTagHolder(
+  tags: Record<string, SkidpadTagMark>,
+  edgeKey: string,
+  tag: SkidpadGateTag,
+  preferredRunId: number | null
+): { key: string; runId: number } | null {
+  let best: { key: string; runId: number; us: bigint } | null = null
+  for (const [key, mark] of Object.entries(tags)) {
+    if (key === edgeKey || mark.tag !== tag) {
+      continue
+    }
+    if (preferredRunId != null && mark.runId !== preferredRunId) {
+      continue
+    }
+    const us = edgeUsFromTagKey(key) ?? -1n
+    if (!best || us >= best.us) {
+      best = { key, runId: mark.runId, us }
+    }
+  }
+  if (best) {
+    return { key: best.key, runId: best.runId }
+  }
+  if (preferredRunId != null) {
+    return otherTagHolder(tags, edgeKey, tag, null)
+  }
+  return null
+}
+
+/**
+ * Set or clear one edge's tag and rebuild the affected runs from the photoeye stamps.
+ * The raw row stays. The other chip with that tag is cleared. The split uses the new stamp.
+ */
+export function reassignSkidpadTag(
+  session: SkidpadSession,
+  edgeKey: string,
+  nextTag: SkidpadGateTag | null,
+  spanRunId: number | null
+): SkidpadSession {
+  const existing = session.tags[edgeKey]
+  if (nextTag == null && !existing) {
+    return session
+  }
+  if (nextTag != null && !TAG_ORDER.includes(nextTag)) {
+    return session
+  }
+
+  const tags = { ...session.tags }
+  let nextRunId = session.nextRunId
+  let runId = existing?.runId ?? spanRunId
+  let createdRun = false
+
+  let promotedStart: { runId: number; us: bigint } | null = null
+
+  if (nextTag == null) {
+    if (!existing || runId == null) {
+      return session
+    }
+    delete tags[edgeKey]
+  } else {
+    const holder = otherTagHolder(tags, edgeKey, nextTag, runId)
+    const holderUs = holder ? edgeUsFromTagKey(holder.key) : null
+    const edgeUs = edgeUsFromTagKey(edgeKey)
+    const holderIsLater = holder != null && holderUs != null && edgeUs != null && holderUs > edgeUs
+    if (holder) {
+      delete tags[holder.key]
+      runId = holder.runId
+    }
+    if (runId == null) {
+      runId = nextRunId
+      nextRunId += 1
+      createdRun = true
+    }
+    tags[edgeKey] = { runId, tag: nextTag }
+    if (holder && holderIsLater && nextTag === 'L2' && holderUs != null) {
+      const startRunId = emptyRunId(tags, session.history) ?? lowestFreeRunId(tags, session.history)
+      tags[holder.key] = { runId: startRunId, tag: 'start' }
+      if (startRunId >= nextRunId) {
+        nextRunId = startRunId + 1
+      }
+      promotedStart = { runId: startRunId, us: holderUs }
+    }
+  }
+
+  const affected = new Set<number>()
+  if (runId != null) {
+    affected.add(runId)
+  }
+  if (existing && existing.runId !== runId) {
+    affected.add(existing.runId)
+  }
+
+  let history = session.history
+  if (promotedStart) {
+    const kept = history.find((row) => row.id === promotedStart.runId)
+    const row = kept ? { ...kept, ...EMPTY_TIMES } : { id: promotedStart.runId, animKey: 0, ...EMPTY_TIMES }
+    history = [row, ...history.filter((item) => item.id !== promotedStart.runId)].slice(0, SKIDPAD_HISTORY_LIMIT)
+  }
+  if (createdRun && runId != null) {
+    const row: SkidpadRunRow = { id: runId, animKey: 0, ...timesFromRunTags(tags, runId) }
+    history =
+      history.length >= SKIDPAD_HISTORY_LIMIT
+        ? [...history.slice(0, SKIDPAD_HISTORY_LIMIT - 1), row]
+        : [...history, row]
+    affected.delete(runId)
+  }
+
+  for (const id of affected) {
+    const times = timesFromRunTags(tags, id)
+    history = history.map((row) => (row.id === id ? { ...row, ...times } : row))
+  }
+
+  const originalOpenId = session.history[0]?.id
+  let live = session.live
+  if (originalOpenId != null && history.some((row) => row.id === originalOpenId) && affected.has(originalOpenId)) {
+    live = { ...live, times: timesFromRunTags(tags, originalOpenId) }
+  } else if (originalOpenId != null && !history.some((row) => row.id === originalOpenId) && history[0]) {
+    live = { ...live, times: timesFromRunTags(tags, history[0].id) }
+  }
+
+  const head = history[0]
+  const headHasL2 =
+    head != null && Object.values(tags).some((mark) => mark.runId === head.id && mark.tag === 'L2')
+  const openHasStart =
+    originalOpenId != null &&
+    Object.values(tags).some((mark) => mark.runId === originalOpenId && mark.tag === 'start')
+  const lapRunning =
+    live.phase === 'lap1' || live.phase === 'lap2' || live.phase === 'lap3' || live.phase === 'lap4'
+  const finishedRunId =
+    runId != null && Object.values(tags).some((mark) => mark.runId === runId && mark.tag === 'L2') ? runId : null
+  const openSync =
+    originalOpenId != null && affected.has(originalOpenId) ? phaseFromRunTags(tags, originalOpenId) : null
+  if (promotedStart) {
+    const ageMs = Number((BigInt(Date.now()) * 1000n - promotedStart.us) / 1000n)
+    live = {
+      ...live,
+      phase: 'lap1',
+      triggerCount: 1,
+      times: { ...EMPTY_TIMES },
+      lapStartEdgeUs: promotedStart.us,
+      lapStartedAtMs: Date.now() - Math.max(0, ageMs),
+      lastEdgeUs: promotedStart.us
+    }
+  } else if (openSync) {
+    live = { ...live, ...openSync }
+  } else if (!openHasStart && lapRunning && finishedRunId != null) {
+    live = {
+      ...live,
+      times: timesFromRunTags(tags, finishedRunId),
+      phase: 'finished',
+      triggerCount: 5,
+      lapStartedAtMs: null,
+      lapStartEdgeUs: null
+    }
+  } else if (headHasL2 && lapRunning) {
+    live = {
+      ...live,
+      times: timesFromRunTags(tags, head.id),
+      phase: 'finished',
+      triggerCount: 5,
+      lapStartedAtMs: null,
+      lapStartEdgeUs: null
+    }
+  }
+
+  return { ...session, nextRunId, tags, history, live }
 }
 
 export type GateWallParts = {
@@ -207,10 +494,14 @@ export type GateAcceptResult =
 export function acceptGateEdge(
   state: SkidpadLiveState,
   edgeUs: bigint,
-  nowMs: number
+  nowMs: number,
+  debounceMs: number = DEFAULT_SKIDPAD_DEBOUNCE_MS
 ): GateAcceptResult {
-  if (state.lastAcceptedAtMs > 0 && nowMs - state.lastAcceptedAtMs < DESKTOP_DEBOUNCE_MS) {
-    return { ok: false, reason: 'debounce' }
+  if (state.lastEdgeUs != null) {
+    const gapMs = Number((edgeUs - state.lastEdgeUs) / 1000n)
+    if (gapMs <= debounceMs) {
+      return { ok: false, reason: 'debounce' }
+    }
   }
 
   let working = state
@@ -315,9 +606,10 @@ export function applySkidpadGate(
   session: SkidpadSession,
   edgeUs: bigint,
   nowMs: number,
-  tagKey: string
+  tagKey: string,
+  debounceMs: number = DEFAULT_SKIDPAD_DEBOUNCE_MS
 ): SkidpadSession {
-  const result = acceptGateEdge(session.live, edgeUs, nowMs)
+  const result = acceptGateEdge(session.live, edgeUs, nowMs, debounceMs)
   if (!result.ok) {
     return session
   }

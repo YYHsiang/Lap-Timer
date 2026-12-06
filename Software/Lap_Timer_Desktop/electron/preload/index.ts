@@ -92,10 +92,12 @@ contextBridge.exposeInMainWorld('lapTimer', {
     load: (): Promise<{
       startFinishDeviceCode: string | null
       startFinishDevEui: string | null
+      debounceMs: number
     }> => ipcRenderer.invoke('skidpadSettings:load'),
     save: (settings: {
       startFinishDeviceCode: string | null
       startFinishDevEui: string | null
+      debounceMs: number
     }): Promise<{ ok: boolean }> => ipcRenderer.invoke('skidpadSettings:save', settings)
   }
 })
