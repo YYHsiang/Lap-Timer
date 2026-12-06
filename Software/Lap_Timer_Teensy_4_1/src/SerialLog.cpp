@@ -116,7 +116,6 @@ void SerialLog::flush() {
             if (drops > 0) {
                 JsonDocument doc;
                 doc["v"] = kSchemaVersion;
-                doc["src"] = "lap_timer";
                 doc["evt"] = "log_drop";
                 appendTs(doc);
                 doc["n"] = drops;
@@ -138,7 +137,6 @@ void SerialLog::flush() {
 void SerialLog::eventRadioInitAttempt(uint8_t attempt, uint8_t total, int16_t code) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "radio_init";
     appendTs(doc);
     doc["attempt"] = attempt;
@@ -151,7 +149,6 @@ void SerialLog::eventRadioInitAttempt(uint8_t attempt, uint8_t total, int16_t co
 void SerialLog::eventRadioInitStopped(uint32_t nextRetrySec) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "radio_init_stopped";
     appendTs(doc);
     doc["next_retry_s"] = nextRetrySec;
@@ -161,7 +158,6 @@ void SerialLog::eventRadioInitStopped(uint32_t nextRetrySec) {
 void SerialLog::eventRadioAutoRetry() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "radio_auto_retry";
     appendTs(doc);
     emitDoc(doc);
@@ -170,7 +166,6 @@ void SerialLog::eventRadioAutoRetry() {
 void SerialLog::eventRadioCmdDropped() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "radio_cmd_dropped";
     appendTs(doc);
     emitDoc(doc);
@@ -179,7 +174,6 @@ void SerialLog::eventRadioCmdDropped() {
 void SerialLog::eventRadioSpiLost(int16_t code, const char* trigger) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "radio_spi_lost";
     appendTs(doc);
     doc["code"] = code;
@@ -193,7 +187,6 @@ void SerialLog::eventLinkProbeUl(uint32_t seq, float gwRssi, float gwSnr, int8_t
                                  uint32_t devAddr, uint8_t margin, const uint8_t* devEui) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "link_probe_ul";
     appendTs(doc);
     doc["seq"] = seq;
@@ -226,7 +219,6 @@ void SerialLog::eventLinkProbeUl(uint32_t seq, float gwRssi, float gwSnr, int8_t
 void SerialLog::eventLinkProbeDl(uint32_t seq, float rssi, float snr, uint8_t margin, uint8_t ansOk) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "link_probe_dl";
     appendTs(doc);
     doc["seq"] = seq;
@@ -240,7 +232,6 @@ void SerialLog::eventLinkProbeDl(uint32_t seq, float rssi, float snr, uint8_t ma
 void SerialLog::eventLinkProbeCfg(uint32_t intervalMs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "link_probe_cfg";
     appendTs(doc);
     doc["interval_ms"] = intervalMs;
@@ -250,7 +241,6 @@ void SerialLog::eventLinkProbeCfg(uint32_t intervalMs) {
 void SerialLog::eventLwJoinOk(uint32_t devAddr) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "lw_join_ok";
     appendTs(doc);
     doc["dev_addr"] = devAddr;
@@ -262,7 +252,6 @@ void SerialLog::eventLwJoinOk(uint32_t devAddr) {
 void SerialLog::eventLwAutoJoinCfg(uint8_t enabled) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "lw_auto_join_cfg";
     appendTs(doc);
     doc["lw_auto_join"] = enabled ? 1 : 0;
@@ -274,7 +263,6 @@ void SerialLog::eventLwAutoJoinCfg(uint8_t enabled) {
 void SerialLog::eventLwLinkLost(uint32_t elapsedMs, uint32_t limitMs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "lw_link_lost";
     appendTs(doc);
     doc["elapsed_ms"] = elapsedMs;
@@ -285,7 +273,6 @@ void SerialLog::eventLwLinkLost(uint32_t elapsedMs, uint32_t limitMs) {
 void SerialLog::eventLwLinkLostCfg(uint32_t linkLostMs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "lw_link_lost_cfg";
     appendTs(doc);
     doc["lw_link_lost_ms"] = linkLostMs;
@@ -295,7 +282,6 @@ void SerialLog::eventLwLinkLostCfg(uint32_t linkLostMs) {
 void SerialLog::eventSerialRadioNotReady() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "serial_radio_not_ready";
     appendTs(doc);
     emitDoc(doc);
@@ -304,7 +290,6 @@ void SerialLog::eventSerialRadioNotReady() {
 void SerialLog::eventSerialUnknown(const char* cmd) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "serial_unknown_cmd";
     if (cmd != nullptr && cmd[0] != '\0') {
         doc["cmd"] = cmd;
@@ -316,7 +301,6 @@ void SerialLog::eventSerialUnknown(const char* cmd) {
 void SerialLog::eventSerialRadioSubUnknown() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "serial_radio_sub_unknown";
     appendTs(doc);
     emitDoc(doc);
@@ -325,7 +309,6 @@ void SerialLog::eventSerialRadioSubUnknown() {
 void SerialLog::eventSerialLineTooLong() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "serial_line_too_long";
     appendTs(doc);
     emitDoc(doc);
@@ -334,7 +317,6 @@ void SerialLog::eventSerialLineTooLong() {
 void SerialLog::eventClockSetOk() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "clock_set_ok";
     appendTs(doc);
     emitDoc(doc);
@@ -343,7 +325,6 @@ void SerialLog::eventClockSetOk() {
 void SerialLog::eventClockSetFail(const char* msg) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "clock_set_fail";
     appendTs(doc);
     if (msg != nullptr && msg[0] != '\0') {
@@ -355,7 +336,6 @@ void SerialLog::eventClockSetFail(const char* msg) {
 void SerialLog::eventTime(const char* tsMs, const char* tsUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "time";
     appendTs(doc);
     if (tsMs != nullptr) {
@@ -370,20 +350,16 @@ void SerialLog::eventTime(const char* tsMs, const char* tsUs) {
 void SerialLog::eventTimeError() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "time_error";
     appendTs(doc);
     emitDoc(doc);
 }
 
-void SerialLog::eventGateEdgeLocal(uint8_t gateId, uint32_t tUs, uint64_t edgeEpochRawUs,
-                                   uint64_t edgeEpochCompUs) {
+void SerialLog::eventGateEdgeLocal(uint32_t tUs, uint64_t edgeEpochRawUs, uint64_t edgeEpochCompUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "gate_edge_local";
     appendTs(doc);
-    doc["gate_id"] = gateId;
     doc["t_us"] = tUs;
     doc["role"] = "slave";
     char tsBuf[LapTimerClock::kTimestampUsStrBufMin];
@@ -398,14 +374,12 @@ void SerialLog::eventGateEdgeLocal(uint8_t gateId, uint32_t tUs, uint64_t edgeEp
     emitDoc(doc);
 }
 
-void SerialLog::eventGateEdge(uint8_t gateId, uint32_t devAddr, const uint8_t* devEui, uint64_t edgeEpochRawUs,
+void SerialLog::eventGateEdge(uint32_t devAddr, const uint8_t* devEui, uint64_t edgeEpochRawUs,
                               uint64_t edgeEpochCompUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "gate_edge";
     appendTs(doc);
-    doc["gate_id"] = gateId;
     doc["dev_addr"] = devAddr;
     if (devEui != nullptr) {
         char hex[17];
@@ -440,7 +414,6 @@ void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, u
                                     uint64_t edgeEpochCompUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "sync_gpio_edge";
     appendTs(doc);
     doc["t_us"] = tUs;
@@ -462,7 +435,6 @@ void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, u
 void SerialLog::eventSyncGpioArmAck(bool isMaster) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "sync_gpio_arm_ack";
     appendTs(doc);
     doc["role"] = isMaster ? "master" : "slave";
@@ -472,7 +444,6 @@ void SerialLog::eventSyncGpioArmAck(bool isMaster) {
 void SerialLog::eventSyncGpioDisarmAck(bool isMaster, const char* reason) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "sync_gpio_disarm_ack";
     appendTs(doc);
     doc["role"] = isMaster ? "master" : "slave";
@@ -485,7 +456,6 @@ void SerialLog::eventSyncGpioDisarmAck(bool isMaster, const char* reason) {
 void SerialLog::eventSyncGpioTimeout(uint8_t edgesGot, bool isMaster) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "sync_gpio_timeout";
     appendTs(doc);
     doc["edges"] = edgesGot;
@@ -496,7 +466,6 @@ void SerialLog::eventSyncGpioTimeout(uint8_t edgesGot, bool isMaster) {
 void SerialLog::eventSyncGpioBurstDone(uint8_t edges, bool isMaster) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "sync_gpio_burst_done";
     appendTs(doc);
     doc["edges"] = edges;
@@ -507,7 +476,6 @@ void SerialLog::eventSyncGpioBurstDone(uint8_t edges, bool isMaster) {
 void SerialLog::eventSyncTimeTx(uint16_t syncId, uint64_t tMasterUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "sync_time_tx";
     appendTs(doc);
     doc["sync_id"] = syncId;
@@ -519,7 +487,6 @@ void SerialLog::eventSyncCommit(uint16_t syncId, uint32_t tUs, uint64_t tMasterU
                                 uint32_t pathDelayUs, bool hasDrift, int32_t driftRate1000, uint64_t driftAnchorUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "sync_commit";
     appendTs(doc);
     doc["sync_id"] = syncId;
@@ -540,7 +507,6 @@ void SerialLog::eventSyncCommit(uint16_t syncId, uint32_t tUs, uint64_t tMasterU
 void SerialLog::eventSyncDriftApplied(int32_t driftRate1000, uint64_t driftAnchorUs, bool valid) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "sync_drift_applied";
     appendTs(doc);
     doc["valid"] = valid;
@@ -554,7 +520,6 @@ void SerialLog::eventSyncDriftApplied(int32_t driftRate1000, uint64_t driftAncho
 void SerialLog::eventHelp() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "help";
     appendTs(doc);
     JsonArray cmds = doc["cmds"].to<JsonArray>();
@@ -614,7 +579,6 @@ void SerialLog::eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwRe
 
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "status";
     appendTs(doc);
     doc["sd_ok"] = sdOk;
@@ -647,7 +611,6 @@ void SerialLog::eventStatus(bool sdOk, bool initialized, bool radioOk, bool lwRe
 void SerialLog::eventRoleBusy() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "role_busy";
     appendTs(doc);
     emitDoc(doc);
@@ -656,7 +619,6 @@ void SerialLog::eventRoleBusy() {
 void SerialLog::eventRoleSet(const char* roleStr) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "role_set";
     appendTs(doc);
     doc["role"] = roleStr;
@@ -670,7 +632,6 @@ void SerialLog::eventDeviceInfo() {
 void SerialLog::eventDeviceInfoWithSession(bool joined, uint32_t devAddr) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "device";
     appendTs(doc);
     doc["uid64"] = SettingsStore::uid64();
@@ -691,7 +652,6 @@ void SerialLog::eventDeviceInfoWithSession(bool joined, uint32_t devAddr) {
 void SerialLog::eventSettingsDump() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "settings";
     appendTs(doc);
     doc["role"] = SettingsStore::isMaster() ? "master" : "slave";
@@ -721,7 +681,6 @@ void SerialLog::eventSettingsDump() {
 void SerialLog::eventResetOk() {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "reset_ok";
     appendTs(doc);
     doc["uid64"] = SettingsStore::uid64();
@@ -731,7 +690,6 @@ void SerialLog::eventResetOk() {
 void SerialLog::eventInitFail(const char* reason) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "init_fail";
     appendTs(doc);
     if (reason != nullptr && reason[0] != '\0') {
@@ -743,7 +701,6 @@ void SerialLog::eventInitFail(const char* reason) {
 void SerialLog::eventSdLogDrop(uint32_t n) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = "sd_log_drop";
     appendTs(doc);
     doc["n"] = n;
@@ -753,7 +710,6 @@ void SerialLog::eventSdLogDrop(uint32_t n) {
 void SerialLog::eventMsg(const char* evt, const char* detail) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = evt;
     appendTs(doc);
     if (detail != nullptr && detail[0] != '\0') {
@@ -765,7 +721,6 @@ void SerialLog::eventMsg(const char* evt, const char* detail) {
 void SerialLog::eventMsgInt(const char* evt, const char* key, int32_t v) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
-    doc["src"] = "lap_timer";
     doc["evt"] = evt;
     appendTs(doc);
     doc[key] = v;

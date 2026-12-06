@@ -1,5 +1,24 @@
 # Release notes
 
+## Gate edges queue across an uplink
+
+**Scope:** `Lap_Timer_Teensy_4_1` (firmware, master and slave)  
+**Theme:** A second beam break during an uplink is stamped and sent later, instead of dropped.
+
+### What was wrong
+
+The slave photoeye kept one GPIO stamp. A later falling edge overwrote it, or `poll()` took it while the radio was still in TX or the Class A windows and then did not send it. That hit was gone. FPort 1 also carried a `gate_id` byte that was always `0`, because each slave has one photoeye. Every log line carried `src` set to `lap_timer`, which nothing reads.
+
+### What it does now
+
+The IRQ stores up to 16 edges, each with the clock anchors from the moment the beam broke. The slave logs `gate_edge_local` when it stamps the edge, including while an uplink is in flight, and sends one confirmed FPort-1 uplink each time the end device is `Ready`. A full ring drops the new edge and logs `gate_edge_drop`. The payload is 17 bytes: command `0x01`, compensated epoch µs, raw epoch µs. `src` and `gate_id` are gone from USB and SD lines.
+
+### Action
+
+Flash the **master and the slave** together. An older image still expects the gate byte in front of the timestamps. Desktop does not need a reload for this change.
+
+---
+
 ## Photoeye stamp follows the wall clock
 
 **Scope:** `Lap_Timer_Teensy_4_1` (firmware, slave)  

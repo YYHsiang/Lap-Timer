@@ -601,9 +601,11 @@ Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or d
 
 ### 5.3 Photoeye / gate edge (Skidpad)
 
-Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **~10 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink.
+Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **~10 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink. One photoeye per slave.
 
-The photoeye freezes a clock pair when the pin is armed and converts each edge with that pair. `setEpochUs`, `applyOffsetUs`, and `setDateTime` (PC `time set` and Wired offset) call `Photoeye::onWallClockReplaced()`. A beam break already latched is emitted with the pair from when the IRQ ran. The new pair is snapshotted before interrupts are enabled, so the next gate uses the new wall clock. The boot seed (`2026-01-01 00:00:00`) does not notify: the photoeye snapshots when it arms. Folding the soft clock does not notify either. It advances epoch and `micros()` together, so a frozen pair stays valid. Taking a past `micros()` stamp with a later `micros0` underflows `uint32` and adds about **71 min 35 s** (`2³²` µs). The refresh copies the latched stamp out before the new anchor is stored.
+The IRQ keeps up to **16** edges. Each slot stores the raw `micros()` stamp and the clock anchors copied at the edge. `poll()` converts a slot once, writes `gate_edge_local` (USB and SD), and pushes one FPort-1 uplink when the end device is joined and `Ready`. Edges that arrive during TX or the Class A windows stay in the ring and go out on later `Ready` periods, about one edge every 2 s at the default 1 s `RECEIVE_DELAY1`. A 17th edge in one burst is dropped and counted in `gate_edge_drop`.
+
+`setEpochUs`, `applyOffsetUs`, and `setDateTime` (PC `time set` and Wired offset) call `Photoeye::onWallClockReplaced()`. Queued slots already hold the pair from the IRQ. The new pair is snapshotted before interrupts are enabled, so the next gate uses the new wall clock. The boot seed (`2026-01-01 00:00:00`) does not notify: the photoeye snapshots when it arms. Folding the soft clock does not notify either. It advances epoch and `micros()` together, so a stored pair stays valid. Taking a past `micros()` stamp with a later `micros0` underflows `uint32` and adds about **71 min 35 s** (`2³²` µs).
 
 ```mermaid
 sequenceDiagram
@@ -618,16 +620,15 @@ sequenceDiagram
   Note over M: USB gate_edge
 ```
 
-The uplink is sent only when the slave is joined, the end-device state is `Ready`, and it is not in a time-sync listen. Confirmed means the Master ACKs in RX1 or RX2.
+Each queued edge is sent only when the slave is joined and the end-device state is `Ready`. One uplink is pushed per `Ready` period. Confirmed means the Master ACKs in RX1 or RX2. Master and slave must run this build together: an older image still sends 18 bytes with a gate id in front of the timestamps.
 
 | Offset | Field | Notes |
 |--------|--------|--------|
 | 0 | `cmd` u8 | `0x01` = gate edge |
-| 1 | `gateId` u8 | `0` = start/finish (v1) |
-| 2…9 | `ts_us` u64 LE | Compensated wall epoch µs |
-| 10…17 | `ts_us_raw` u64 LE | Raw epoch µs (pre-drift) |
+| 1…8 | `ts_us` u64 LE | Compensated wall epoch µs |
+| 9…16 | `ts_us_raw` u64 LE | Raw epoch µs (pre-drift) |
 
-Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`gate_id`, `dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain: "compensated"`). Slave may also emit `gate_edge_local` on its USB for lab. Desktop **Skidpad** listens for these edges, tags the five used for a lap (`start`, `R1`, `R2`, `L1`, `L2`), and lists every `gate_edge` on Raw data ([§8.2](#82-skidpad)).
+Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain: "compensated"`). The slave writes `gate_edge_local` to USB and SD when the edge is stamped, including while an uplink is still in flight. Desktop **Skidpad** listens for `gate_edge`, tags the five used for a lap (`start`, `R1`, `R2`, `L1`, `L2`), and lists every `gate_edge` on Raw data ([§8.2](#82-skidpad)).
 
 | Piece | Location |
 |-------|----------|
@@ -700,10 +701,39 @@ Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `
 
 ## 7. Serial log events
 
-NDJSON, one object per line (`evt` field). Selection:
+NDJSON, one object per line. Fields are written left to right in the order below. The worked frame is a slave `gate_edge_local` line. The number above a box is the character offset of that field in the example. Inside the box, the first number is the value length and the last line is the example value.
 
-| `evt` | Side | Meaning |
-|-------|------|---------|
+```text
+char     0      6                          30                                         61               79
+       +------+--------------------------+------------------------------------------+----------------+--------+
+       | v    | evt                      | ts                                       | t_us           | role   |
+       | 1    | 15                       | 23                                       | 1..10          | 5      |
+       | 1    | gate_edge_local          | 2026-12-04 22:45:00.123                  | 4294967295     | slave  |
+       +------+--------------------------+------------------------------------------+----------------+--------+
+char     94                                         135                                      172              198                    223
+       +--------------------------------------------+------------------------------------------+----------------+----------------------+------------------+
+       | ts_us_raw                                  | ts_us                                    | ts_domain      | device_code          | initialized      |
+       | 26                                         | 26                                       | 11             | 8                    | 4 or 5           |
+       | 2026-12-04 22:45:00.123456                 | 2026-12-04 22:45:00.123456               | compensated    | 12345678             | true             |
+       +--------------------------------------------+------------------------------------------+----------------+----------------------+------------------+
+```
+
+Example, 243 characters, with a 10-digit `t_us` and `initialized` true:
+
+```json
+{"v":1,"evt":"gate_edge_local","ts":"2026-12-04 22:45:00.123","t_us":4294967295,"role":"slave","ts_us_raw":"2026-12-04 22:45:00.123456","ts_us":"2026-12-04 22:45:00.123456","ts_domain":"compensated","device_code":"12345678","initialized":true}
+```
+
+### `v`
+
+| Value | Length | Description |
+|-------|--------|-------------|
+| `1` | 1 | Schema version |
+
+### `evt`
+
+| `evt` | Side | Description |
+|-------|------|-------------|
 | `lw_begin` | both | Stack started (`master_ns` / `slave_ed`) |
 | `lw_band` | both | Active regional plan name |
 | `lw_join` / `lw_join_ok` / `lw_abp` / `lw_uplink` | slave | Join status / successful join (`dev_addr`, `join_eui`, `dev_eui`) |
@@ -718,8 +748,9 @@ NDJSON, one object per line (`evt` field). Selection:
 | `reset_ok` | both | Factory reset complete (`initialized=false`, `uid64` from chip) |
 | `link_probe_cfg` | either | Interval applied (`interval_ms`) |
 | `link_probe_ul` | **master** | Probe heard: `seq`, `rssi`, `snr` (UL), optional `ed_rssi`/`ed_snr`, `ans_ok`, `dev_addr`, `dev_eui`, `margin` |
-| `gate_edge` | **master** | FPort-1 photoeye: `gate_id`, `dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain` |
-| `gate_edge_local` | **slave** | Local A6 hit before / without waiting for UL ACK |
+| `gate_edge` | **master** | FPort-1 photoeye: `dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain` |
+| `gate_edge_local` | **slave** | Local A6 hit, logged when stamped (USB and SD), including while an uplink is in flight |
+| `gate_edge_drop` | **slave** | Photoeye ring was full (`n` = edges dropped since the last report) |
 | `link_probe_dl` | **slave** | Ans window metrics (USB debug): `seq`, `rssi`, `snr`, `margin`, `ans_ok` |
 | `lw_link_lost` | **slave** | Link-lost fired (`elapsed` / limit); session cleared, rejoin scheduled |
 | `lw_link_lost_cfg` | either | Link-lost timeout applied (`lw_link_lost_ms`) |
@@ -733,6 +764,57 @@ NDJSON, one object per line (`evt` field). Selection:
 | `sync_*` | both | Time sync: `sync_time_ready` / `sync_time_tx` / `sync_time_req`, `sync_commit`, `sync_gpio_*`, `sync_gpio_timeout`, `sync_drift_*`, … |
 
 Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates route to slaves by `dev_eui` (preferred) then `dev_addr`, with a single-slave fallback (slave USB not required). `dev_eui` enables Master-only attribution after re-join when DevAddr changes.
+
+### `ts`
+
+| Value | Length | Description |
+|-------|--------|-------------|
+| `YYYY-MM-DD HH:MM:SS.mmm` | 23 | Wall time when the line was written, to milliseconds. Not the photoeye hit |
+| `invalid` | 7 | Soft clock could not be formatted |
+
+### `t_us`
+
+| Length | Description |
+|--------|-------------|
+| 1…10 | Raw `micros()` count of the GPIO edge |
+
+### `role`
+
+| Value | Length | Description |
+|-------|--------|-------------|
+| `master` | 6 | Master |
+| `slave` | 5 | Slave |
+
+### `ts_us_raw`
+
+| Length | Description |
+|--------|-------------|
+| 26 | Hit time with no drift correction |
+
+### `ts_us`
+
+| Length | Description |
+|--------|-------------|
+| 26 | Same hit with the stored drift applied |
+
+### `ts_domain`
+
+| Value | Length | Description |
+|-------|--------|-------------|
+| `compensated` | 11 | `ts_us` is the compensated time |
+
+### `device_code`
+
+| Length | Description |
+|--------|-------------|
+| 8 | Board id. Written by `emitDoc` on every line except the USB-only `log_drop` line, which is `v`, `evt`, `ts`, `n` |
+
+### `initialized`
+
+| Value | Length | Description |
+|-------|--------|-------------|
+| `true` | 4 | Settings flag. Same `emitDoc` rule as `device_code` |
+| `false` | 5 | Settings flag. Same `emitDoc` rule as `device_code` |
 
 ---
 
@@ -879,7 +961,6 @@ Reserved ideas (not implemented):
 
 | Idea | Notes |
 |------|--------|
-| Additional Skidpad / track gates | Extra `gateId` values beyond S/F (`0`); multi-sensor layouts |
 | Dual SX1262 Master listen | Hear both AS923 defaults; then ED can rotate among multi-bit `chMask`; move toward strict AS923 (keep both defaults, RX2=923.2) |
 | Other RP002 regions | UI already lists §2.1 names as not implemented |
 | DeviceTime (`0x0D`) | Optional LoRaWAN MAC DeviceTime; **not** the wired FPort-3 path ([§5.1.3](#513-wired-time-sync)). Absolute time is GNSS PPS ([§5.1.4](#514-gnss-pps)) |
@@ -935,3 +1016,6 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-04 | One `logs/YYYY-MM-DD_HHMMSS.ndjson` per app launch, shared by Logs and Raw data. Logs shows the path. Session ceiling 100,000 lines |
 | 2026-12-04 | Session log is append-only. The 100,000-line trim drops rows on screen only |
 | 2026-12-04 | §5.3 photoeye refreshes its frozen clock pair on `time set` / Wired offset. A latched edge keeps the old pair so the stamp does not jump by `2³²` µs |
+| 2026-12-06 | §5.3 photoeye keeps up to 16 edges across an uplink and sends one FPort-1 frame per `Ready` period. Payload is 17 bytes (`cmd`, compensated µs, raw µs). `src` and `gate_id` are gone from USB and SD log lines |
+| 2026-12-06 | §7 serial log: `gate_edge_local` payload frame (character offsets and value lengths), example line, and possible values for `evt`, `v`, `ts`, `role`, `ts_domain`, and `initialized` |
+| 2026-12-06 | §7 field descriptions live in the field tables. "Possible values" headings removed |

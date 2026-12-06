@@ -48,13 +48,13 @@ void SdLog::flush() {
 
     if (!ensureOpen_()) {
         // Drain and discard so ring does not stay full forever without SD.
-        char discard[256];
+        char discard[512];
         while (SerialLog::popSdLine(discard, sizeof(discard))) {
         }
         return;
     }
 
-    char line[256];
+    char line[512];
     bool wrote = false;
     while (SerialLog::popSdLine(line, sizeof(line))) {
         gFile.println(line);

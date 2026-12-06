@@ -14,7 +14,7 @@ class SerialLog {
     // Drain USB ring to Serial (serial thread only).
     static void flush();
     // Pop one line from SD ring into out (null-terminated). Returns false if empty.
-    // outCap must be >= line capacity used by SerialLog (256).
+    // outCap must be >= line capacity used by SerialLog (512).
     static bool popSdLine(char* out, size_t outCap);
     // Take and clear SD drop count (for USB-only sd_log_drop events).
     static uint32_t takeSdDropCount();
@@ -65,10 +65,9 @@ class SerialLog {
     static void eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, uint64_t edgeEpochRawUs,
                                      uint64_t edgeEpochCompUs = 0);
     /** Slave USB: local photoeye hit before LoRa UL. */
-    static void eventGateEdgeLocal(uint8_t gateId, uint32_t tUs, uint64_t edgeEpochRawUs,
-                                   uint64_t edgeEpochCompUs);
+    static void eventGateEdgeLocal(uint32_t tUs, uint64_t edgeEpochRawUs, uint64_t edgeEpochCompUs);
     /** Master USB: FPort-1 gate edge from ED. */
-    static void eventGateEdge(uint8_t gateId, uint32_t devAddr, const uint8_t* devEui, uint64_t edgeEpochRawUs,
+    static void eventGateEdge(uint32_t devAddr, const uint8_t* devEui, uint64_t edgeEpochRawUs,
                               uint64_t edgeEpochCompUs);
     static void eventSyncGpioArmAck(bool isMaster);
     /** reason: edge | timeout | master_done | cancel */

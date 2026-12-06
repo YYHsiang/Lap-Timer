@@ -8,18 +8,31 @@
 #include "lorawan/mac/LwEndDevice.h"
 
 #include <Arduino.h>
-#include <string.h>
 
 namespace Photoeye {
 
 namespace {
 
-volatile bool pending_ = false;
-volatile uint32_t pendingRawUs_ = 0;
+constexpr uint8_t kCap = 16;
+
+struct Slot {
+    uint32_t rawUs;
+    uint64_t epoch0;
+    uint32_t micros0;
+    uint64_t edgeRaw;
+    uint64_t edgeComp;
+    bool stamped;
+};
+
+volatile Slot ring_[kCap];
+volatile uint8_t head_ = 0;
+volatile uint8_t tail_ = 0;
+volatile uint8_t count_ = 0;
+volatile uint32_t drops_ = 0;
 volatile uint32_t lastAcceptedRawUs_ = 0;
 
-uint64_t armEpochUs0_ = 0;
-uint32_t armMicros0_ = 0;
+volatile uint64_t armEpochUs0_ = 0;
+volatile uint32_t armMicros0_ = 0;
 bool pinReady_ = false;
 
 void writeU64Le_(uint8_t* p, uint64_t v) {
@@ -33,6 +46,32 @@ void writeU64Le_(uint8_t* p, uint64_t v) {
     p[7] = static_cast<uint8_t>(v >> 56);
 }
 
+void installArmAnchors_() {
+    uint64_t epoch0 = 0;
+    uint32_t micros0 = 0;
+    LapTimerClock::snapshotAnchors(epoch0, micros0);
+    noInterrupts();
+    armEpochUs0_ = epoch0;
+    armMicros0_ = micros0;
+    interrupts();
+}
+
+void clearRing_() {
+    head_ = 0;
+    tail_ = 0;
+    count_ = 0;
+    drops_ = 0;
+    lastAcceptedRawUs_ = 0;
+    for (uint8_t i = 0; i < kCap; i++) {
+        ring_[i].rawUs = 0;
+        ring_[i].epoch0 = 0;
+        ring_[i].micros0 = 0;
+        ring_[i].edgeRaw = 0;
+        ring_[i].edgeComp = 0;
+        ring_[i].stamped = false;
+    }
+}
+
 void isrFalling_() {
     const uint32_t now = micros();
     const uint32_t last = lastAcceptedRawUs_;
@@ -43,8 +82,19 @@ void isrFalling_() {
         }
     }
     lastAcceptedRawUs_ = now;
-    pendingRawUs_ = now;
-    pending_ = true;
+    if (count_ >= kCap) {
+        drops_++;
+        return;
+    }
+    const uint8_t i = head_;
+    ring_[i].rawUs = now;
+    ring_[i].epoch0 = armEpochUs0_;
+    ring_[i].micros0 = armMicros0_;
+    ring_[i].edgeRaw = 0;
+    ring_[i].edgeComp = 0;
+    ring_[i].stamped = false;
+    head_ = static_cast<uint8_t>((i + 1) % kCap);
+    count_++;
 }
 
 void detachIfAttached_() {
@@ -54,12 +104,19 @@ void detachIfAttached_() {
     }
 }
 
-/** Log and uplink one edge. Caller passes the pair that was current when the ISR ran. Does not snapshot. */
-bool publishEdge_(uint32_t rawUs, uint64_t epoch0, uint32_t micros0) {
-    const uint64_t edgeRaw = LapTimerClock::epochUsFromRawMicros(rawUs, epoch0, micros0);
-    const uint64_t edgeComp = LapTimerClock::applyDriftToEpochUs(edgeRaw);
-
-    SerialLog::eventGateEdgeLocal(kGateStartFinish, rawUs, edgeRaw, edgeComp);
+bool pushOldest_() {
+    uint64_t edgeRaw = 0;
+    uint64_t edgeComp = 0;
+    noInterrupts();
+    const bool ready = count_ > 0 && ring_[tail_].stamped;
+    if (ready) {
+        edgeRaw = ring_[tail_].edgeRaw;
+        edgeComp = ring_[tail_].edgeComp;
+    }
+    interrupts();
+    if (!ready) {
+        return false;
+    }
 
     auto& ed = LwStack::instance().endDevice();
     if (!ed.isJoined() || ed.state() != LwEndDevice::State::Ready) {
@@ -68,22 +125,20 @@ bool publishEdge_(uint32_t rawUs, uint64_t epoch0, uint32_t micros0) {
 
     uint8_t payload[kPayloadLen];
     payload[0] = kCmdGateEdge;
-    payload[1] = kGateStartFinish;
-    writeU64Le_(payload + 2, edgeComp);
-    writeU64Le_(payload + 10, edgeRaw);
-
+    writeU64Le_(payload + 1, edgeComp);
+    writeU64Le_(payload + 9, edgeRaw);
     if (!RadioCommands::pushUplink(kFPort, payload, kPayloadLen, true)) {
-        SerialLog::eventRadioCmdDropped();
+        return false;
     }
-    return true;
-}
 
-void snapshotArmIfIdle_() {
     noInterrupts();
-    if (!pending_) {
-        LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
+    tail_ = static_cast<uint8_t>((tail_ + 1) % kCap);
+    if (count_ > 0) {
+        count_--;
     }
     interrupts();
+    installArmAnchors_();
+    return true;
 }
 
 } // namespace
@@ -91,9 +146,7 @@ void snapshotArmIfIdle_() {
 void begin() {
     detachIfAttached_();
     noInterrupts();
-    pending_ = false;
-    pendingRawUs_ = 0;
-    lastAcceptedRawUs_ = 0;
+    clearRing_();
     interrupts();
     armEpochUs0_ = 0;
     armMicros0_ = 0;
@@ -105,8 +158,12 @@ void begin() {
     pinMode(kPin, INPUT_PULLUP);
     // Anchors and pinReady_ publish together so a clock commit cannot observe
     // an armed pin that still has a zero pair, and cannot sneak in before the snapshot.
+    uint64_t epoch0 = 0;
+    uint32_t micros0 = 0;
+    LapTimerClock::snapshotAnchors(epoch0, micros0);
     noInterrupts();
-    LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
+    armEpochUs0_ = epoch0;
+    armMicros0_ = micros0;
     pinReady_ = true;
     interrupts();
     attachInterrupt(digitalPinToInterrupt(kPin), isrFalling_, FALLING);
@@ -116,33 +173,8 @@ void onWallClockReplaced() {
     if (!pinReady_) {
         return;
     }
-
-    uint32_t rawUs = 0;
-    uint64_t epoch0 = 0;
-    uint32_t micros0 = 0;
-    bool hadPending = false;
-
-    noInterrupts();
-    if (pending_) {
-        // This stamp was latched against the pair still stored in armEpoch*/armMicros0_.
-        rawUs = pendingRawUs_;
-        pending_ = false;
-        epoch0 = armEpochUs0_;
-        micros0 = armMicros0_;
-        hadPending = true;
-    }
-    // Slot is empty and IRQ is still off: the new micros0 cannot be newer than a
-    // raw micros() that still has to be converted (that underflow adds ~2^32 µs).
-    LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
-    interrupts();
-
-    if (!hadPending) {
-        return;
-    }
-
-    // Convert the extracted stamp with the pre-change pair. armEpoch* is already
-    // the new wall clock, so a gate that arrives after this uses that clock.
-    (void)publishEdge_(rawUs, epoch0, micros0);
+    // Queued slots already hold the pair copied in the ISR. Only future edges use the new pair.
+    installArmAnchors_();
 }
 
 void poll() {
@@ -150,28 +182,52 @@ void poll() {
         return;
     }
 
-    uint32_t rawUs = 0;
-    uint64_t epoch0 = 0;
-    uint32_t micros0 = 0;
+    struct PendingStamp {
+        uint8_t index;
+        uint32_t rawUs;
+        uint64_t epoch0;
+        uint32_t micros0;
+    };
+    PendingStamp pending[kCap];
+    uint8_t pendingCount = 0;
+    uint32_t drops = 0;
+
     noInterrupts();
-    if (!pending_) {
-        interrupts();
-        return;
+    drops = drops_;
+    drops_ = 0;
+    uint8_t idx = tail_;
+    const uint8_t n = count_;
+    for (uint8_t i = 0; i < n; i++) {
+        if (!ring_[idx].stamped) {
+            pending[pendingCount].index = idx;
+            pending[pendingCount].rawUs = ring_[idx].rawUs;
+            pending[pendingCount].epoch0 = ring_[idx].epoch0;
+            pending[pendingCount].micros0 = ring_[idx].micros0;
+            pendingCount++;
+        }
+        idx = static_cast<uint8_t>((idx + 1) % kCap);
     }
-    // Copy the pair in the same critical section that claims the stamp so a clock
-    // commit cannot replace armEpoch* between the read and the clear.
-    rawUs = pendingRawUs_;
-    pending_ = false;
-    epoch0 = armEpochUs0_;
-    micros0 = armMicros0_;
     interrupts();
 
-    if (!publishEdge_(rawUs, epoch0, micros0)) {
-        return;
+    if (drops > 0) {
+        SerialLog::eventMsgInt("gate_edge_drop", "n", static_cast<int32_t>(drops));
     }
-    // Same post-edge refresh as before (joined path only). Skip it while a newer
-    // ISR stamp still needs the pair that was current when it was latched.
-    snapshotArmIfIdle_();
+
+    for (uint8_t i = 0; i < pendingCount; i++) {
+        const uint64_t edgeRaw =
+            LapTimerClock::epochUsFromRawMicros(pending[i].rawUs, pending[i].epoch0, pending[i].micros0);
+        const uint64_t edgeComp = LapTimerClock::applyDriftToEpochUs(edgeRaw);
+        SerialLog::eventGateEdgeLocal(pending[i].rawUs, edgeRaw, edgeComp);
+        noInterrupts();
+        if (ring_[pending[i].index].rawUs == pending[i].rawUs && !ring_[pending[i].index].stamped) {
+            ring_[pending[i].index].edgeRaw = edgeRaw;
+            ring_[pending[i].index].edgeComp = edgeComp;
+            ring_[pending[i].index].stamped = true;
+        }
+        interrupts();
+    }
+
+    (void)pushOldest_();
 }
 
 } // namespace Photoeye
