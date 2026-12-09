@@ -3,6 +3,8 @@ import {
   applySkidpadGate,
   createIdleLive,
   createSkidpadSession,
+  EMPTY_TIMES,
+  f1TimeTones,
   formatGateWall,
   formatSsUuu,
   gateEdgeTagKey,
@@ -179,5 +181,16 @@ const wall = formatGateWall('2026-12-03 18:20:15.213456')
 if (!wall || wall.date !== '2026-12-03' || wall.hm !== '18:20' || wall.ssMmm !== '15.213') {
   throw new Error(`wall ${JSON.stringify(wall)}`)
 }
+
+const toneRows = [
+  { id: 3, animKey: 0, ...EMPTY_TIMES, right1Ms: 4800 },
+  { id: 2, animKey: 0, ...EMPTY_TIMES, right1Ms: 5200 },
+  { id: 1, animKey: 0, ...EMPTY_TIMES, right1Ms: 5000 }
+]
+const tones = f1TimeTones(toneRows)
+if (tones.get(1)?.right1Ms !== 'green') throw new Error('first record should turn green')
+if (tones.get(2)?.right1Ms !== 'yellow') throw new Error('slower time should be yellow')
+if (tones.get(3)?.right1Ms !== 'purple') throw new Error('new best should be purple')
+if (tones.get(3)?.left1Ms != null) throw new Error('empty split should stay uncolored')
 
 console.log('OK', formatSsUuu(t.avgRightMs), formatSsUuu(t.avgLeftMs))

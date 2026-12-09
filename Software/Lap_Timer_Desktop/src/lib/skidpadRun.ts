@@ -442,6 +442,61 @@ export function gateEdgeMatchesSlave(
   return false
 }
 
+export type F1TimeTone = 'purple' | 'green' | 'yellow'
+
+const F1_TIME_KEYS = ['right1Ms', 'right2Ms', 'left1Ms', 'left2Ms', 'avgRightMs', 'avgLeftMs'] as const
+
+export type F1TimeKey = (typeof F1_TIME_KEYS)[number]
+
+export type F1RowTones = Record<F1TimeKey, F1TimeTone | null>
+
+function blankF1RowTones(): F1RowTones {
+  return {
+    right1Ms: null,
+    right2Ms: null,
+    left1Ms: null,
+    left2Ms: null,
+    avgRightMs: null,
+    avgLeftMs: null
+  }
+}
+
+/**
+ * F1 session colors for Time History. History is newest-first.
+ * Purple is the fastest in that column (ties share it). Green set a best that a later run beat.
+ * Yellow did not improve the best so far. An empty split stays null.
+ */
+export function f1TimeTones(history: SkidpadRunRow[]): Map<number, F1RowTones> {
+  const tones = new Map<number, F1RowTones>()
+  for (const row of history) {
+    tones.set(row.id, blankF1RowTones())
+  }
+  for (const key of F1_TIME_KEYS) {
+    let best = Infinity
+    const ranked: { id: number; ms: number; improved: boolean }[] = []
+    for (let i = history.length - 1; i >= 0; i--) {
+      const row = history[i]
+      const ms = row[key]
+      if (ms == null || !Number.isFinite(ms)) {
+        continue
+      }
+      const improved = ms < best
+      if (improved) {
+        best = ms
+      }
+      ranked.push({ id: row.id, ms, improved })
+    }
+    for (const item of ranked) {
+      const rowTones = tones.get(item.id)
+      if (!rowTones) {
+        continue
+      }
+      rowTones[key] = item.ms === best ? 'purple' : item.improved ? 'green' : 'yellow'
+    }
+  }
+  return tones
+}
+
 /** Format milliseconds as SS.UUU (seconds.milliseconds). Caps display at 99.999. */
 export function formatSsUuu(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) {

@@ -2227,9 +2227,24 @@ button.ghost.active {
 }
 
 .skidpad-history-avg-row td.avg {
-  color: #fb923c;
   font-weight: 600;
+  font-style: italic;
   animation: skidpad-row-in 0.35s ease-out;
+}
+
+.skidpad-time.purple {
+  color: #c084fc;
+  fill: #c084fc;
+}
+
+.skidpad-time.green {
+  color: #30d158;
+  fill: #30d158;
+}
+
+.skidpad-time.yellow {
+  color: #ffd60a;
+  fill: #ffd60a;
 }
 
 @keyframes skidpad-row-in {

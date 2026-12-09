@@ -1,5 +1,5 @@
 import diagramUrl from '@/assets/skidpad-diagram.svg'
-import { formatSsUuu, type SkidpadTimes } from '@/lib/skidpadRun'
+import { formatSsUuu, type F1RowTones, type F1TimeTone, type SkidpadTimes } from '@/lib/skidpadRun'
 
 export type SensorUiState = 'unassigned' | 'assigned' | 'offline'
 
@@ -10,6 +10,8 @@ type Props = {
   sensorState: SensorUiState
   sensorLabel: string
   onSensorClick: () => void
+  /** Set when the run is finished. Live laps stay blue, white, and orange. */
+  tones?: F1RowTones | null
 }
 
 function TimeStack(props: {
@@ -24,33 +26,41 @@ function TimeStack(props: {
   dimTop?: boolean
   dimMid?: boolean
   dimBot?: boolean
+  topTone?: F1TimeTone | null
+  midTone?: F1TimeTone | null
+  botTone?: F1TimeTone | null
 }) {
-  const { x, y, top, mid, bot, topActive, midEmphasis, botActive, dimTop, dimMid, dimBot } = props
+  const { x, y, top, mid, bot, topActive, midEmphasis, botActive, dimTop, dimMid, dimBot, topTone, midTone, botTone } =
+    props
   return (
     <g transform={`translate(${x}, ${y})`} className="skidpad-time-stack">
       <text
         y={-36}
         textAnchor="middle"
-        className={`skidpad-time-sm${topActive ? ' live' : ''}${dimTop ? ' dim' : ''}`}
+        className={`skidpad-time-sm${toneClass(topTone)}${topActive ? ' live' : ''}${dimTop ? ' dim' : ''}`}
       >
         {top}
       </text>
       <text
         y={8}
         textAnchor="middle"
-        className={`skidpad-time-lg${midEmphasis ? ' emphasis' : ''}${dimMid ? ' dim' : ''}`}
+        className={`skidpad-time-lg${toneClass(midTone)}${!midTone && midEmphasis ? ' emphasis' : ''}${dimMid ? ' dim' : ''}`}
       >
         {mid}
       </text>
       <text
         y={52}
         textAnchor="middle"
-        className={`skidpad-time-sm${botActive ? ' live' : ''}${dimBot ? ' dim' : ''}`}
+        className={`skidpad-time-sm${toneClass(botTone)}${botActive ? ' live' : ''}${dimBot ? ' dim' : ''}`}
       >
         {bot}
       </text>
     </g>
   )
+}
+
+function toneClass(tone: F1TimeTone | null | undefined): string {
+  return tone ? ` skidpad-time ${tone}` : ''
 }
 
 export function SkidpadTrackSvg({
@@ -59,7 +69,8 @@ export function SkidpadTrackSvg({
   activeSlot,
   sensorState,
   sensorLabel,
-  onSensorClick
+  onSensorClick,
+  tones
 }: Props) {
   const r1 =
     activeSlot === 'r1' && runningMs != null ? formatSsUuu(runningMs) : formatSsUuu(times.right1Ms)
@@ -122,6 +133,9 @@ export function SkidpadTrackSvg({
         dimTop={times.left1Ms == null && activeSlot !== 'l1'}
         dimMid={times.avgLeftMs == null}
         dimBot={times.left2Ms == null && activeSlot !== 'l2'}
+        topTone={tones?.left1Ms}
+        midTone={tones?.avgLeftMs}
+        botTone={tones?.left2Ms}
       />
       <TimeStack
         x={rightCx}
@@ -132,6 +146,9 @@ export function SkidpadTrackSvg({
         topActive={activeSlot === 'r1'}
         botActive={activeSlot === 'r2'}
         midEmphasis={times.avgRightMs != null}
+        topTone={tones?.right1Ms}
+        midTone={tones?.avgRightMs}
+        botTone={tones?.right2Ms}
         dimTop={times.right1Ms == null && activeSlot !== 'r1'}
         dimMid={times.avgRightMs == null}
         dimBot={times.right2Ms == null && activeSlot !== 'r2'}

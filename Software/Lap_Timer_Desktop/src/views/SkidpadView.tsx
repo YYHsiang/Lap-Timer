@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { SkidpadTrackSvg } from '@/components/SkidpadTrackSvg'
 import {
+  f1TimeTones,
   formatGateWall,
   formatSsUuu,
+  type F1TimeTone,
   gateEdgeTagKey,
   liveRunningMs,
   phaseLabel,
   type SkidpadGateTag,
   type SkidpadLiveState,
-  type SkidpadTagMark
+  type SkidpadTagMark,
+  type SkidpadTimes
 } from '@/lib/skidpadRun'
 import {
   deriveLoraConnected,
@@ -75,6 +78,26 @@ function TagMenu(props: {
       </div>
     </div>
   )
+}
+
+function sameClockTimes(row: SkidpadTimes, times: SkidpadTimes): boolean {
+  return (
+    row.right1Ms === times.right1Ms &&
+    row.right2Ms === times.right2Ms &&
+    row.avgRightMs === times.avgRightMs &&
+    row.left1Ms === times.left1Ms &&
+    row.left2Ms === times.left2Ms &&
+    row.avgLeftMs === times.avgLeftMs
+  )
+}
+
+function timeToneClass(tone: F1TimeTone | null | undefined): string | undefined {
+  return tone ? `skidpad-time ${tone}` : undefined
+}
+
+function avgToneClass(tone: F1TimeTone | null | undefined): string {
+  const toneClass = timeToneClass(tone)
+  return toneClass ? `avg ${toneClass}` : 'avg'
 }
 
 function edgeDeviceLabel(evt: NdjsonEvent): string {
@@ -169,10 +192,6 @@ function RawEdgeList(props: {
     return () => document.removeEventListener('pointerdown', onPointerDown)
   }, [openKey])
 
-  if (rows.length === 0) {
-    return <p className="muted skidpad-raw-empty">No gate edges yet</p>
-  }
-
   return (
     <div className="skidpad-raw">
       <div className="skidpad-raw-head">
@@ -180,7 +199,10 @@ function RawEdgeList(props: {
         <span>tag</span>
         <span />
       </div>
-      <ul className="skidpad-raw-list">
+      {rows.length === 0 ? (
+        <p className="muted skidpad-raw-empty">No gate edges yet</p>
+      ) : (
+        <ul className="skidpad-raw-list">
         {rows.map((row, index) => {
           let span: { runId: number; start: number; end: number } | null = null
           for (const [runId, range] of spans) {
@@ -227,7 +249,8 @@ function RawEdgeList(props: {
             </li>
           )
         })}
-      </ul>
+        </ul>
+      )}
     </div>
   )
 }
@@ -285,6 +308,14 @@ export function SkidpadView() {
 
   const live = session.live
   const history = session.history
+  const tones = useMemo(() => f1TimeTones(history), [history])
+  const clockTones = useMemo(() => {
+    if (live.phase !== 'finished') {
+      return null
+    }
+    const row = history.find((item) => sameClockTimes(item, live.times))
+    return row ? (tones.get(row.id) ?? null) : null
+  }, [history, live.phase, live.times, tones])
   const runningMs = liveRunningMs(live, nowMs)
   const runText =
     !assignedSlave && (live.phase === 'armed' || live.phase === 'idle')
@@ -365,6 +396,7 @@ export function SkidpadView() {
             times={live.times}
             runningMs={runningMs}
             activeSlot={activeSlotFromPhase(live.phase)}
+            tones={clockTones}
             sensorState={sensorState}
             sensorLabel={sensorLabel}
             onSensorClick={() => setAssignOpen(true)}
@@ -418,23 +450,34 @@ export function SkidpadView() {
                       </td>
                     </tr>
                   ) : (
-                    history.flatMap((row) => [
-                      <tr key={`${row.id}-laps-${row.animKey}`} className="skidpad-history-row">
-                        <td rowSpan={2}>{row.id}</td>
-                        <td>{row.right1Ms != null ? formatSsUuu(row.right1Ms) : '—'}</td>
-                        <td>{row.right2Ms != null ? formatSsUuu(row.right2Ms) : '—'}</td>
-                        <td>{row.left1Ms != null ? formatSsUuu(row.left1Ms) : '—'}</td>
-                        <td>{row.left2Ms != null ? formatSsUuu(row.left2Ms) : '—'}</td>
-                      </tr>,
-                      <tr key={`${row.id}-avg-${row.animKey}`} className="skidpad-history-avg-row">
-                        <td colSpan={2} className="avg">
-                          {row.avgRightMs != null ? formatSsUuu(row.avgRightMs) : '—'}
-                        </td>
-                        <td colSpan={2} className="avg">
-                          {row.avgLeftMs != null ? formatSsUuu(row.avgLeftMs) : '—'}
-                        </td>
-                      </tr>
-                    ])
+                    history.flatMap((row) => {
+                      const rowTones = tones.get(row.id)
+                      return [
+                        <tr key={`${row.id}-laps-${row.animKey}`} className="skidpad-history-row">
+                          <td rowSpan={2}>{row.id}</td>
+                          <td className={timeToneClass(rowTones?.right1Ms)}>
+                            {row.right1Ms != null ? formatSsUuu(row.right1Ms) : '—'}
+                          </td>
+                          <td className={timeToneClass(rowTones?.right2Ms)}>
+                            {row.right2Ms != null ? formatSsUuu(row.right2Ms) : '—'}
+                          </td>
+                          <td className={timeToneClass(rowTones?.left1Ms)}>
+                            {row.left1Ms != null ? formatSsUuu(row.left1Ms) : '—'}
+                          </td>
+                          <td className={timeToneClass(rowTones?.left2Ms)}>
+                            {row.left2Ms != null ? formatSsUuu(row.left2Ms) : '—'}
+                          </td>
+                        </tr>,
+                        <tr key={`${row.id}-avg-${row.animKey}`} className="skidpad-history-avg-row">
+                          <td colSpan={2} className={avgToneClass(rowTones?.avgRightMs)}>
+                            {row.avgRightMs != null ? formatSsUuu(row.avgRightMs) : '—'}
+                          </td>
+                          <td colSpan={2} className={avgToneClass(rowTones?.avgLeftMs)}>
+                            {row.avgLeftMs != null ? formatSsUuu(row.avgLeftMs) : '—'}
+                          </td>
+                        </tr>
+                      ]
+                    })
                   )}
                 </tbody>
               </table>
