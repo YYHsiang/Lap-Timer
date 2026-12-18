@@ -302,7 +302,10 @@ export function SkidpadView() {
     [devices]
   )
 
-  const slaveOnline = assignedSlave ? deriveLoraConnected(assignedSlave) : false
+  const linkIntervalMs = useAppStore((s) => s.appSettings.linkCheckIntervalMs)
+  const slaveOnline = assignedSlave
+    ? deriveLoraConnected(assignedSlave, Date.now(), linkIntervalMs)
+    : false
   const sensorState = !assignedSlave ? 'unassigned' : slaveOnline ? 'assigned' : 'offline'
   const sensorLabel = assignedSlave ? shortDeviceCode(assignedSlave.deviceCode) || 'S/F' : 'Assign'
 
@@ -515,7 +518,7 @@ export function SkidpadView() {
                 <li className="muted">No ready slaves — add/join a slave on Devices first.</li>
               ) : (
                 slaves.map((d) => {
-                  const online = deriveLoraConnected(d)
+                  const online = deriveLoraConnected(d, Date.now(), linkIntervalMs)
                   const selected = d.deviceCode === skidpadSettings.startFinishDeviceCode
                   return (
                     <li key={d.deviceCode}>

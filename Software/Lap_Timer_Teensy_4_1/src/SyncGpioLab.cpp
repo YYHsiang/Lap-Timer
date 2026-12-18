@@ -40,9 +40,32 @@ uint64_t edgeEpochFromRaw_(uint32_t rawUs, uint64_t epochUs0, uint32_t micros0) 
     return LapTimerClock::epochUsFromRawMicros(rawUs, epochUs0, micros0);
 }
 
+void isrChange_();
+
 void stopTimer_() {
     timer_.end();
     burstRunning_ = false;
+}
+
+/** Slave: attach the burst IRQ again. Keeps a completed burst for takeSlaveBurst(). */
+void listenAgain_() {
+    if (SettingsStore::isMaster()) {
+        return;
+    }
+    noInterrupts();
+    stampCount_ = 0;
+    lastEdgeMs_ = 0;
+    burstStartMs_ = 0;
+    testEdgePending_ = false;
+    testEdgeUs_ = 0;
+    interrupts();
+    timedOut_ = false;
+    testMode_ = false;
+    testArmMs_ = 0;
+    pinMode(kPin, INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(kPin), isrChange_, CHANGE);
+    armed_ = true;
+    LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
 }
 
 void finishBurstSuccess_() {
@@ -64,7 +87,8 @@ void finishBurstSuccess_() {
     const bool isMaster = SettingsStore::isMaster();
     SerialLog::eventSyncGpioBurstDone(completedCount_, isMaster);
     if (!isMaster) {
-        detachInterrupt(digitalPinToInterrupt(kPin));
+        listenAgain_();
+        return;
     }
     armed_ = false;
 }
@@ -74,14 +98,14 @@ void failTimeout_() {
     timedOut_ = true;
     const bool isMaster = SettingsStore::isMaster();
     SerialLog::eventSyncGpioTimeout(stampCount_, isMaster);
-    if (!isMaster) {
-        detachInterrupt(digitalPinToInterrupt(kPin));
-    } else {
-        digitalWrite(kPin, HIGH);
-        levelHigh_ = true;
-    }
-    armed_ = false;
     completePending_ = false;
+    if (!isMaster) {
+        listenAgain_();
+        return;
+    }
+    digitalWrite(kPin, HIGH);
+    levelHigh_ = true;
+    armed_ = false;
 }
 
 void recordEdgeIsr_(uint32_t tUs) {
@@ -112,7 +136,7 @@ void isrFallingTest_() {
 
 void masterTimerIsr_() {
     levelHigh_ = !levelHigh_;
-    digitalWrite(kPin, levelHigh_ ? HIGH : LOW);
+    digitalWriteFast(kPin, levelHigh_ ? HIGH : LOW);
     recordEdgeIsr_(micros());
     if (stampCount_ >= kEdgeCount) {
         timer_.end();
@@ -149,7 +173,9 @@ void disarmTestSlave_(const char* reason) {
     detachInterrupt(digitalPinToInterrupt(kPin));
     armed_ = false;
     testEdgePending_ = false;
+    testMode_ = false;
     SerialLog::eventSyncGpioDisarmAck(false, reason);
+    listenAgain_();
 }
 
 } // namespace
@@ -161,7 +187,7 @@ void begin() {
         digitalWrite(kPin, HIGH);
         levelHigh_ = true;
     } else {
-        pinMode(kPin, INPUT_PULLUP);
+        listenAgain_();
     }
 }
 
@@ -353,6 +379,18 @@ bool takeSlaveBurst(uint32_t* outStampsUs, uint8_t& outCount, uint64_t* outEpoch
 }
 
 void poll() {
+    // Idle listen only. Anchors frozen at boot (or at the last burst) make
+    // epochUsFromRawMicros drop whole micros() wraps, so a later clock set
+    // turns into a bogus multi-day offset. Do not refresh once an edge is latched.
+    if (!SettingsStore::isMaster() && armed_ && !completePending_) {
+        noInterrupts();
+        const bool idle = stampCount_ == 0 && !testEdgePending_;
+        if (idle) {
+            LapTimerClock::snapshotAnchors(armEpochUs0_, armMicros0_);
+        }
+        interrupts();
+    }
+
     // Test mode: slave logs one falling edge via Serial, then disarms.
     if (testMode_ && !SettingsStore::isMaster() && armed_) {
         if (testEdgePending_) {

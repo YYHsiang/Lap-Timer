@@ -41,7 +41,7 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
-**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Test** is measure-only GPIO metrology ([§5.1.2](#512-test-time-sync)). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.3](#513-wired-time-sync)). **PC** sets the master clock from the desktop local time ([§5.1.5](#515-pc-time-sync)). **RF** time sync was **removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.4](#514-gnss-pps)). Desktop Time sync **multi-selects** slaves for Test/Wired (only selected COM paths are armed). See [§5.1](#51-time-sync).
+**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Test** is measure-only GPIO metrology ([§5.1.2](#512-test-time-sync)). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.3](#513-wired-time-sync)). **PC** sets the master clock from the desktop local time ([§5.1.5](#515-pc-time-sync)). **RF** time sync was **removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.4](#514-gnss-pps)). Desktop Time sync **multi-selects** slaves on Test. Wired selects **one** slave. See [§5.1](#51-time-sync).
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
@@ -363,7 +363,7 @@ Master and ED share a soft wall clock (`LapTimerClock`, µs, fold-on-read). LoRa
 
 The desktop **Test** tab is measure-only lab metrology ([§5.1.2](#512-test-time-sync)). It is the check you run before or after a wired sync.
 
-**Slave selection:** On **Test** and **Wired**, the Slaves list is **multi-select** (click to toggle; selected count in the heading). All connected slaves start selected; disconnects prune the set. Only **selected** slave COM paths are armed and counted toward pulse **Complete** — deselect any USB-open slave that is **not** on the pin-33 bus, or the run stays **partial**. The **PC** tab is [§5.1.5](#515-pc-time-sync).
+**Slave selection:** Test and Wired share one slave card. It lists every slave from the Devices page, including a slave with neither USB nor LoRa. The second line is the COM port when USB is open, and `-` when it is not. Each chip always shows a **USB** capsule and a **LoRa** capsule: colored when that link is up, gray when it is not. The desktop marks LoRa down after three missed LinkCheck periods (`3 × linkCheckIntervalMs`). A later probe marks it up again. Interval `0` does not clear LoRa. On **Test**, the card is **multi-select**. Only selected slaves with an open COM port are armed. On **Wired**, the card is **single-select**: click one slave, the heading names that device, and switching from Test keeps the first of a previous multi-select. A selection with no COM path syncs over LoRa when that link is up. The **PC** tab is [§5.1.5](#515-pc-time-sync).
 
 ### 5.1.1 RF (removed)
 
@@ -376,6 +376,8 @@ The desktop **Test** tab is measure-only lab metrology ([§5.1.2](#512-test-time
 Measure-only lab check on the **Test** tab. It never writes an offset (`applyOffsetUs`) or a drift rate. Repeated pulses sample slave − master Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before or after a wired sync, or while the clocks free-run.
 
 Wired sync ([§5.1.3](#513-wired-time-sync)) applies a **one-time** offset via `applyOffsetUs` and does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so Δ grows slowly over time (typically ppm-scale).
+
+Measuring the drift still needs the slave plugged into the PC. The desktop builds the slope from the slave’s own edge logs (`sync_gpio_edge`) compared with the master. LoRa does not carry those samples, so a slave that is only on the GPIO wire and the radio cannot be measured. Once `sync drift pending` has stored the correction, delivering it with T0 does not need the slave port: a closed port receives it inside the 15-byte `SYNC_TIME`, and an open port receives it in `sync time`.
 
 **Single pulse:** One-click **Send pulse** USB-arms the **selected** slaves and the Master, then fires pin 33 once. Each board logs `sync_gpio_edge` with **`ts_us`** (LapTimerClock at the edge). Slaves emit `sync_gpio_arm_ack` / `sync_gpio_disarm_ack` (`edge` | `timeout` | `master_done`). Slave **3 s edge timeout** after arm (safe with one-button arm+fire). Desktop horizontal stepper: Idle → Arming → Waiting → Complete. Signed duration Δ = slave `ts_us` − master `ts_us`. The Δ table and chart series follow the **selected** set ([§5.1](#51-time-sync)).
 
@@ -427,14 +429,14 @@ CLI split `arm` / `fire` still exists. The Test UI uses the one-button sequence 
 
 ### 5.1.3 Wired time sync
 
-Pin 33 burst, **T0** only, then FPort 3. Each selected slave applies a one-time `applyOffsetUs`. An optional `drift_rate_1000` trims the rate afterward. This does **not** lock the crystal.
+One slave on pin 33 per fire. The operator connects that wire. The desktop does not disarm other boards. GPIO carries the 16 timing edges only. T0 and any pending drift travel together, on serial if that slave’s USB port is open, otherwise on FPort 3. This does **not** lock the crystal.
 
 **Modes:**
 
 | Mode | Behavior |
 |------|----------|
-| **Sync clocks only** | GPIO burst → `SYNC_TIME` **11 bytes** (T0 only) → `applyOffsetUs` on each **selected** slave. Existing drift on SD is left unchanged. |
-| **Drift compensate** | **Measure drift**: clear stale drift on selected slaves → timed sampling (Quick/Precise) with countdown + chart. **Cancel** discards points. When the timer ends, modal **review**: **Apply compensation** (per-selected-slave rate → USB ACK → success) or **Discard**. Use **Sync clocks only** first for offset sync. |
+| **Sync clocks only** | GPIO burst, then T0. USB open: PC sends `sync time <T0_us>` and waits for `sync_commit`. USB closed: slave sends `SYNC_TIME_REQ`, master answers with **11 bytes**. Existing drift on SD is left unchanged. |
+| **Drift compensate** | **Measure drift**: clear stale drift on selected slaves → timed sampling (Quick/Precise) with countdown + chart. **Cancel** discards points. When the timer ends, modal **review**: **Apply compensation** (per-selected-slave rate → USB `sync drift set` ACK → success) or **Discard**. Measuring still needs each slave’s COM port. A rate already stored with `sync drift pending` rides with the next T0. |
 
 **Sampling presets** (drift compensate only). Interval is locked at **3 s**. Chart and RANSAC are the same fit as [§5.1.2](#512-test-time-sync).
 
@@ -449,18 +451,20 @@ Timed presets open a **countdown modal** that embeds the live **DriftChart** (sa
 
 | Cmd | Name | Direction | Payload |
 |-----|------|-----------|---------|
-| `0x03` | SYNC_TIME_REQ | UL | `sync_id` u16 |
+| `0x03` | SYNC_TIME_REQ | UL | `sync_id` u16. Sent only when the slave USB port is closed. A new burst sends **1**, which means “current pending T0”. The slave does not know the master’s new id yet |
 | `0x04` | SYNC_TIME | DL | **11 bytes:** `cmd` \| `sync_id` u16 LE \| `T_master_us` u64 LE. **15 bytes:** above + `drift_rate_1000` i32 LE |
+| `0x05` | SYNC_ACK | UL | After every applied `SYNC_TIME`. **11 bytes:** `cmd` \| `sync_id` u16 LE \| `offset_us` i64 LE. **15 bytes:** above + `drift_rate_1000` i32 LE. One shot. Master logs `sync_ack` with `dev_addr` |
 
-**Console:** `sync pathdelay`, `sync drift` (query), `sync drift pending <rate_1000>` (Master), `sync drift set <rate_1000> [anchor_us]` (Slave), `sync drift clear`, `sync gpio arm|fire|disarm`. Events: `sync_commit` may include `drift_rate_1000` / `drift_anchor_us`; `sync_drift_applied` for USB set/clear/query.
+**USB, port open:** the slave does not send `0x03` or `0x05`. The PC writes `sync time <T0_us> [drift_rate_1000]`. `T0_us` is the master’s raw epoch of edge 0 (`epoch_us` on `sync_gpio_edge` idx 0, same number as `T_master_us`). `drift_rate_1000`, when present, is the correction already stored by `sync drift pending` (apply as-is). The ACK is `sync_commit` (`T_master_us`, `offset_us`, and `drift_rate_1000` when a rate was sent). A rate also emits `sync_drift_applied`. If `sync time` does not arrive within 3 s, the slave drops the stamps and does not fall back to LoRa.
+
+**Console:** `sync pathdelay`, `sync time <T0_us> [drift_rate_1000]` (slave), `sync drift` (query), `sync drift pending <rate_1000>` (Master), `sync drift set <rate_1000> [anchor_us]` (Slave), `sync drift clear`, `sync gpio arm|fire|disarm`. `sync gpio arm` on a slave still works and is not required: the slave listens from boot and re-arms after a burst, timeout, or test edge. Events: `sync_commit` may include `drift_rate_1000` / `drift_anchor_us`; `sync_drift_applied` for USB set/clear/query and for a `sync time` that carried a rate; `sync_ack` for the LoRa `0x05` uplink; `sync_time_tx` includes `dev_addr`.
 
 **Sequence:**
 
-1. Arm Master (OUT) + Slave(s) (CHANGE IRQ) on pin 33; common GND. Desktop **Sync now** (Wired tab): one-button USB arm of **all selected** slaves + Master, then `sync gpio fire` burst; horizontal stepper (Idle → Arming → Waiting → Done); T0 `ts_us` table (one row per selected slave) + signed duration Δ; `sync_commit` when each slave applies the LoRa offset. No path-delay control on the Wired UI (CLI `sync pathdelay` still available).
-2. Master `sync gpio fire`: non-blocking `IntervalTimer` train (immediate first edge, then 10 ms gaps). Watchdog **500 ms** after first edge → `sync_gpio_timeout` if fewer than 16 edges (bad wiring).
-3. Master keeps **only** `T0` (wall epoch µs of edge 0). Implied schedule: `T_i = T0 + i × 10000`.
-4. Slave stores local `S_0…S_15`, sends FPort-3 `SYNC_TIME_REQ` (`0x03`).
-5. Master queues FPort-3 `SYNC_TIME` (`0x04 | sync_id | T0 u64` [, `drift_rate_1000` i32]). Slave applies mean of `(T0 + i×gap − S_i) − path_delay_us`. If the drift field is present, the slave also stores the rate on SD and applies frequency compensation in `LapTimerClock::nowUs()`.
+1. Slave pin 33 is already a CHANGE IRQ (`INPUT_PULLUP`). While it is idle (no edge latched), it refreshes the raw-clock anchors used to turn `micros()` into an epoch. Anchors frozen at boot, or across a later `time set` / `applyOffsetUs`, make `S_i` short by whole `micros()` wraps (about 71.6 min each) and the applied offset then jumps by that gap. Master `sync gpio fire`: non-blocking `IntervalTimer` train (`digitalWriteFast`, immediate first edge, then 10 ms gaps). Watchdog **500 ms** after first edge → `sync_gpio_timeout` if fewer than 16 edges (bad wiring).
+2. Master keeps `T0` (raw wall epoch µs of edge 0) and draws a new `sync_id` (`(millis() ^ micros())` masked to 16 bits, never 0). Implied schedule: `T_i = T0 + i × 10000`. Pending drift is kept until the next burst replaces T0. It is not cleared after the first downlink. LinkCheck keeps piggybacking that pending `SYNC_TIME`.
+3. **USB open:** desktop waits for the master’s idx-0 `epoch_us` and the slave’s `sync_gpio_burst_done`, then sends `sync time`. Slave applies the mean of `(T0 + i×gap − S_i) − path_delay_us` and ACKs with `sync_commit`. A stored COM path whose port is closed is not this path.
+4. **USB closed:** slave sends FPort-3 `SYNC_TIME_REQ` (`0x03`) with `sync_id` **1** when the radio is free. The master queues `SYNC_TIME` (`0x04`) when a T0 is pending and the request id is that pending id, **0**, or **1**. Payload is 11 bytes, or 15 bytes when `sync drift pending` is set. The downlink carries the real `sync_id` and `T_master_us`. The slave applies the same mean, then rejects a later copy of the id it just applied so a piggybacked repeat is not paired with the next burst. It sends one unconfirmed `0x05` ACK. A missed ACK does not undo the offset or the rate. The desktop marks the run complete when that `sync_ack` `dev_addr` matches the selected slave. The Wired Δ for a closed port is `−offset_us` from that ACK. The slave raw stamp is shown only when its COM port is open.
 
 Constants are fixed in firmware (`SyncGpioLab::kPulses` / `kGapUs`); not sent over the air.
 
@@ -470,24 +474,26 @@ Constants are fixed in firmware (`SyncGpioLab::kPulses` / `kGapUs`); not sent ov
 sequenceDiagram
   participant UI as Desktop
   participant M as Master
-  participant S as SelectedSlaves
+  participant S as Slave
 
-  loop each selected slave
-    UI->>S: sync gpio arm
-    S-->>UI: sync_gpio_arm slave
-  end
-  UI->>M: sync gpio arm
-  M-->>UI: sync_gpio_arm master
+  Note over S: Pin 33 CHANGE IRQ from boot
   UI->>M: sync gpio fire
-  M-->>UI: sync_gpio_fire burst
-  M->>S: pin33 8-pulse burst
-  M-->>UI: sync_gpio_edge T0 idx0
-  S-->>UI: sync_gpio_edge T0 idx0
-  M-->>UI: sync_gpio_burst_done
-  S-->>UI: sync_gpio_burst_done
-  S->>M: SYNC_TIME_REQ FPort3
-  M->>S: SYNC_TIME T0
-  S-->>UI: sync_commit offset_us
+  M->>S: pin33 16 edges at 10 ms
+  alt Slave USB open
+    M-->>UI: edge 0 epoch_us
+    S-->>UI: sync_gpio_burst_done
+    UI->>S: sync time T0 plus drift when pending
+    S-->>UI: sync_commit ACK
+  else Slave USB closed
+    S->>M: SYNC_TIME_REQ sync_id 1
+    alt drift pending
+      M->>S: SYNC_TIME 15 bytes
+    else T0 only
+      M->>S: SYNC_TIME 11 bytes
+    end
+    S->>M: FPort3 0x05 ACK
+    M-->>UI: sync_ack dev_addr
+  end
 ```
 
 ### 5.1.4 GNSS PPS
@@ -541,7 +547,7 @@ sequenceDiagram
   S->>M: next probe piggybacks those fields
 ```
 
-Loss counting is **desktop-side** from `seq` gaps (`lost += seq - lastSeq - 1`). ED does not uplink a loss counter.
+Loss counting is **desktop-side** from `seq` gaps (`lost += seq - lastSeq - 1`). ED does not uplink a loss counter. The desktop also clears that slave’s LoRa status when no `link_probe_ul` arrives for three LinkCheck periods. The slave stays in the Time Sync roster.
 
 ### 5.2.2 FPort 2 probe payload (8 bytes, little-endian)
 
@@ -763,7 +769,7 @@ Example, 243 characters, with a 10-digit `t_us` and `initialized` true:
 | `radio_init` / init attempt events | both | SX1262 bring-up (boot, auto-retry, or after `radio_spi_lost`) |
 | `radio_auto_retry` / `radio_init_stopped` | both | Init retry cadence when `radioOk` is false |
 | `help` | both | Command list |
-| `sync_*` | both | Time sync: `sync_time_ready` / `sync_time_tx` / `sync_time_req`, `sync_commit`, `sync_gpio_*`, `sync_gpio_timeout`, `sync_drift_*`, … |
+| `sync_*` | both | Time sync: `sync_time_ready` / `sync_time_tx` (`dev_addr`) / `sync_time_req`, `sync_commit`, `sync_ack` (FPort 3 `0x05`), `sync_gpio_*` (`epoch_us` on indexed edges), `sync_gpio_timeout`, `sync_drift_*`, … |
 
 Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates route to slaves by `dev_eui` (preferred) then `dev_addr`, with a single-slave fallback (slave USB not required). `dev_eui` enables Master-only attribution after re-join when DevAddr changes.
 
@@ -827,12 +833,13 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | Device layout | Master card left column; slave cards right grid |
 | Device card RSSI/SNR | Master card: GW UL `rssi`/`snr` from `link_probe_ul`; slave card: ED piggyback `ed_rssi`/`ed_snr` only |
 | Device detail RSSI/SNR | Master: GW UL line; slave: single ED line + `lost` + `seq`; hint when probes seen but ED metrics still pending Ans |
-| `probeLost` / `lastProbeSeq` | Seq-gap accounting on slave `link_probe_ul` |
+| `probeLost` / `lastProbeSeq` | Seq-gap accounting on slave `link_probe_ul`. A new `dev_eui` creates a slave row whose code is the last 8 hex characters of the DevEUI |
+| LoRa connected | Slave LoRa drops after three missed LinkCheck periods. The desktop judges this. The slave stays on the Time Sync card |
 | **LinkCheck 5s** (slave only) | `lw linkcheck 5000` on selected slave serial |
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
-| **Time Sync** view | **Test** ([§5.1.2](#512-test-time-sync)) \| **Wired** ([§5.1.3](#513-wired-time-sync)) \| **PC** ([§5.1.5](#515-pc-time-sync)): Master chip (device code + COM) on every tab; **Sync from PC** spinner, then **Synced** or **Failed**, ACK `ts_us` and Δ; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync only** / **Sync + drift** (countdown modal + plot) |
+| **Time Sync** view | **Test** ([§5.1.2](#512-test-time-sync)) \| **Wired** ([§5.1.3](#513-wired-time-sync)) \| **PC** ([§5.1.5](#515-pc-time-sync)): Master chip on every tab (COM port or `-`, USB capsule only, gray when the port is closed). Test and Wired share every Devices-page slave. Each chip shows the COM port or `-`, and USB and LoRa capsules that turn gray when that link is down. Test multi-selects. Wired selects one. **Sync from PC** spinner, then **Synced** or **Failed**, ACK `ts_us` and Δ; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync clocks only** / **Drift compensate**. Closed-port Wired sync completes on `sync_ack`; Δ is `−offset_us` |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 | **Skidpad** view | Cone figure-eight; live `SS.UUU`; **Time History** \| **Raw data**. Listens with no Start button. See [§8.2](#82-skidpad) |
 
@@ -1030,3 +1037,8 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-06 | §8.2 none clears that chip. The raw row stays. An empty run stays in Time History. On the open run the clock and the next tag follow the tags that remain, and putting L2 back on the earlier edge makes the later edge the next start |
 | 2026-12-09 | §8.2 Time History uses F1 colors per column: purple fastest, green a beaten best, yellow no improvement. Average numbers are semibold italic. Raw data shows the `#` and `tag` header with no gate edges. When the run is Finished, the figure-eight clocks use those same colors |
 | 2026-12-09 | §5.3 / §8.2 explain the two debounces. Firmware drops bounce before the uplink. The desktop gap only skips the tag, and the edge stays logged |
+| 2026-12-10 | §5.1.3 Wired sync is one slave. USB open: PC `sync time` and `sync_commit`. USB closed: FPort 3 `SYNC_TIME` then `0x05` ACK. Drift measurement still needs the slave COM port |
+| 2026-12-10 | §5.1.3 LoRa request uses `sync_id` 1 for the master’s current T0. Slave ignores a repeat of the id it just applied. Idle GPIO listen refreshes edge anchors so the offset is not the gap since boot |
+| 2026-12-10 | Test and Wired share the slave card. LoRa slaves come from `link_probe_ul`. Three missed LinkCheck periods clear LoRa on the desktop |
+| 2026-12-10 | Time Sync lists every Devices-page slave. Each chip shows the COM port or `-`, and USB and LoRa capsules that are gray when that link is down |
+| 2026-12-10 | Time Sync master chip shows the COM port or `-` and a USB capsule. No LoRa capsule |

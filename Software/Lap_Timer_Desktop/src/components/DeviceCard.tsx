@@ -3,7 +3,8 @@ import type { Device } from '@/store/appStore'
 import {
   deriveLoraConnected,
   deriveSerialConnected,
-  displayDeviceTitle
+  displayDeviceTitle,
+  useAppStore
 } from '@/store/appStore'
 
 const FLASH_FRESH_MS = 900
@@ -18,8 +19,9 @@ type Props = {
 
 export function DeviceCard({ device, connectedPaths, selected, onClick }: Props) {
   const cardRef = useRef<HTMLDivElement>(null)
+  const linkIntervalMs = useAppStore((s) => s.appSettings.linkCheckIntervalMs)
   const serialOn = deriveSerialConnected(device, connectedPaths)
-  const loraOn = deriveLoraConnected(device)
+  const loraOn = deriveLoraConnected(device, Date.now(), linkIntervalMs)
   const statusClass =
     device.status === 'error'
       ? ' error'

@@ -74,7 +74,8 @@ class SerialLog {
     static void eventSyncGpioDisarmAck(bool isMaster, const char* reason);
     static void eventSyncGpioTimeout(uint8_t edgesGot, bool isMaster);
     static void eventSyncGpioBurstDone(uint8_t edges, bool isMaster);
-    static void eventSyncTimeTx(uint16_t syncId, uint64_t tMasterUs);
+    static void eventSyncTimeTx(uint32_t devAddr, uint16_t syncId, uint64_t tMasterUs);
+    static void eventSyncAck(uint32_t devAddr, uint16_t syncId, int64_t offsetUs, bool hasDrift, int32_t driftRate1000);
     static void eventSyncCommit(uint16_t syncId, uint32_t tUs, uint64_t tMasterUs, uint64_t tEdUs, int64_t offsetUs,
                                 uint32_t pathDelayUs, bool hasDrift = false, int32_t driftRate1000 = 0,
                                 uint64_t driftAnchorUs = 0);

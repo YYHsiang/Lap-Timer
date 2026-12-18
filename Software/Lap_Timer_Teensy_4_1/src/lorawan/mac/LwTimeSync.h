@@ -18,6 +18,7 @@ namespace LwTimeSync {
 constexpr uint8_t kFPort = 3;
 constexpr uint8_t kCmdSyncTimeReq = 0x03;
 constexpr uint8_t kCmdSyncTime = 0x04;
+constexpr uint8_t kCmdSyncAck = 0x05;
 
 void begin();
 void poll();
@@ -41,6 +42,12 @@ void onMasterSyncUplink(LwNetworkServer& ns, uint32_t devAddr, const uint8_t* pa
 
 /** ED: handle FPort-3 downlink (SYNC_TIME). */
 void onEdSyncDownlink(LwEndDevice& ed, const uint8_t* payload, size_t len);
+
+/**
+ * Slave USB: apply T0 from `sync time`. drift_rate_1000 is the correction already
+ * stored by `sync drift pending` (apply as-is). Returns false if no burst is waiting.
+ */
+bool applySerialTime(uint64_t t0Us, bool hasDrift, int32_t driftRate1000);
 
 /** Master poll helper: consume GPIO T0. */
 void pollMaster(LwNetworkServer& ns, LwPhy& phy);

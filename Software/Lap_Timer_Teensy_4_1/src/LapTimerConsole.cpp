@@ -473,6 +473,36 @@ void LapTimerConsole::trySync_(char* args) {
         LwTimeSync::setPathDelayUs(static_cast<uint32_t>(us));
         return;
     }
+    if (lineStartsWith_(args, "time")) {
+        args = skipSpaces_(args + 4);
+        if (*args == '\0') {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        char* end = nullptr;
+        uint64_t t0 = strtoull(args, &end, 10);
+        if (end == args) {
+            SerialLog::eventSerialUnknown();
+            return;
+        }
+        args = skipSpaces_(end);
+        bool hasDrift = false;
+        int32_t rate1000 = 0;
+        if (*args != '\0') {
+            char* driftEnd = nullptr;
+            long rate = strtol(args, &driftEnd, 10);
+            if (driftEnd == args) {
+                SerialLog::eventSerialUnknown();
+                return;
+            }
+            hasDrift = true;
+            rate1000 = static_cast<int32_t>(rate);
+        }
+        if (!LwTimeSync::applySerialTime(t0, hasDrift, rate1000)) {
+            SerialLog::eventMsg("sync_time", "no_burst");
+        }
+        return;
+    }
     if (lineStartsWith_(args, "drift")) {
         args = skipSpaces_(args + 5);
         if (lineStartsWith_(args, "pending")) {

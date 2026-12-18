@@ -7,14 +7,21 @@ import {
   formatDriftRate1000,
   slopeToRate1000
 } from '@/lib/driftFitStats'
-import { deltaTsUs, deltaUsNumber } from '@/lib/lapTimerTime'
+import { deltaTsUs, deltaUsNumber, formatDurationUs } from '@/lib/lapTimerTime'
 import {
   buildPcTimeSet,
   exchangeTimeCommand,
   formatAckDelta,
   formatPcClock
 } from '@/lib/pcTimeSync'
-import { useAppStore, type NdjsonEvent } from '@/store/appStore'
+import {
+  deriveLoraConnected,
+  deriveSerialConnected,
+  isSyntheticDeviceCode,
+  useAppStore,
+  type Device,
+  type NdjsonEvent
+} from '@/store/appStore'
 
 function num(evt: NdjsonEvent, key: string): number | undefined {
   const v = evt[key]
@@ -24,6 +31,18 @@ function num(evt: NdjsonEvent, key: string): number | undefined {
 function str(evt: NdjsonEvent, key: string): string | undefined {
   const v = evt[key]
   return typeof v === 'string' ? v : undefined
+}
+
+function slaveLinkPills(
+  device: Device,
+  connectedPaths: string[],
+  now: number,
+  intervalMs: number
+): { usb: boolean; lora: boolean } {
+  return {
+    usb: deriveSerialConnected(device, connectedPaths),
+    lora: deriveLoraConnected(device, now, intervalMs)
+  }
 }
 
 type TsDomain = 'raw' | 'compensated'
@@ -51,6 +70,36 @@ function findEdgeTsUs(
     }
   }
   return undefined
+}
+
+function findSlaveSyncAck(slice: NdjsonEvent[], devAddr: number | undefined): NdjsonEvent | undefined {
+  if (devAddr == null) {
+    return undefined
+  }
+  for (let i = slice.length - 1; i >= 0; i--) {
+    const e = slice[i]
+    if (str(e, 'evt') === 'sync_ack' && num(e, 'dev_addr') === devAddr) {
+      return e
+    }
+  }
+  return undefined
+}
+
+function wiredSlavesSettled(slice: NdjsonEvent[], slaves: Device[], connectedPaths: string[]): boolean {
+  if (slaves.length === 0) {
+    return true
+  }
+  return slaves.every((d) => {
+    const com = d.comPath
+    const portOpen = Boolean(com && connectedPaths.includes(com))
+    if (portOpen && com) {
+      return Boolean(
+        findEdgeTsUs(slice, 'slave', { comPath: com, idx: 0 }) ??
+          findEdgeTsUs(slice, 'slave', { comPath: com })
+      )
+    }
+    return findSlaveSyncAck(slice, d.devAddr) != null
+  })
 }
 
 function findEdgeTsDomain(
@@ -142,12 +191,25 @@ async function runWiredTestPulse(masterPath: string, slavePaths: string[]) {
   await window.lapTimer.serial.writeLine(masterPath, 'sync gpio fire once')
 }
 
-async function runWiredBurstSync(masterPath: string, slavePaths: string[]) {
-  for (const path of slavePaths) {
-    await window.lapTimer.serial.writeLine(path, 'sync gpio arm')
-  }
-  await window.lapTimer.serial.writeLine(masterPath, 'sync gpio arm')
+async function runWiredBurstSync(masterPath: string) {
   await window.lapTimer.serial.writeLine(masterPath, 'sync gpio fire')
+}
+
+function masterPendingDrift(events: NdjsonEvent[], masterPath: string): number | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]
+    if (str(e, 'comPath') !== masterPath) {
+      continue
+    }
+    const evt = str(e, 'evt')
+    if (evt === 'sync_drift_applied' && e.valid === false) {
+      return undefined
+    }
+    if (evt === 'sync_drift_pending') {
+      return num(e, 'rate_1000')
+    }
+  }
+  return undefined
 }
 
 type SyncMethod = 'wired' | 'test' | 'pc'
@@ -252,11 +314,16 @@ export function TimeSyncView() {
       ? masterDevice.comPath
       : undefined
 
+  const linkIntervalMs = useAppStore((s) => s.appSettings.linkCheckIntervalMs)
+  const [linkNow, setLinkNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setLinkNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [])
+
   const connectedSlaves = useMemo(() => {
-    return devices.filter(
-      (d) => d.role === 'slave' && d.comPath && connectedPaths.includes(d.comPath)
-    )
-  }, [devices, connectedPaths])
+    return devices.filter((d) => d.role === 'slave' && !isSyntheticDeviceCode(d.deviceCode))
+  }, [devices])
 
   const [method, setMethod] = useState<SyncMethod>('test')
   const [pcNow, setPcNow] = useState(() => new Date())
@@ -284,7 +351,7 @@ export function TimeSyncView() {
   const wiredDriftActiveRef = useRef(false)
   const methodRef = useRef(method)
   const wiredModeRef = useRef(wiredMode)
-  /** Multi-select for Test/Wired. */
+  /** Test is multi-select. Wired keeps a single slave card. */
   const [selectedSlaveCodes, setSelectedSlaveCodes] = useState<string[]>([])
   const [pulsePhase, setPulsePhase] = useState<PulsePhase>('idle')
   const [testEpoch, setTestEpoch] = useState(0)
@@ -312,21 +379,28 @@ export function TimeSyncView() {
   const prevPulsePhaseRef = useRef<PulsePhase>('idle')
   const onSendPulseRef = useRef<() => Promise<void>>(async () => {})
 
-  // Keep selection in sync with live COM slaves; default to all when empty.
+  // Test and Wired share this roster. Test defaults to all. Wired keeps one.
   useEffect(() => {
     setSelectedSlaveCodes((prev) => {
       const live = connectedSlaves.map((d) => d.deviceCode)
       const liveSet = new Set(live)
       const pruned = prev.filter((c) => liveSet.has(c))
+      const cap = (codes: string[]) =>
+        method === 'wired' && codes.length > 1 ? codes.slice(0, 1) : codes
       if (pruned.length > 0) {
-        if (pruned.length === prev.length && pruned.every((c, i) => c === prev[i])) {
+        const next = cap(pruned)
+        if (next.length === prev.length && next.every((c, i) => c === prev[i])) {
           return prev
         }
-        return pruned
+        return next
       }
-      return live
+      const fallback = method === 'wired' ? live.slice(0, 1) : live
+      if (fallback.length === prev.length && fallback.every((c, i) => c === prev[i])) {
+        return prev
+      }
+      return fallback
     })
-  }, [connectedSlaves])
+  }, [connectedSlaves, method])
 
   const selectedSlaves = useMemo(() => {
     const set = new Set(selectedSlaveCodes)
@@ -338,14 +412,20 @@ export function TimeSyncView() {
     [selectedSlaves]
   )
 
-  const toggleSlaveSelection = useCallback((code: string) => {
-    setSelectedSlaveCodes((prev) => {
-      if (prev.includes(code)) {
-        return prev.filter((c) => c !== code)
-      }
-      return [...prev, code]
-    })
-  }, [])
+  const toggleSlaveSelection = useCallback(
+    (code: string) => {
+      setSelectedSlaveCodes((prev) => {
+        if (method === 'wired') {
+          return [code]
+        }
+        if (prev.includes(code)) {
+          return prev.filter((c) => c !== code)
+        }
+        return [...prev, code]
+      })
+    },
+    [method]
+  )
 
   const samplingDurationMs = useMemo(
     () => (samplingPreset === 'quick' ? 180000 : preciseMinutes * 60000),
@@ -658,8 +738,13 @@ export function TimeSyncView() {
       const slaveTsDomain = com
         ? findEdgeTsDomain(slice, 'slave', { comPath: com, domain: 'raw' })
         : undefined
+      const ackOffset = num(findSlaveSyncAck(slice, d.devAddr) ?? {}, 'offset_us')
       const delta =
-        masterTsUs && slaveTsUs ? (deltaTsUs(slaveTsUs, masterTsUs) ?? '—') : '—'
+        masterTsUs && slaveTsUs
+          ? (deltaTsUs(slaveTsUs, masterTsUs) ?? '—')
+          : ackOffset != null
+            ? formatDurationUs(BigInt(Math.trunc(-ackOffset)))
+            : '—'
       return {
         deviceCode: d.deviceCode,
         comPath: com,
@@ -726,15 +811,26 @@ export function TimeSyncView() {
     const droppedSince = eventsDroppedTotal - wiredRunStartDroppedRef.current
     const start = Math.max(0, wiredRunStartRef.current - droppedSince)
     const pathSet = new Set(selectedSlavePaths)
+    const slaveAddrs = new Set(
+      selectedSlaves.map((d) => d.devAddr).filter((a): a is number => a != null)
+    )
     for (let i = events.length - 1; i >= start; i--) {
       const e = events[i]
-      if (str(e, 'evt') !== 'sync_commit') continue
+      const evt = str(e, 'evt')
+      if (evt === 'sync_ack') {
+        const addr = num(e, 'dev_addr')
+        if (addr != null && slaveAddrs.has(addr)) {
+          return e
+        }
+        continue
+      }
+      if (evt !== 'sync_commit') continue
       const com = str(e, 'comPath')
       if (pathSet.size > 0 && com && !pathSet.has(com)) continue
       return e
     }
     return undefined
-  }, [events, wiredEpoch, selectedSlavePaths, eventsDroppedTotal])
+  }, [events, wiredEpoch, selectedSlavePaths, selectedSlaves, eventsDroppedTotal])
 
   useEffect(() => {
     if (pulsePhase !== 'arming' && pulsePhase !== 'waiting') {
@@ -983,7 +1079,7 @@ export function TimeSyncView() {
   }, [events, comPathToDeviceCode])
 
   const onWiredSyncNow = useCallback(async () => {
-    if (!masterPath || selectedSlavePaths.length === 0) {
+    if (!masterPath) {
       return
     }
     wiredRunStartRef.current = events.length
@@ -1000,18 +1096,39 @@ export function TimeSyncView() {
       setWiredPhase((p) => (p === 'arming' ? 'waiting' : p))
       wiredArmCapTimerRef.current = null
     }, 500)
-    await runWiredBurstSync(masterPath, selectedSlavePaths)
+    const slavePath = selectedSlavePaths[0]
+    const slavePortOpen = Boolean(slavePath && connectedPaths.includes(slavePath))
+    await runWiredBurstSync(masterPath)
     wiredFireAtRef.current = Date.now()
-    for (const path of selectedSlavePaths) {
-      await waitForSlaveEvent(
-        path,
-        watchStart,
-        watchDropped,
-        8000,
-        (e) => str(e, 'evt') === 'sync_commit'
-      )
+    if (!slavePath || !slavePortOpen) {
+      return
     }
-  }, [masterPath, selectedSlavePaths, events.length, eventsDroppedTotal])
+    const masterEdge = await waitForSlaveEvent(masterPath, watchStart, watchDropped, 8000, (e) => {
+      return (
+        str(e, 'evt') === 'sync_gpio_edge' &&
+        str(e, 'role') === 'master' &&
+        num(e, 'idx') === 0 &&
+        Boolean(str(e, 'epoch_us'))
+      )
+    })
+    const epoch = masterEdge ? str(masterEdge, 'epoch_us') : undefined
+    if (!epoch) {
+      return
+    }
+    await waitForSlaveEvent(slavePath, watchStart, watchDropped, 8000, (e) => {
+      return str(e, 'evt') === 'sync_gpio_burst_done' && str(e, 'role') === 'slave'
+    })
+    const drift = masterPendingDrift(useAppStore.getState().events, masterPath)
+    const cmd = drift == null ? `sync time ${epoch}` : `sync time ${epoch} ${drift}`
+    await window.lapTimer.serial.writeLine(slavePath, cmd)
+    await waitForSlaveEvent(
+      slavePath,
+      watchStart,
+      watchDropped,
+      8000,
+      (e) => str(e, 'evt') === 'sync_commit'
+    )
+  }, [masterPath, selectedSlavePaths, connectedPaths, events.length, eventsDroppedTotal])
 
   const onWiredSyncWithDrift = useCallback(async () => {
     if (!masterPath || selectedSlavePaths.length === 0 || selectedSlaves.length === 0) {
@@ -1161,14 +1278,7 @@ export function TimeSyncView() {
     if (!masterT0) {
       masterT0 = findEdgeTsUs(slice, 'master')
     }
-    const allSlavesHaveT0 =
-      selectedSlavePaths.length > 0 &&
-      selectedSlavePaths.every((path) => {
-        return Boolean(
-          findEdgeTsUs(slice, 'slave', { comPath: path, idx: 0 }) ??
-            findEdgeTsUs(slice, 'slave', { comPath: path })
-        )
-      })
+    const allSlavesHaveT0 = wiredSlavesSettled(slice, selectedSlaves, connectedPaths)
 
     if (hasTimeout) {
       // Slave timeout is common when wiring is bad; don't report "master missing" if T0 arrived.
@@ -1199,7 +1309,7 @@ export function TimeSyncView() {
         settlePulsePhase(setWiredPhase, !masterT0 ? 'error' : 'partial')
       }
     }
-  }, [events, wiredPhase, expectedWiredPaths, selectedSlavePaths, masterPath, eventsDroppedTotal])
+  }, [events, wiredPhase, expectedWiredPaths, selectedSlavePaths, selectedSlaves, connectedPaths, masterPath, eventsDroppedTotal])
 
   useEffect(() => {
     if (wiredPhase !== 'waiting') {
@@ -1220,21 +1330,14 @@ export function TimeSyncView() {
       if (!masterT0) {
         masterT0 = findEdgeTsUs(slice, 'master')
       }
-      const allSlavesHaveT0 =
-        selectedSlavePaths.length > 0 &&
-        selectedSlavePaths.every((path) => {
-          return Boolean(
-            findEdgeTsUs(slice, 'slave', { comPath: path, idx: 0 }) ??
-              findEdgeTsUs(slice, 'slave', { comPath: path })
-          )
-        })
+      const allSlavesHaveT0 = wiredSlavesSettled(slice, selectedSlaves, connectedPaths)
       if (masterT0 && allSlavesHaveT0) {
         return
       }
       settlePulsePhase(setWiredPhase, !masterT0 ? 'error' : 'partial')
     }, 250)
     return () => window.clearInterval(id)
-  }, [wiredPhase, events, selectedSlavePaths, eventsDroppedTotal])
+  }, [wiredPhase, events, selectedSlaves, connectedPaths, eventsDroppedTotal])
 
   const onSendPulse = useCallback(async () => {
     if (!masterPath || expectedSlavePaths.length === 0) {
@@ -1383,17 +1486,20 @@ export function TimeSyncView() {
         <div className="time-sync-chrome-main">
         <h2>Time sync</h2>
         <h3>Master</h3>
-        {masterDevice && masterPath ? (
+        {masterDevice ? (
           <ul className="time-sync-slave-list">
             <li>
               <div className="time-sync-slave time-sync-master-chip">
                 <span className="time-sync-slave-code">{masterDevice.deviceCode}</span>
-                <span className="time-sync-slave-meta">{masterPath}</span>
+                <span className="time-sync-slave-meta">{masterPath ?? '-'}</span>
+                <span className="status-pills time-sync-link-pills">
+                  <span className={`status-pill ${masterPath ? 'serial' : 'offline'}`}>USB</span>
+                </span>
               </div>
             </li>
           </ul>
         ) : (
-          <p className="muted">No connected master</p>
+          <p className="muted">No master</p>
         )}
 
         <div className="time-sync-capsule" role="tablist" aria-label="Sync method">
@@ -1431,14 +1537,21 @@ export function TimeSyncView() {
 
         {method !== 'pc' ? (
           <>
-        <p className="muted">Click slaves to multi-select for Test/Wired.</p>
-        <h3>Slaves {selectedSlaves.length > 0 ? `(${selectedSlaves.length} selected)` : ''}</h3>
+        <p className="muted">
+          {method === 'wired' ? 'Select one slave.' : 'Click slaves to multi-select for Test.'}
+        </p>
+        <h3>
+          {method === 'wired'
+            ? `Slave${selectedSlaves[0] ? ` ${selectedSlaves[0].deviceCode}` : ''}`
+            : `Slaves${selectedSlaves.length > 0 ? ` (${selectedSlaves.length} selected)` : ''}`}
+        </h3>
         {connectedSlaves.length === 0 ? (
-          <p className="muted">No connected slaves</p>
+          <p className="muted">No slaves</p>
         ) : (
           <ul className="time-sync-slave-list">
             {connectedSlaves.map((d) => {
               const selected = selectedSlaveCodes.includes(d.deviceCode)
+              const links = slaveLinkPills(d, connectedPaths, linkNow, linkIntervalMs)
               return (
                 <li key={d.deviceCode}>
                   <button
@@ -1446,10 +1559,14 @@ export function TimeSyncView() {
                     className={`time-sync-slave${selected ? ' selected' : ''}`}
                     aria-pressed={selected}
                     onClick={() => toggleSlaveSelection(d.deviceCode)}
-                    title={d.comPath}
+                    title={links.usb ? d.comPath : '-'}
                   >
                     <span className="time-sync-slave-code">{d.deviceCode}</span>
-                    <span className="time-sync-slave-meta">{d.comPath}</span>
+                    <span className="time-sync-slave-meta">{links.usb ? d.comPath : '-'}</span>
+                    <span className="status-pills time-sync-link-pills">
+                      <span className={`status-pill ${links.usb ? 'serial' : 'offline'}`}>USB</span>
+                      <span className={`status-pill ${links.lora ? 'lora' : 'offline'}`}>LoRa</span>
+                    </span>
                   </button>
                 </li>
               )
@@ -1703,7 +1820,7 @@ export function TimeSyncView() {
                 <button
                   type="button"
                   className={`primary time-sync-pulse-btn${wiredBusy ? ' is-busy' : ''}${wiredPhase === 'complete' ? ' is-done' : ''}`}
-                  disabled={!masterPath || selectedSlavePaths.length === 0 || wiredBusy}
+                  disabled={!masterPath || wiredBusy}
                   onClick={() => void onWiredSyncNow()}
                 >
                   Sync now
@@ -1802,7 +1919,7 @@ export function TimeSyncView() {
 
           {wiredMode === 'sync_only' && wiredCommit ? (
             <p className="muted time-sync-stamp-note">
-              Last sync_commit
+              Last {str(wiredCommit, 'evt') === 'sync_ack' ? 'sync_ack' : 'sync_commit'}
               {num(wiredCommit, 'drift_rate_1000') != null
                 ? ` drift_rate_1000=${num(wiredCommit, 'drift_rate_1000')}`
                 : ''}

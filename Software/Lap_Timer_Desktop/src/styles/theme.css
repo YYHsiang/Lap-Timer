@@ -1267,7 +1267,7 @@ button.ghost.active {
 
 .time-sync-slave {
   width: auto;
-  max-width: 11rem;
+  max-width: 16rem;
   text-align: left;
   display: flex;
   flex-direction: column;
@@ -1331,6 +1331,17 @@ button.ghost.active {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+
+.time-sync-link-pills {
+  margin-top: 2px;
+  gap: 4px;
+}
+
+.time-sync-link-pills .status-pill {
+  padding: 1px 6px;
+  font-size: 0.62rem;
+  letter-spacing: 0.03em;
 }
 
 .time-sync-delta-table {

@@ -92,11 +92,38 @@ export function normalizeAutoJoin(v: unknown): 0 | 1 {
   return 1
 }
 
-export function deriveLoraConnected(d: Device, now = Date.now()): boolean {
+/** Last 8 hex chars of a DevEUI. That is the board `device_code`. */
+export function deviceCodeFromDevEui(devEui: string): string | undefined {
+  const hex = devEui.replace(/[^0-9a-fA-F]/g, '')
+  if (hex.length < 8) {
+    return undefined
+  }
+  return hex.slice(-8).toLowerCase()
+}
+
+export function sameDeviceCode(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase()
+}
+
+/**
+ * Master: heard on the radio within 30 s.
+ * Slave: heard within three LinkCheck periods. Interval 0 means probes are off, so silence does not clear LoRa.
+ */
+export function deriveLoraConnected(
+  d: Device,
+  now = Date.now(),
+  intervalMs = 5000
+): boolean {
   if (d.lastSeenLoraMs == null) {
     return false
   }
-  return now - d.lastSeenLoraMs < STALE_MS
+  if (d.role !== 'slave') {
+    return now - d.lastSeenLoraMs < STALE_MS
+  }
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
+    return d.loraConnected
+  }
+  return now - d.lastSeenLoraMs < intervalMs * 3
 }
 
 export function deriveSerialConnected(d: Device, connectedPaths: string[]): boolean {
@@ -174,6 +201,8 @@ type AppState = {
   removeDevice: (deviceCode: string) => void
   removeDevicesByComPath: (comPath: string) => void
   ingestEvent: (evt: NdjsonEvent) => void
+  /** Recompute slave LoRa from the last probe and the LinkCheck period. */
+  tickLoraLinks: () => void
   loadEventLogPath: () => Promise<void>
   persistDevices: () => Promise<void>
   loadDevices: () => Promise<void>
@@ -487,6 +516,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ devices, selectedDeviceCode, masterDeviceCode })
   },
 
+  tickLoraLinks: () => {
+    const interval = get().appSettings.linkCheckIntervalMs
+    const now = Date.now()
+    let changed = false
+    const devices = get().devices.map((device) => {
+      if (device.role !== 'slave' || device.lastSeenLoraMs == null) {
+        return device
+      }
+      const on = deriveLoraConnected(device, now, interval)
+      if (device.loraConnected === on) {
+        return device
+      }
+      changed = true
+      return { ...device, loraConnected: on }
+    })
+    if (changed) {
+      set({ devices })
+    }
+  },
+
   ingestEvent: (evt) => {
     const evtNameEarly = strField(evt, 'evt')
     // Polled diagnostic — keep out of event log / activity flash, but update device card fields.
@@ -704,23 +753,47 @@ export const useAppStore = create<AppState>((set, get) => ({
           ...activityFields('lora', now)
         })
       }
-      const readySlaves = get().devices.filter(
-        (d) => d.role === 'slave' && d.status === 'ready' && !isSyntheticDeviceCode(d.deviceCode)
+      const knownSlaves = get().devices.filter(
+        (d) => d.role === 'slave' && !isSyntheticDeviceCode(d.deviceCode)
       )
+      const codeFromEui = probeDevEui ? deviceCodeFromDevEui(probeDevEui) : undefined
       let targetSlave =
         probeDevEui != null
-          ? readySlaves.find((d) => {
+          ? knownSlaves.find((d) => {
               const eui = (d.devEui ?? d.uid64)?.toUpperCase()
               return eui != null && eui === probeDevEui
             })
           : undefined
       if (!targetSlave && probeDevAddr != null) {
-        targetSlave = readySlaves.find((d) => d.devAddr === probeDevAddr)
+        targetSlave = knownSlaves.find((d) => d.devAddr === probeDevAddr)
       }
-      if (!targetSlave && readySlaves.length === 1) {
-        targetSlave = readySlaves[0]
+      if (!targetSlave && codeFromEui) {
+        targetSlave = knownSlaves.find((d) => sameDeviceCode(d.deviceCode, codeFromEui))
       }
-      if (targetSlave) {
+      if (!targetSlave && !probeDevEui && knownSlaves.length === 1) {
+        targetSlave = knownSlaves[0]
+      }
+      if (!targetSlave && probeDevEui && codeFromEui) {
+        get().upsertDevice({
+          deviceCode: codeFromEui,
+          role: 'slave',
+          status: 'ready',
+          initialized: true,
+          devEui: probeDevEui,
+          uid64: probeDevEui,
+          devAddr: probeDevAddr,
+          loraConnected: true,
+          lastSeenLoraMs: now,
+          lastEvt: evtName,
+          lastTs: ts,
+          lastEdRssi: edRssi,
+          lastEdSnr: edSnr,
+          lastProbeSeq: seq,
+          probeLost: 0,
+          joined: true,
+          ...activityFields('lora', now)
+        })
+      } else if (targetSlave) {
         const slavePatch: Partial<Device> & { deviceCode: string } = {
           deviceCode: targetSlave.deviceCode,
           lastSeenLoraMs: now,

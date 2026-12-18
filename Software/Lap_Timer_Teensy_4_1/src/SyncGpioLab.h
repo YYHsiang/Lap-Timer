@@ -6,6 +6,7 @@
 /**
  * Wired GPIO lab (pin 33).
  * Burst: 8 pulses → 16 R+F edges @ 10 ms (Phase A sync).
+ * A slave listens from begin() and re-arms after each burst, timeout, or test edge.
  * Test: single falling edge; Serial log only (no SYNC_TIME piggyback).
  */
 namespace SyncGpioLab {

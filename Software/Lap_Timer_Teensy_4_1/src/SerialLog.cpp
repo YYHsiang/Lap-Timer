@@ -423,6 +423,11 @@ void SerialLog::eventSyncGpioEdgeIdx(uint32_t tUs, uint8_t idx, bool isMaster, u
     if (edgeEpochRawUs > 0 && LapTimerClock::formatEpochUs(edgeEpochRawUs, tsBuf, sizeof(tsBuf))) {
         doc["ts_us_raw"] = tsBuf;
     }
+    if (edgeEpochRawUs > 0) {
+        char epochBuf[24];
+        snprintf(epochBuf, sizeof(epochBuf), "%llu", static_cast<unsigned long long>(edgeEpochRawUs));
+        doc["epoch_us"] = epochBuf;
+    }
     const uint64_t comp = edgeEpochCompUs > 0 ? edgeEpochCompUs : edgeEpochRawUs;
     if (comp > 0 && LapTimerClock::formatEpochUs(comp, tsBuf, sizeof(tsBuf))) {
         doc["ts_us"] = tsBuf;
@@ -473,13 +478,28 @@ void SerialLog::eventSyncGpioBurstDone(uint8_t edges, bool isMaster) {
     emitDoc(doc);
 }
 
-void SerialLog::eventSyncTimeTx(uint16_t syncId, uint64_t tMasterUs) {
+void SerialLog::eventSyncTimeTx(uint32_t devAddr, uint16_t syncId, uint64_t tMasterUs) {
     JsonDocument doc;
     doc["v"] = kSchemaVersion;
     doc["evt"] = "sync_time_tx";
     appendTs(doc);
+    doc["dev_addr"] = devAddr;
     doc["sync_id"] = syncId;
     doc["T_master_us"] = static_cast<unsigned long long>(tMasterUs);
+    emitDoc(doc);
+}
+
+void SerialLog::eventSyncAck(uint32_t devAddr, uint16_t syncId, int64_t offsetUs, bool hasDrift, int32_t driftRate1000) {
+    JsonDocument doc;
+    doc["v"] = kSchemaVersion;
+    doc["evt"] = "sync_ack";
+    appendTs(doc);
+    doc["dev_addr"] = devAddr;
+    doc["sync_id"] = syncId;
+    doc["offset_us"] = static_cast<long long>(offsetUs);
+    if (hasDrift) {
+        doc["drift_rate_1000"] = driftRate1000;
+    }
     emitDoc(doc);
 }
 
@@ -533,6 +553,7 @@ void SerialLog::eventHelp() {
     cmds.add("lw provision otaa <deveui16hex>");
     cmds.add("time | time set Y M D h m s [us] (master only)");
     cmds.add("sync pathdelay [us]");
+    cmds.add("sync time <T0_us> [drift_rate_1000] (slave; T0 raw epoch, drift is pending correction)");
     cmds.add("sync drift | sync drift pending <measured_slope_1000> | sync drift set <measured_slope_1000> | sync drift clear");
     cmds.add("(drift pending/set: host sends Δ(slave-master) µs/s×1000; board stores correction=-slope)");
     cmds.add("sync gpio arm [test] | sync gpio fire [once] | sync gpio disarm");

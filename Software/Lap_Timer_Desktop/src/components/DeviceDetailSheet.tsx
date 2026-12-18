@@ -5,7 +5,8 @@ import {
   deriveSerialConnected,
   displayDeviceTitle,
   formatDeviceCodeForDisplay,
-  isSyntheticDeviceCode
+  isSyntheticDeviceCode,
+  useAppStore
 } from '@/store/appStore'
 import { queryStatus, type BoardStatus } from '@/lib/serialQuery'
 
@@ -268,8 +269,9 @@ export function DeviceDetailSheet({
   commandsEnabled,
   linkCheckEnabled = commandsEnabled
 }: Props) {
+  const linkIntervalMs = useAppStore((s) => s.appSettings.linkCheckIntervalMs)
   const serialOn = deriveSerialConnected(device, connectedPaths)
-  const loraOn = deriveLoraConnected(device)
+  const loraOn = deriveLoraConnected(device, Date.now(), linkIntervalMs)
   const isSlave = device.role === 'slave'
   const isMaster = device.role === 'master'
   const [boardStatus, setBoardStatus] = useState<BoardStatus | null>(null)

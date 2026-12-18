@@ -21,6 +21,7 @@ export function AppShell() {
   const loadAppSettings = useAppStore((s) => s.loadAppSettings)
   const upsertDevice = useAppStore((s) => s.upsertDevice)
   const persistDevices = useAppStore((s) => s.persistDevices)
+  const tickLoraLinks = useAppStore((s) => s.tickLoraLinks)
 
   const [ports, setPorts] = useState<
     { path: string; serialNumber?: string; manufacturer?: string }[]
@@ -46,6 +47,11 @@ export function AppShell() {
       unsubStatus()
     }
   }, [ingestEvent, loadDevices, loadAppSettings, setPortStatus])
+
+  useEffect(() => {
+    const id = window.setInterval(() => tickLoraLinks(), 1000)
+    return () => window.clearInterval(id)
+  }, [tickLoraLinks])
 
   const connectMaster = async () => {
     if (!pickPort) {

@@ -6,6 +6,7 @@
 #include "../phy/LwPhy.h"
 #include "LapTimerClock.h"
 #include "SerialLog.h"
+#include "SettingsStore.h"
 #include "SyncGpioLab.h"
 
 #include <Arduino.h>
@@ -22,7 +23,17 @@ uint32_t pathDelayUs_ = 0;
 bool edAwaitTime_ = false;
 bool edNeedTimeReq_ = false;
 bool edWiredAwait_ = false;
+bool edSerialWait_ = false;
+uint32_t edSerialWaitMs_ = 0;
+bool edNeedAck_ = false;
+uint16_t edAckSyncId_ = 0;
+int64_t edAckOffsetUs_ = 0;
+bool edAckHasDrift_ = false;
+int32_t edAckDrift1000_ = 0;
+
+constexpr uint32_t kSerialWaitMs = 3000;
 uint16_t edExpectSyncId_ = 0;
+bool edAcceptNewId_ = false;
 uint64_t edWiredEpochUs_[SyncGpioLab::kEdgeCount]{};
 uint8_t edWiredStampCount_ = 0;
 
@@ -55,6 +66,10 @@ void writeI32Le_(uint8_t* p, int32_t v) {
     writeU32Le_(p, static_cast<uint32_t>(v));
 }
 
+void writeI64Le_(uint8_t* p, int64_t v) {
+    writeU64Le_(p, static_cast<uint64_t>(v));
+}
+
 uint16_t readU16Le_(const uint8_t* p) {
     return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
 }
@@ -74,6 +89,10 @@ uint64_t readU64Le_(const uint8_t* p) {
         v |= (static_cast<uint64_t>(p[i]) << (8 * i));
     }
     return v;
+}
+
+int64_t readI64Le_(const uint8_t* p) {
+    return static_cast<int64_t>(readU64Le_(p));
 }
 
 uint16_t nextSyncId_() {
@@ -111,7 +130,7 @@ bool queueSyncTimeDl_(LwNetworkServer& ns, uint32_t devAddr) {
     size_t len = 0;
     buildSyncTimePayload_(payload, len, pendingSyncId_, pendingTMasterUs_);
     if (ns.queueDownlink(devAddr, payload, len, kFPort, false) == LwMac::Status::Ok) {
-        SerialLog::eventSyncTimeTx(pendingSyncId_, pendingTMasterUs_);
+        SerialLog::eventSyncTimeTx(devAddr, pendingSyncId_, pendingTMasterUs_);
         return true;
     }
     return false;
@@ -135,9 +154,9 @@ void applyDriftAfterOffset_(bool hasDriftField, int32_t rate1000) {
     LapTimerClock::setDriftCompensation(rate1000, epoch0, true);
 }
 
-void applyWiredOffset_(uint16_t id, uint64_t t0Master, bool hasDriftField, int32_t rate1000) {
+bool applyWiredOffset_(uint16_t id, uint64_t t0Master, bool hasDriftField, int32_t rate1000, int64_t& outOffset) {
     if (edWiredStampCount_ == 0) {
-        return;
+        return false;
     }
 
     int64_t sum = 0;
@@ -157,8 +176,15 @@ void applyWiredOffset_(uint16_t id, uint64_t t0Master, bool hasDriftField, int32
 
     SerialLog::eventSyncCommit(id, 0, t0Master, edWiredEpochUs_[0], offset, pathDelayUs_,
                                hasDriftField, LapTimerClock::driftRate1000(), LapTimerClock::driftAnchorEpochUs());
+    if (hasDriftField) {
+        SerialLog::eventSyncDriftApplied(LapTimerClock::driftRate1000(), LapTimerClock::driftAnchorEpochUs(),
+                                         LapTimerClock::driftCompensationValid());
+    }
+    outOffset = offset;
     edWiredStampCount_ = 0;
     edWiredAwait_ = false;
+    edSerialWait_ = false;
+    return true;
 }
 
 void consumeGpioMaster_() {
@@ -184,9 +210,20 @@ void consumeGpioSlave_() {
     }
     edWiredAwait_ = true;
     edAwaitTime_ = true;
-    edNeedTimeReq_ = true;
-    if (edExpectSyncId_ == 0) {
-        edExpectSyncId_ = 1; // accept Master's pending SYNC_TIME
+    if (Serial.dtr()) {
+        edNeedTimeReq_ = false;
+        edAcceptNewId_ = false;
+        edSerialWait_ = true;
+        edSerialWaitMs_ = millis();
+    } else {
+        edSerialWait_ = false;
+        edNeedTimeReq_ = true;
+        // Ask for the master's current pending id. Keep the last applied id so a
+        // piggybacked copy of that old SYNC_TIME is not applied to this burst.
+        edAcceptNewId_ = true;
+        if (edExpectSyncId_ == 0) {
+            edExpectSyncId_ = 1;
+        }
     }
     SerialLog::eventMsg("sync_gpio_await_time", "");
 }
@@ -202,7 +239,10 @@ void begin() {
     edAwaitTime_ = false;
     edNeedTimeReq_ = false;
     edWiredAwait_ = false;
+    edSerialWait_ = false;
+    edNeedAck_ = false;
     edExpectSyncId_ = 0;
+    edAcceptNewId_ = false;
     edWiredStampCount_ = 0;
 }
 
@@ -243,6 +283,15 @@ void onMasterSyncUplink(LwNetworkServer& ns, uint32_t devAddr, const uint8_t* pa
         if (pendingTMasterValid_ && (id == pendingSyncId_ || id == 0 || id == 1)) {
             (void)queueSyncTimeDl_(ns, devAddr);
         }
+        return;
+    }
+
+    if (payload[0] == kCmdSyncAck && len >= 11) {
+        uint16_t id = readU16Le_(payload + 1);
+        int64_t offsetUs = readI64Le_(payload + 3);
+        bool hasDrift = len >= 15;
+        int32_t rate1000 = hasDrift ? readI32Le_(payload + 11) : 0;
+        SerialLog::eventSyncAck(devAddr, id, offsetUs, hasDrift, rate1000);
     }
 }
 
@@ -257,17 +306,46 @@ void onEdSyncDownlink(LwEndDevice& ed, const uint8_t* payload, size_t len) {
         uint64_t tMaster = readU64Le_(payload + 3);
         bool hasDrift = len >= 15;
         int32_t rate1000 = hasDrift ? readI32Le_(payload + 11) : 0;
-        if (!edAwaitTime_ || !edWiredAwait_) {
+        if (!edAwaitTime_ || !edWiredAwait_ || edSerialWait_) {
             return;
         }
-        if (id != edExpectSyncId_ && edExpectSyncId_ != 1 && id != 0) {
+        if (edAcceptNewId_) {
+            if (edExpectSyncId_ != 0 && edExpectSyncId_ != 1 && id == edExpectSyncId_) {
+                return;
+            }
+        } else if (id != edExpectSyncId_ && edExpectSyncId_ != 1 && id != 0) {
             return;
         }
-        applyWiredOffset_(id, tMaster, hasDrift, rate1000);
+        int64_t offset = 0;
+        if (!applyWiredOffset_(id, tMaster, hasDrift, rate1000, offset)) {
+            return;
+        }
         edAwaitTime_ = false;
         edNeedTimeReq_ = false;
+        edAcceptNewId_ = false;
         edExpectSyncId_ = id;
+        edNeedAck_ = true;
+        edAckSyncId_ = id;
+        edAckOffsetUs_ = offset;
+        edAckHasDrift_ = hasDrift;
+        edAckDrift1000_ = hasDrift ? LapTimerClock::driftRate1000() : 0;
     }
+}
+
+bool applySerialTime(uint64_t t0Us, bool hasDrift, int32_t driftRate1000) {
+    if (SettingsStore::isMaster() || !edWiredAwait_ || edWiredStampCount_ == 0) {
+        return false;
+    }
+    int64_t offset = 0;
+    if (!applyWiredOffset_(0, t0Us, hasDrift, driftRate1000, offset)) {
+        return false;
+    }
+    edAwaitTime_ = false;
+    edNeedTimeReq_ = false;
+    edAcceptNewId_ = false;
+    edNeedAck_ = false;
+    (void)offset;
+    return true;
 }
 
 void pollMaster(LwNetworkServer& ns, LwPhy& phy) {
@@ -280,14 +358,42 @@ void pollEd(LwEndDevice& ed, LwPhy& phy) {
     (void)phy;
     consumeGpioSlave_();
 
-    // SYNC_TIME_REQ after wired burst
+    if (edSerialWait_ && edWiredAwait_ &&
+        static_cast<int32_t>(millis() - edSerialWaitMs_) >= static_cast<int32_t>(kSerialWaitMs)) {
+        edSerialWait_ = false;
+        edWiredAwait_ = false;
+        edAwaitTime_ = false;
+        edNeedTimeReq_ = false;
+        edAcceptNewId_ = false;
+        edWiredStampCount_ = 0;
+        SerialLog::eventMsg("sync_time_timeout", "");
+    }
+
+    // SYNC_TIME_REQ after wired burst when the USB host does not have the port open.
     if (edNeedTimeReq_ && edAwaitTime_ && ed.isJoined() && !ed.isRadioBusy()) {
         uint8_t payload[3];
         payload[0] = kCmdSyncTimeReq;
-        writeU16Le_(payload + 1, edExpectSyncId_);
+        writeU16Le_(payload + 1, edAcceptNewId_ ? static_cast<uint16_t>(1) : edExpectSyncId_);
         if (ed.sendUplink(payload, 3, kFPort, false) == LwMac::Status::Ok) {
             edNeedTimeReq_ = false;
             SerialLog::eventMsg("sync_time_req", "");
+        }
+    }
+
+    // One ACK uplink after a LoRa SYNC_TIME apply. Retry only while the radio is busy.
+    if (edNeedAck_ && ed.isJoined() && !ed.isRadioBusy()) {
+        uint8_t payload[15];
+        payload[0] = kCmdSyncAck;
+        writeU16Le_(payload + 1, edAckSyncId_);
+        writeI64Le_(payload + 3, edAckOffsetUs_);
+        size_t len = 11;
+        if (edAckHasDrift_) {
+            writeI32Le_(payload + 11, edAckDrift1000_);
+            len = 15;
+        }
+        if (ed.sendUplink(payload, len, kFPort, false) == LwMac::Status::Ok) {
+            edNeedAck_ = false;
+            SerialLog::eventMsg("sync_ack_tx", "");
         }
     }
 }
