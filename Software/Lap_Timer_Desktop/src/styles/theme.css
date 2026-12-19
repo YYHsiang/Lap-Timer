@@ -2314,6 +2314,397 @@ button.ghost.active {
   background: var(--accent-danger);
 }
 
+.autox-view .skidpad-diagram-pane {
+  position: relative;
+}
+
+.autox-track {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  display: block;
+  margin: 0 auto;
+  touch-action: none;
+}
+
+.autox-track-outer,
+.autox-track-inner {
+  fill: none;
+  stroke: #f4f4f5;
+  stroke-width: 3;
+}
+
+.autox-chevron {
+  fill: none;
+  stroke: #ffffff;
+  stroke-opacity: 0.55;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.autox-pin {
+  cursor: pointer;
+}
+
+.autox-leader {
+  stroke-width: 2;
+}
+
+.autox-pin.ok .autox-leader,
+.autox-pin.ok .autox-pin-dot,
+.autox-pin.ok .autox-sf-pill {
+  stroke: #22c55e;
+}
+
+.autox-pin.need .autox-leader,
+.autox-pin.need .autox-pin-dot,
+.autox-pin.need .autox-sf-pill {
+  stroke: #fbbf24;
+}
+
+.autox-pin-dot,
+.autox-sf-pill {
+  fill: #121212;
+  stroke-width: 2.5;
+}
+
+.autox-pin-label {
+  fill: #f4f4f5;
+  font-size: 15px;
+  font-weight: 600;
+  font-family: Inter, "Segoe UI", sans-serif;
+}
+
+.autox-pin-code {
+  font-size: 11px;
+  font-family: var(--mono);
+}
+
+.autox-pin.ok .autox-pin-code {
+  fill: #22c55e;
+}
+
+.autox-pin.need .autox-pin-code {
+  fill: #fbbf24;
+}
+
+.autox-add {
+  cursor: pointer;
+}
+
+.autox-add-dot {
+  fill: #121212;
+  stroke: #a1a1aa;
+  stroke-width: 2;
+  stroke-dasharray: 3 3;
+}
+
+.autox-add.hover .autox-add-dot {
+  fill: #3b82f6;
+  stroke: #3b82f6;
+  stroke-dasharray: none;
+}
+
+.autox-add-plus {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.autox-add-tip rect {
+  fill: #262626;
+  stroke: #3a3a3a;
+}
+
+.autox-add-tip text {
+  fill: #f4f4f5;
+  font-size: 12px;
+  font-family: Inter, "Segoe UI", sans-serif;
+}
+
+.autox-section-label {
+  font-size: 13px;
+  font-weight: 600;
+  font-family: Inter, "Segoe UI", sans-serif;
+}
+
+.autox-section-time {
+  font-size: 16px;
+  font-weight: 600;
+  font-family: "Cascadia Mono", var(--mono);
+}
+
+.autox-section-time.done {
+  fill: #22c55e;
+}
+
+.autox-section-time.live {
+  fill: #3b82f6;
+}
+
+.autox-section-time.wait {
+  fill: rgba(161, 161, 170, 0.6);
+}
+
+.autox-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #a1a1aa;
+}
+
+.autox-stepper.locked {
+  opacity: 0.4;
+}
+
+.autox-stepper-box {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid #333;
+  border-radius: 10px;
+  background: #121212;
+}
+
+.autox-stepper-box button {
+  background: #262626;
+  color: #f4f4f5;
+  padding: 4px 9px;
+  font-size: 16px;
+  font-weight: 600;
+  border-radius: 8px;
+}
+
+.autox-stepper-box button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.autox-stepper-box strong {
+  min-width: 1.5rem;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 15px;
+}
+
+.autox-locked {
+  font-size: 12px;
+}
+
+.autox-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+  padding: 0.25rem 0.5rem 0.5rem;
+}
+
+.autox-hint {
+  margin: 0;
+  color: #a1a1aa;
+  font-size: 13px;
+  text-align: center;
+}
+
+.autox-gates {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+}
+
+.autox-gates > span {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.autox-gates > span.ok {
+  color: #22c55e;
+}
+
+.autox-gates > span.need {
+  color: #fbbf24;
+}
+
+.autox-gate-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 6px 10px;
+  background: #1a1a1a;
+  color: #f4f4f5;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.autox-gate-chip.ok {
+  border: 1px solid rgba(34, 197, 94, 0.55);
+}
+
+.autox-gate-chip.need {
+  border: 1px solid rgba(251, 191, 36, 0.55);
+}
+
+.autox-gate-chip:disabled {
+  cursor: default;
+}
+
+.autox-gate-chip .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fbbf24;
+}
+
+.autox-gate-chip.ok .dot {
+  background: #22c55e;
+}
+
+.autox-gate-chip .code {
+  font-family: var(--mono);
+  color: #fbbf24;
+}
+
+.autox-gate-chip.ok .code {
+  color: #22c55e;
+}
+
+.autox-controls {
+  justify-content: center;
+  padding-top: 0;
+}
+
+.autox-view button.primary:disabled {
+  background: rgba(59, 130, 246, 0.3);
+  color: rgba(255, 255, 255, 0.55);
+  cursor: not-allowed;
+}
+
+.autox-edit {
+  border: 1px solid #3a3a3a;
+  color: #fff;
+  padding: 14px 24px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.autox-reason {
+  margin: 0;
+  color: #fbbf24;
+  font-size: 13px;
+}
+
+.autox-popover {
+  position: absolute;
+  z-index: 4;
+  width: 268px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #1a1a1a;
+  border: 1px solid #333;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+.autox-popover h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.autox-popover > p {
+  margin: 0;
+  color: #a1a1aa;
+  font-size: 12px;
+}
+
+.autox-popover ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.autox-popover li button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #121212;
+  color: #f4f4f5;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.autox-popover li button.selected {
+  background: #1e293b;
+  outline: 1.5px solid #3b82f6;
+}
+
+.autox-popover li button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.autox-popover .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6b7280;
+  flex-shrink: 0;
+}
+
+.autox-popover .dot.ok {
+  background: #22c55e;
+}
+
+.autox-popover .dot.off {
+  background: #ef4444;
+}
+
+.autox-popover .code {
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.autox-popover .ok {
+  color: #22c55e;
+  font-size: 12px;
+}
+
+.autox-popover .muted {
+  color: #a1a1aa;
+  font-size: 12px;
+}
+
+.autox-popover-rule {
+  height: 1px;
+  background: #333;
+}
+
+.autox-remove {
+  align-self: flex-start;
+  background: transparent;
+  color: #ef4444;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.skidpad-slave-chip:disabled {
+  opacity: 0.45;
+}
+
 .skidpad-slave-chip .muted {
   margin-left: auto;
   color: var(--text-muted);

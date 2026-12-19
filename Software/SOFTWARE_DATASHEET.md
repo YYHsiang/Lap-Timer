@@ -605,11 +605,11 @@ Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or d
 | Probe interval / lost | `SettingsStore::linkCheckIntervalMs()` / `linkLostMs()` |
 | Operating channel | `SettingsStore::ulChannel()`; Master listen / LinkADR mask bit |
 
-### 5.3 Photoeye / gate edge (Skidpad)
+### 5.3 Photoeye / gate edge (Skidpad, AutoX)
 
 Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **300 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink. One photoeye per slave.
 
-The 300 ms gap is for mechanical contact bounce, and for not sending an uplink for each bounce. A hit inside it is dropped in the IRQ, so it is never stamped, logged, or uplinked. The desktop Skidpad page has a separate, longer gap that only decides the lap tag ([§8.2](#82-skidpad)).
+The 300 ms gap is for mechanical contact bounce, and for not sending an uplink for each bounce. A hit inside it is dropped in the IRQ, so it is never stamped, logged, or uplinked. The desktop Skidpad and AutoX pages each have a separate, longer gap that only decides the lap tag ([§8.2](#82-skidpad), [§8.3](#83-autox)).
 
 The IRQ keeps up to **16** edges. Each slot stores the raw `micros()` stamp and the clock anchors copied at the edge. `poll()` converts a slot once, writes `gate_edge_local` (USB and SD), and pushes one FPort-1 uplink when the end device is joined and `Ready`. Edges that arrive during TX or the Class A windows stay in the ring and go out on later `Ready` periods, about one edge every 2 s at the default 1 s `RECEIVE_DELAY1`. A 17th edge in one burst is dropped and counted in `gate_edge_drop`.
 
@@ -636,13 +636,13 @@ Each queued edge is sent only when the slave is joined and the end-device state 
 | 1…8 | `ts_us` u64 LE | Compensated wall epoch µs |
 | 9…16 | `ts_us_raw` u64 LE | Raw epoch µs (pre-drift) |
 
-Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain: "compensated"`). The slave writes `gate_edge_local` to USB and SD when the edge is stamped, including while an uplink is still in flight. Desktop **Skidpad** listens for `gate_edge`, tags the five used for a lap (`start`, `R1`, `R2`, `L1`, `L2`), and lists every `gate_edge` on Raw data ([§8.2](#82-skidpad)).
+Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain: "compensated"`). That line’s `device_code` is the master. The slave writes `gate_edge_local` to USB and SD when the edge is stamped, including while an uplink is still in flight. Desktop **Skidpad** listens for `gate_edge`, tags the five used for a lap (`start`, `R1`, `R2`, `L1`, `L2`), and lists every `gate_edge` on Raw data ([§8.2](#82-skidpad)). Desktop **AutoX** uses the same `gate_edge` lines for the lap loop ([§8.3](#83-autox)).
 
 | Piece | Location |
 |-------|----------|
 | IRQ / debounce / UL | `src/Photoeye.*` |
 | Master Serial | `SerialLog::eventGateEdge` / `LwNetworkServer::handleDataUp_` |
-| Desktop | `SkidpadView`, `src/lib/skidpadRun.ts` |
+| Desktop | `SkidpadView`, `src/lib/skidpadRun.ts`, `AutoxView`, `src/lib/autoxRun.ts` |
 
 ---
 
@@ -842,6 +842,7 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Time Sync** view | **Test** ([§5.1.2](#512-test-time-sync)) \| **Wired** ([§5.1.3](#513-wired-time-sync)) \| **PC** ([§5.1.5](#515-pc-time-sync)): Master chip on every tab (COM port or `-`, USB capsule only, gray when the port is closed). Test and Wired share every Devices-page slave. Each chip shows the COM port or `-`, and USB and LoRa capsules that turn gray when that link is down. Test multi-selects. Wired selects one. **Sync from PC** spinner, then **Synced** or **Failed**, ACK `ts_us` and Δ; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync clocks only** / **Drift compensate**. Closed-port Wired sync completes on `sync_ack`; Δ is `−offset_us` |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
 | **Skidpad** view | Cone figure-eight; live `SS.UUU`; **Time History** \| **Raw data**. Listens with no Start button. See [§8.2](#82-skidpad) |
+| **AutoX** view | Stadium lap with colored sections; **Edit course** unlocks assign and section changes; **Done** locks the course and it listens with no Start button; **Time History** \| **Raw data**. See [§8.3](#83-autox) |
 
 ### 8.1 Network settings (`appSettings.json`)
 
@@ -950,6 +951,25 @@ flowchart TD
 | Ingest | `noteSkidpadGate` in `src/store/appStore.ts` |
 | Diagram | `src/assets/skidpad-diagram.svg`, `src/components/SkidpadTrackSvg.tsx` |
 
+### 8.3 AutoX
+
+The page opens as one section: a stadium lap with a checkered start/finish on the bottom straight. Each section is a colored band with arrows in the lap direction. While the course is being edited, every section shows a `+` at its midpoint, up to 8 sections. A click splits that section, and every node moves to equal arc length, so N nodes make N+1 sections. The new gate can stay unassigned until a photoeye is picked. The Sections stepper adds or removes a section the same way. Direction is clockwise from start/finish. Section 1 is the left half when there is one node.
+
+A pin is green when its photoeye is a ready slave and amber when it still needs one. While the course is being edited, click a pin or a gate chip under the map to open the assign popover. Slaves already used by another gate stay listed as in use. A node pin can also be removed from that popover while the course is being edited.
+
+**Done** locks the course and starts listening. It stays disabled until start/finish and every node has a unique ready slave, and the line under the controls says which gate still needs a photoeye. After Done, the first accepted start/finish hit opens the lap. **Edit course** unlocks the lap and clears the open stopwatch. History and raw edges stay. A saved course whose gates are already assigned opens locked and listening. An incomplete course opens in edit mode. During a lap, a finished section turns green with its time, the current section is blue with a live time, and a section not yet reached stays dim.
+
+Debounce is per slave, default 500 ms, saved in `autoxSettings.json` with the node count and each gate’s device. A hit counts only when it is the next gate and the gap on that slave is greater than the debounce. Any other hit stays on Raw data. The start/finish hit closes the lap and starts the next one.
+
+The right pane is the same **Time History** | **Raw data** layout as Skidpad. History keeps 24 laps. Columns are `#`, one section per split, and Total. Raw tags are `S/F` plus one number per node. Each raw card shows the slave that hit, taken from that edge’s DevEUI. The master `device_code` on the uplink is not shown.
+
+| Piece | Location |
+|-------|----------|
+| View | `src/views/AutoxView.tsx` |
+| Run, tags, debounce | `src/lib/autoxRun.ts` |
+| Ingest | `noteAutoxGate` in `src/store/appStore.ts` |
+| Diagram | `src/components/AutoxTrackSvg.tsx` |
+
 ---
 
 ## 9. Future functions
@@ -1042,3 +1062,4 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-10 | Test and Wired share the slave card. LoRa slaves come from `link_probe_ul`. Three missed LinkCheck periods clear LoRa on the desktop |
 | 2026-12-10 | Time Sync lists every Devices-page slave. Each chip shows the COM port or `-`, and USB and LoRa capsules that are gray when that link is down |
 | 2026-12-10 | Time Sync master chip shows the COM port or `-` and a USB capsule. No LoRa capsule |
+| 2026-12-19 | §8.3 AutoX: stadium lap, section `+` and Sections stepper while editing, pin assign, Done locks and listens, Edit course unlocks. Raw cards show the slave from the edge DevEUI |

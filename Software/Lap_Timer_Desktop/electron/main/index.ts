@@ -7,6 +7,10 @@ import {
   DEFAULT_SKIDPAD_DEBOUNCE_MS,
   normalizeSkidpadDebounceMs
 } from '../../src/lib/skidpadRun'
+import {
+  normalizeAutoxSettings,
+  type AutoxSettings
+} from '../../src/lib/autoxRun'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -183,6 +187,30 @@ function saveSkidpadSettingsFile(settings: SkidpadSettings): void {
     mkdirSync(dir, { recursive: true })
   }
   writeFileSync(skidpadSettingsPath(), JSON.stringify(settings, null, 2), 'utf8')
+}
+
+function autoxSettingsPath(): string {
+  return join(app.getPath('userData'), 'autoxSettings.json')
+}
+
+function loadAutoxSettingsFile(): AutoxSettings {
+  const p = autoxSettingsPath()
+  if (!existsSync(p)) {
+    return normalizeAutoxSettings(null)
+  }
+  try {
+    return normalizeAutoxSettings(JSON.parse(readFileSync(p, 'utf8')) as Partial<AutoxSettings>)
+  } catch {
+    return normalizeAutoxSettings(null)
+  }
+}
+
+function saveAutoxSettingsFile(settings: AutoxSettings): void {
+  const dir = app.getPath('userData')
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true })
+  }
+  writeFileSync(autoxSettingsPath(), JSON.stringify(normalizeAutoxSettings(settings), null, 2), 'utf8')
 }
 
 /** One NDJSON file per app launch. Logs and Raw data share this session file. */
@@ -428,6 +456,12 @@ app.whenReady().then(() => {
   ipcMain.handle('skidpadSettings:load', async () => loadSkidpadSettingsFile())
   ipcMain.handle('skidpadSettings:save', async (_e, settings: SkidpadSettings) => {
     saveSkidpadSettingsFile(settings)
+    return { ok: true }
+  })
+
+  ipcMain.handle('autoxSettings:load', async () => loadAutoxSettingsFile())
+  ipcMain.handle('autoxSettings:save', async (_e, settings: AutoxSettings) => {
+    saveAutoxSettingsFile(settings)
     return { ok: true }
   })
 

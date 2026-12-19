@@ -99,5 +99,17 @@ contextBridge.exposeInMainWorld('lapTimer', {
       startFinishDevEui: string | null
       debounceMs: number
     }): Promise<{ ok: boolean }> => ipcRenderer.invoke('skidpadSettings:save', settings)
+  },
+  autoxSettings: {
+    load: (): Promise<{
+      nodeCount: number
+      gates: { deviceCode: string | null; devEui: string | null }[]
+      debounceMs: number
+    }> => ipcRenderer.invoke('autoxSettings:load'),
+    save: (settings: {
+      nodeCount: number
+      gates: { deviceCode: string | null; devEui: string | null }[]
+      debounceMs: number
+    }): Promise<{ ok: boolean }> => ipcRenderer.invoke('autoxSettings:save', settings)
   }
 })

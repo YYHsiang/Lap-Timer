@@ -50,7 +50,7 @@ flowchart LR
 ```
 
 7. Disconnect the GPIO 33 and GND wire.
-8. Place the slave on the track and start using. On **Skidpad**, assign this slave on the sensor button and break the beam.
+8. Place the slaves on the track and start using. On **Skidpad**, assign the start/finish slave on the sensor button and break the beam. On **AutoX**, press **Edit course**, assign each gate, then press **Done**. The lap listens after that, and the first start/finish hit opens it.
 
 ```mermaid
 flowchart LR

@@ -66,6 +66,18 @@ declare global {
           debounceMs: number
         }) => Promise<{ ok: boolean }>
       }
+      autoxSettings: {
+        load: () => Promise<{
+          nodeCount: number
+          gates: { deviceCode: string | null; devEui: string | null }[]
+          debounceMs: number
+        }>
+        save: (settings: {
+          nodeCount: number
+          gates: { deviceCode: string | null; devEui: string | null }[]
+          debounceMs: number
+        }) => Promise<{ ok: boolean }>
+      }
     }
   }
 }

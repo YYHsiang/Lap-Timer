@@ -7,6 +7,7 @@ import { LogsView } from '@/views/LogsView'
 import { CommandView } from '@/views/CommandView'
 import { TimeSyncView } from '@/views/TimeSyncView'
 import { SkidpadView } from '@/views/SkidpadView'
+import { AutoxView } from '@/views/AutoxView'
 
 export function AppShell() {
   const view = useAppStore((s) => s.view)
@@ -38,6 +39,7 @@ export function AppShell() {
     void loadDevices()
     void loadAppSettings()
     void useAppStore.getState().loadSkidpadSettings()
+    void useAppStore.getState().loadAutoxSettings()
     void useAppStore.getState().loadEventLogPath()
     const unsubLine = window.lapTimer.serial.onLine((obj) => ingestEvent(obj))
     const unsubStatus = window.lapTimer.serial.onStatus((status) => setPortStatus(status))
@@ -147,6 +149,19 @@ export function AppShell() {
           </button>
           <button
             type="button"
+            className={`ghost${view === 'autox' ? ' active' : ''}`}
+            disabled={samplingSessionActive && view === 'timesync'}
+            title={
+              samplingSessionActive && view === 'timesync'
+                ? 'Sampling in progress — cancel first'
+                : undefined
+            }
+            onClick={() => trySetView('autox')}
+          >
+            AutoX
+          </button>
+          <button
+            type="button"
             className={`ghost${view === 'settings' ? ' active' : ''}`}
             disabled={samplingSessionActive && view === 'timesync'}
             title={
@@ -187,7 +202,7 @@ export function AppShell() {
         </div>
       </header>
 
-      <main className={`main-canvas${view === 'command' ? ' command-canvas' : ''}${view === 'skidpad' ? ' skidpad-canvas' : ''}`}>
+      <main className={`main-canvas${view === 'command' ? ' command-canvas' : ''}${view === 'skidpad' || view === 'autox' ? ' skidpad-canvas' : ''}`}>
         {view === 'devices' ? (
           <DevicesView />
         ) : view === 'logs' ? (
@@ -196,6 +211,8 @@ export function AppShell() {
           <TimeSyncView />
         ) : view === 'skidpad' ? (
           <SkidpadView />
+        ) : view === 'autox' ? (
+          <AutoxView />
         ) : view === 'settings' ? (
           <SettingsView />
         ) : (

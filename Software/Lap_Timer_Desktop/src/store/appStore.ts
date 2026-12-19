@@ -13,6 +13,22 @@ import {
   type SkidpadGateTag,
   type SkidpadSession
 } from '../lib/skidpadRun'
+import {
+  applyAutoxGate,
+  autoxGatesAssigned,
+  createAutoxSession,
+  insertAutoxNode,
+  normalizeAutoxSettings,
+  removeAutoxNode,
+  pruneAutoxTags,
+  reassignAutoxTag as reassignAutoxTagState,
+  resetAutoxLive as resetAutoxLiveState,
+  setAutoxNodeCount,
+  startAutoxSession,
+  unlockAutoxCourse,
+  type AutoxSession,
+  type AutoxSettings
+} from '../lib/autoxRun'
 
 export type DeviceStatus = 'ready' | 'needs_init' | 'error' | 'probing'
 
@@ -177,7 +193,7 @@ export type SkidpadSettings = {
 }
 
 type AppState = {
-  view: 'devices' | 'logs' | 'command' | 'settings' | 'timesync' | 'skidpad'
+  view: 'devices' | 'logs' | 'command' | 'settings' | 'timesync' | 'skidpad' | 'autox'
   devices: Device[]
   events: NdjsonEvent[]
   /** Absolute path of this launch's NDJSON log. Empty until the main process answers. */
@@ -189,11 +205,12 @@ type AppState = {
   setSamplingSessionActive: (active: boolean) => void
   appSettings: AppSettings
   skidpadSettings: SkidpadSettings
+  autoxSettings: AutoxSettings
   selectedDeviceCode: string | null
   showAddFlow: boolean
   connectedPaths: string[]
   masterDeviceCode: string | null
-  setView: (v: 'devices' | 'logs' | 'command' | 'settings' | 'timesync' | 'skidpad') => void
+  setView: (v: 'devices' | 'logs' | 'command' | 'settings' | 'timesync' | 'skidpad' | 'autox') => void
   setSelectedDeviceCode: (deviceCode: string | null) => void
   setShowAddFlow: (show: boolean) => void
   setPortStatus: (status: { connected: boolean; path: string; serialNumber?: string }) => void
@@ -210,9 +227,19 @@ type AppState = {
   saveAppSettings: (settings: AppSettings) => Promise<void>
   loadSkidpadSettings: () => Promise<void>
   saveSkidpadSettings: (settings: SkidpadSettings) => Promise<void>
+  loadAutoxSettings: () => Promise<void>
+  saveAutoxSettings: (settings: AutoxSettings) => Promise<void>
   skidpadSession: SkidpadSession
   resetSkidpadLive: () => void
   reassignSkidpadTag: (edgeKey: string, tag: SkidpadGateTag | null, spanRunId: number | null) => void
+  autoxSession: AutoxSession
+  startAutox: () => void
+  resetAutoxLive: () => void
+  editAutoxCourse: () => void
+  setAutoxNodes: (nodeCount: number) => void
+  insertAutoxNodeAt: (insertAt: number) => void
+  removeAutoxNodeAt: (gateIndex: number) => void
+  reassignAutoxTag: (edgeKey: string, gateIndex: number | null, spanRunId: number | null) => void
 }
 
 function numField(obj: NdjsonEvent, key: string): number | undefined {
@@ -365,6 +392,50 @@ function noteSkidpadGate(
   return pruneSkidpadTags(session, retain)
 }
 
+function noteAutoxGate(
+  state: Pick<AppState, 'autoxSession' | 'autoxSettings' | 'devices'>,
+  evt: NdjsonEvent,
+  events: NdjsonEvent[]
+): AutoxSession {
+  const retain = new Set<string>()
+  for (const event of events) {
+    if (event.evt !== 'gate_edge') {
+      continue
+    }
+    const ts = strField(event, 'ts_us')
+    if (!ts) {
+      continue
+    }
+    retain.add(
+      gateEdgeTagKey(ts, strField(event, 'dev_eui'), numField(event, 'dev_addr'), strField(event, 'device_code'))
+    )
+  }
+
+  let session = state.autoxSession
+  const tsUs = strField(evt, 'ts_us')
+  const gateIndex = state.autoxSettings.gates.findIndex((gate) => {
+    if (!gate.deviceCode) {
+      return false
+    }
+    const slave = state.devices.find((device) => device.deviceCode === gate.deviceCode && device.role === 'slave')
+    return gateEdgeMatchesSlave(evt, slave)
+  })
+  if (tsUs && gateIndex >= 0) {
+    const edgeUs = parseTsUsToEpochUs(tsUs)
+    if (edgeUs != null) {
+      session = applyAutoxGate(
+        session,
+        gateIndex,
+        edgeUs,
+        Date.now(),
+        gateEdgeTagKey(tsUs, strField(evt, 'dev_eui'), numField(evt, 'dev_addr'), strField(evt, 'device_code')),
+        state.autoxSettings.debounceMs
+      )
+    }
+  }
+  return pruneAutoxTags(session, retain)
+}
+
 /** On-screen list only. The session file is append-only and keeps every line. */
 const EVENT_LOG_LIMIT = 100_000
 const EVENT_LOG_KEEP = 99_000
@@ -393,7 +464,45 @@ export const useAppStore = create<AppState>((set, get) => ({
     startFinishDevEui: null,
     debounceMs: DEFAULT_SKIDPAD_DEBOUNCE_MS
   },
+  autoxSettings: normalizeAutoxSettings(null),
   skidpadSession: createSkidpadSession(),
+  autoxSession: createAutoxSession(0),
+  startAutox: () => set({ autoxSession: startAutoxSession(get().autoxSession) }),
+  resetAutoxLive: () => set({ autoxSession: resetAutoxLiveState(get().autoxSession) }),
+  editAutoxCourse: () => set({ autoxSession: unlockAutoxCourse(get().autoxSession) }),
+  setAutoxNodes: (nodeCount) =>
+    set({
+      autoxSession: setAutoxNodeCount(get().autoxSession, nodeCount),
+      autoxSettings: normalizeAutoxSettings({ ...get().autoxSettings, nodeCount })
+    }),
+  insertAutoxNodeAt: (insertAt) => {
+    const settings = get().autoxSettings
+    if (settings.nodeCount >= 7) {
+      return
+    }
+    const gates = settings.gates.map((gate) => ({ ...gate }))
+    const at = Math.max(1, Math.min(insertAt, settings.nodeCount + 1))
+    gates.splice(at, 0, { deviceCode: null, devEui: null })
+    set({
+      autoxSession: insertAutoxNode(get().autoxSession, at),
+      autoxSettings: normalizeAutoxSettings({ ...settings, nodeCount: settings.nodeCount + 1, gates })
+    })
+  },
+  removeAutoxNodeAt: (gateIndex) => {
+    const settings = get().autoxSettings
+    if (gateIndex < 1 || gateIndex > settings.nodeCount) {
+      return
+    }
+    const gates = settings.gates.filter((_, index) => index !== gateIndex)
+    set({
+      autoxSession: removeAutoxNode(get().autoxSession, gateIndex),
+      autoxSettings: normalizeAutoxSettings({ ...settings, nodeCount: settings.nodeCount - 1, gates })
+    })
+  },
+  reassignAutoxTag: (edgeKey, gateIndex, spanRunId) =>
+    set({
+      autoxSession: reassignAutoxTagState(get().autoxSession, edgeKey, gateIndex, spanRunId)
+    }),
   resetSkidpadLive: () => set({ skidpadSession: resetSkidpadLiveState(get().skidpadSession) }),
   reassignSkidpadTag: (edgeKey, tag, spanRunId) =>
     set({
@@ -582,9 +691,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     })
 
     if (evtNameEarly === 'gate_edge') {
-      set({ skidpadSession: noteSkidpadGate(get(), evt, events) })
+      set({
+        skidpadSession: noteSkidpadGate(get(), evt, events),
+        autoxSession: noteAutoxGate(get(), evt, events)
+      })
     }
-
     const evtName = evtNameEarly
     const ts = strField(evt, 'ts')
     const now = Date.now()
@@ -974,5 +1085,28 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveSkidpadSettings: async (settings) => {
     await window.lapTimer.skidpadSettings.save(settings)
     set({ skidpadSettings: settings })
+  },
+
+  loadAutoxSettings: async () => {
+    const raw = await window.lapTimer.autoxSettings.load()
+    const autoxSettings = normalizeAutoxSettings(raw)
+    const session = setAutoxNodeCount(createAutoxSession(autoxSettings.nodeCount), autoxSettings.nodeCount)
+    set({
+      autoxSettings,
+      autoxSession: autoxGatesAssigned(autoxSettings) ? startAutoxSession(session) : session
+    })
+  },
+
+  saveAutoxSettings: async (settings) => {
+    const autoxSettings = normalizeAutoxSettings(settings)
+    await window.lapTimer.autoxSettings.save(autoxSettings)
+    const session = get().autoxSession
+    set({
+      autoxSettings,
+      autoxSession:
+        session.nodeCount === autoxSettings.nodeCount
+          ? session
+          : setAutoxNodeCount(session, autoxSettings.nodeCount)
+    })
   }
 }))
