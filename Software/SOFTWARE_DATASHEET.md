@@ -345,7 +345,7 @@ FPort 0 uses NwkSKey. FPort 1…223 uses AppSKey. Payload bytes stay in the sect
 | FPort | Use | Where |
 |-------|-----|--------|
 | 0 | MAC commands in FOpts, or FRMPayload when the port is 0 | [§4.7](#47-mac-commands-fport-0) |
-| 1 | Photoeye / gate edge, confirmed uplink | [§5.3](#53-photoeye--gate-edge-skidpad) |
+| 1 | Photoeye / gate edge, confirmed uplink | [§5.3](#53-photoeye--gate-edge-skidpad-autox) |
 | 2 | Link probe, unconfirmed uplink | [§5.2](#52-linkcheck-probe-replaces-ping) |
 | 3 | Time sync | [§5.1](#51-time-sync) |
 
@@ -703,7 +703,7 @@ Runtime getters include: `isMaster()`, `isSlave()`, `uid64()`, `deviceCode()`, `
 |-------|--------|----------|
 | Soft wall time | `time set Y M D h m s [us]` (master only) | Serial log timestamps |
 | Soft wall read | `time` → `evt:time` with `wall` (ms) + `ts_us` (µs) | Time Sync Test clocks |
-| Default anchor | 2026-01-01 00:00:00 until set | Boot. Photoeye copies this at arm, then refreshes on `time set` / Wired offset ([§5.3](#53-photoeye--gate-edge-skidpad)) |
+| Default anchor | 2026-01-01 00:00:00 until set | Boot. Photoeye copies this at arm, then refreshes on `time set` / Wired offset ([§5.3](#53-photoeye--gate-edge-skidpad-autox)) |
 
 ---
 
@@ -890,7 +890,7 @@ The track is the cone figure-eight (`src/assets/skidpad-diagram.svg`). Live lap 
 
 The side pane is **Time History** | **Raw data**. Time History keeps the last **24** runs (`SKIDPAD_HISTORY_LIMIT`). Each run shows right 1, right 2, average right, left 1, left 2, and average left. Each column is colored on its own. A lower time is faster. **Purple** is the fastest value in that column, and a tie shares purple. **Green** set a best that a later run beat. **Yellow** did not improve the best so far. An empty split stays uncolored. Average numbers use those same colors. They are semibold and italic. The **Avg Right** and **Avg Left** header labels stay orange. Raw data keeps the `#` and `tag` header up even when no gate edge has arrived. Raw data cards take wall time from `ts_us`: `HH:MM` and `SS.mmm` (first three digits of the microseconds). `YYYY-MM-DD` is shown only when that date differs from the newer card. The device label is `device_code` sliced to 8 characters, the same cut Logs uses. The tooltip is the full `ts_us`.
 
-There is no Start button. The page listens as soon as it is open (`phase: armed`, label **Ready** when a slave is assigned). **Debounce** sits to the right of Run. It is a whole number of milliseconds, default **500**, saved as `debounceMs` in `skidpadSettings.json`. The next tag is added only when the photoeye hit gap (`ts_us`) is greater than that value. An equal gap does not tag. The firmware debounce in [§5.3](#53-photoeye--gate-edge-skidpad) is 300 ms. A hit inside that gap is dropped in the IRQ. It never reaches the log or an uplink. The desktop Debounce is additional. It only withholds the next lap tag. The edge stays on Raw data. The longer gap stays in the app because a hit that is not used as a lap tag might still be worth keeping. No specific case for that is known yet. There is no 1.5 s minimum lap. **Reset** clears the live stopwatch and the open-run count only. History rows and raw edges stay. The next accepted edge is tag `start`.
+There is no Start button. The page listens as soon as it is open (`phase: armed`, label **Ready** when a slave is assigned). **Debounce** sits to the right of Run. It is a whole number of milliseconds, default **500**, saved as `debounceMs` in `skidpadSettings.json`. The next tag is added only when the photoeye hit gap (`ts_us`) is greater than that value. An equal gap does not tag. The firmware debounce in [§5.3](#53-photoeye--gate-edge-skidpad-autox) is 300 ms. A hit inside that gap is dropped in the IRQ. It never reaches the log or an uplink. The desktop Debounce is additional. It only withholds the next lap tag. The edge stays on Raw data. The longer gap stays in the app because a hit that is not used as a lap tag might still be worth keeping. No specific case for that is known yet. There is no 1.5 s minimum lap. **Reset** clears the live stopwatch and the open-run count only. History rows and raw edges stay. The next accepted edge is tag `start`.
 
 The live run, the history rows, and the tag map live in the app store for this launch. A tag is written when the `gate_edge` is appended. They are not a second file. Each app opening creates `logs/YYYY-MM-DD_HHMMSS.ndjson` under the desktop user-data folder. Logs and Raw data share that file. The Logs page shows its full path. Older openings stay in the `logs` folder and are not loaded back. Quit does not delete the file. The file is append-only for the whole launch and keeps every line. The on-screen Logs and Raw data lists keep up to **100,000** lines. Past that, the oldest lines drop down to **99,000** on screen only. Other disk files stay `devices.json`, `appSettings.json`, and `skidpadSettings.json`.
 
