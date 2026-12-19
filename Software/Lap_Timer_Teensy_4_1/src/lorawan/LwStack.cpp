@@ -179,8 +179,9 @@ void LwStack::poll() {
         return;
     }
     if (SettingsStore::isMaster()) {
-        ns_.poll();
+        // Publish a finished burst's T0 before handling uplinks that ask for SYNC_TIME.
         LwTimeSync::pollMaster(ns_, phy_);
+        ns_.poll();
     } else {
         ed_.poll();
         LwTimeSync::pollEd(ed_, phy_);

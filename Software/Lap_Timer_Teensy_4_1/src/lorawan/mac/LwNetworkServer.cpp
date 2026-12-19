@@ -21,6 +21,18 @@ void LwNetworkServer::clearDevices_() {
     }
 }
 
+void LwNetworkServer::dropPendingSyncTime() {
+    for (DeviceSlot* s = devicesHead_; s != nullptr; s = s->next) {
+        if (s->hasPendingDl && s->pendingPort == LwTimeSync::kFPort && s->pendingLen > 0 &&
+            s->pendingPayload[0] == LwTimeSync::kCmdSyncTime) {
+            s->hasPendingDl = false;
+            s->pendingLen = 0;
+            s->dlArmed = false;
+            s->dlWindow = 0;
+        }
+    }
+}
+
 void LwNetworkServer::clearPendingDl_(DeviceSlot& s) {
     s.hasPendingDl = false;
     s.pendingPort = 1;

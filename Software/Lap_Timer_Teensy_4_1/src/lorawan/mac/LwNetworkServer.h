@@ -75,6 +75,9 @@ class LwNetworkServer {
      */
     LwMac::Status queueDownlink(uint32_t devAddr, const uint8_t* payload, size_t len, uint8_t fPort, bool confirmed);
 
+    /** Drop queued FPort-3 SYNC_TIME so a new GPIO burst cannot deliver the previous T0. */
+    void dropPendingSyncTime();
+
     void onRadioIrq();
     void poll();
 

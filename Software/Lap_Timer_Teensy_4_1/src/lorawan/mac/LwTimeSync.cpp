@@ -43,6 +43,8 @@ uint64_t pendingTMasterUs_ = 0;
 uint16_t pendingSyncId_ = 0;
 int32_t pendingDrift1000_ = 0;
 bool pendingDriftValid_ = false;
+// While a new GPIO burst is in progress, the previous T0 must not be sent.
+bool syncHold_ = false;
 
 void writeU16Le_(uint8_t* p, uint16_t v) {
     p[0] = static_cast<uint8_t>(v & 0xFF);
@@ -119,11 +121,12 @@ void setPendingTMaster_(uint16_t id, uint64_t tMaster) {
     pendingSyncId_ = id;
     pendingTMasterUs_ = tMaster;
     pendingTMasterValid_ = true;
+    syncHold_ = false;
     SerialLog::eventMsgInt("sync_time_ready", "sync_id", static_cast<int32_t>(id));
 }
 
 bool queueSyncTimeDl_(LwNetworkServer& ns, uint32_t devAddr) {
-    if (!pendingTMasterValid_) {
+    if (!pendingTMasterValid_ || syncHold_) {
         return false;
     }
     uint8_t payload[15];
@@ -236,6 +239,7 @@ void begin() {
     pendingTMasterValid_ = false;
     pendingDriftValid_ = false;
     pendingDrift1000_ = 0;
+    syncHold_ = false;
     edAwaitTime_ = false;
     edNeedTimeReq_ = false;
     edWiredAwait_ = false;
@@ -349,8 +353,18 @@ bool applySerialTime(uint64_t t0Us, bool hasDrift, int32_t driftRate1000) {
 }
 
 void pollMaster(LwNetworkServer& ns, LwPhy& phy) {
-    (void)ns;
     (void)phy;
+    // A new burst replaces T0. Stop the previous SYNC_TIME before any slave
+    // pairs that old master time with the stamps from this burst.
+    if (SyncGpioLab::isBurstRunning() || SyncGpioLab::burstCompletePending()) {
+        if (!syncHold_) {
+            syncHold_ = true;
+            ns.dropPendingSyncTime();
+        }
+    } else if (syncHold_) {
+        // Burst timed out. The previous T0 may be offered again.
+        syncHold_ = false;
+    }
     consumeGpioMaster_();
 }
 
