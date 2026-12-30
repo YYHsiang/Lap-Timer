@@ -433,8 +433,9 @@ export function gateEdgeMatchesSlave(
   const eui = typeof evt.dev_eui === 'string' ? evt.dev_eui.toUpperCase() : undefined
   const addr = typeof evt.dev_addr === 'number' ? evt.dev_addr : undefined
   const slaveEui = (slave.devEui ?? slave.uid64)?.toUpperCase()
-  if (eui && slaveEui && eui === slaveEui) {
-    return true
+  // The master can give an offline slave's address to another slave, so the address never overrides the EUI.
+  if (eui && slaveEui) {
+    return eui === slaveEui
   }
   if (addr != null && slave.devAddr != null && addr === slave.devAddr) {
     return true

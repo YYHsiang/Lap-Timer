@@ -1,3 +1,4 @@
+import type { SyntheticEvent } from 'react'
 import diagramUrl from '@/assets/skidpad-diagram.svg'
 import { formatSsUuu, type F1RowTones, type F1TimeTone, type SkidpadTimes } from '@/lib/skidpadRun'
 
@@ -9,7 +10,8 @@ type Props = {
   activeSlot: 'r1' | 'r2' | 'l1' | 'l2' | null
   sensorState: SensorUiState
   sensorLabel: string
-  onSensorClick: () => void
+  /** From a click or from Enter and Space. */
+  onSensorClick: (event: SyntheticEvent<SVGGElement>) => void
   /** Set when the run is finished. Live laps stay blue, white, and orange. */
   tones?: F1RowTones | null
 }
@@ -161,10 +163,11 @@ export function SkidpadTrackSvg({
         onClick={onSensorClick}
         role="button"
         tabIndex={0}
+        aria-label={sensorState === 'unassigned' ? 'Assign start/finish photoeye' : `Start/finish photoeye ${sensorLabel}`}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
-            onSensorClick()
+            onSensorClick(e)
           }
         }}
       >

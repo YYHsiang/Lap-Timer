@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { LogFilter } from '../../src/lib/logExport'
+import type { TimerTagMap } from '../../src/lib/timerTags'
 
 export type SerialPortInfo = {
   path: string
@@ -18,12 +20,6 @@ export type SerialRaw = {
   line: string
 }
 
-export type SerialData = {
-  comPath: string
-  serialNumber?: string
-  data: string
-}
-
 contextBridge.exposeInMainWorld('lapTimer', {
   serial: {
     list: (): Promise<SerialPortInfo[]> => ipcRenderer.invoke('serial:list'),
@@ -32,8 +28,6 @@ contextBridge.exposeInMainWorld('lapTimer', {
     close: (path?: string): Promise<{ ok: boolean }> => ipcRenderer.invoke('serial:close', path),
     writeLine: (path: string, cmd: string): Promise<{ ok: boolean; error?: string }> =>
       ipcRenderer.invoke('serial:writeLine', path, cmd),
-    write: (path: string, data: string): Promise<{ ok: boolean; error?: string }> =>
-      ipcRenderer.invoke('serial:write', path, data),
     onLine: (cb: (obj: NdjsonEvent) => void): (() => void) => {
       const handler = (_: unknown, obj: NdjsonEvent) => cb(obj)
       ipcRenderer.on('serial:line', handler)
@@ -43,11 +37,6 @@ contextBridge.exposeInMainWorld('lapTimer', {
       const handler = (_: unknown, raw: SerialRaw) => cb(raw)
       ipcRenderer.on('serial:raw', handler)
       return () => ipcRenderer.removeListener('serial:raw', handler)
-    },
-    onData: (cb: (chunk: SerialData) => void): (() => void) => {
-      const handler = (_: unknown, chunk: SerialData) => cb(chunk)
-      ipcRenderer.on('serial:data', handler)
-      return () => ipcRenderer.removeListener('serial:data', handler)
     },
     onStatus: (cb: (s: SerialStatus) => void): (() => void) => {
       const handler = (_: unknown, s: SerialStatus) => cb(s)
@@ -86,7 +75,23 @@ contextBridge.exposeInMainWorld('lapTimer', {
   },
   events: {
     path: (): Promise<string> => ipcRenderer.invoke('events:path'),
-    append: (evt: NdjsonEvent): Promise<{ ok: boolean }> => ipcRenderer.invoke('events:append', evt)
+    append: (evt: NdjsonEvent): Promise<{ ok: boolean }> => ipcRenderer.invoke('events:append', evt),
+    saveTags: (tags: TimerTagMap): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke('events:saveTags', tags),
+    sessions: (): Promise<{ name: string; sizeBytes: number }[]> => ipcRenderer.invoke('events:sessions'),
+    readSession: (name: string): Promise<{
+      ok: boolean
+      error?: string
+      events?: NdjsonEvent[]
+      total?: number
+      tags?: TimerTagMap
+    }> => ipcRenderer.invoke('events:readSession', name),
+    exportCsv: (
+      name: string,
+      filter: LogFilter,
+      tags?: TimerTagMap
+    ): Promise<{ ok: boolean; cancelled?: boolean; path?: string; rows?: number; error?: string }> =>
+      ipcRenderer.invoke('events:exportCsv', name, filter, tags)
   },
   skidpadSettings: {
     load: (): Promise<{

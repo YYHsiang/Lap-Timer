@@ -5,7 +5,6 @@ import {
   normalizeSkidpadDebounceMs,
   createSkidpadSession,
   gateEdgeMatchesSlave,
-  gateEdgeTagKey,
   parseTsUsToEpochUs,
   pruneSkidpadTags,
   reassignSkidpadTag as reassignSkidpadTagState,
@@ -29,6 +28,15 @@ import {
   type AutoxSession,
   type AutoxSettings
 } from '../lib/autoxRun'
+import { createSyncClock, noteClockEvent, noteSyncCheck, type SyncClock } from '../lib/clockSync'
+import { gateEdgeKeyOf } from '../lib/gateDevice'
+import {
+  applyTagChanges,
+  autoxTimerTag,
+  skidpadTimerTag,
+  type TimerMode,
+  type TimerTagMap
+} from '../lib/timerTags'
 
 export type DeviceStatus = 'ready' | 'needs_init' | 'error' | 'probing'
 
@@ -192,8 +200,19 @@ export type SkidpadSettings = {
   debounceMs: number
 }
 
+export type AppView = 'devices' | 'timesync' | 'timer' | 'logs' | 'settings'
+
 type AppState = {
-  view: 'devices' | 'logs' | 'command' | 'settings' | 'timesync' | 'skidpad' | 'autox'
+  view: AppView
+  timerPage: 'chooser' | TimerMode
+  /** Mode opened last. Only this mode times gate edges. Null until a mode is opened. */
+  recordingMode: TimerMode | null
+  /** Timer tags of this launch, saved beside the log file. Kept when old rows leave the screen. */
+  logTags: TimerTagMap
+  /** Why the last tag save failed. Null when tags are saved. */
+  logTagsError: string | null
+  /** What is known about each board's clock since the app opened. */
+  syncClock: SyncClock
   devices: Device[]
   events: NdjsonEvent[]
   /** Absolute path of this launch's NDJSON log. Empty until the main process answers. */
@@ -210,7 +229,12 @@ type AppState = {
   showAddFlow: boolean
   connectedPaths: string[]
   masterDeviceCode: string | null
-  setView: (v: 'devices' | 'logs' | 'command' | 'settings' | 'timesync' | 'skidpad' | 'autox') => void
+  /** Timer always opens on its chooser. */
+  setView: (v: AppView) => void
+  /** Opens a mode and moves recording to it. A live lap in the other mode is cleared. */
+  openTimerMode: (mode: TimerMode) => void
+  showTimerChooser: () => void
+  noteSyncCheckDone: () => void
   setSelectedDeviceCode: (deviceCode: string | null) => void
   setShowAddFlow: (show: boolean) => void
   setPortStatus: (status: { connected: boolean; path: string; serialNumber?: string }) => void
@@ -352,88 +376,94 @@ function normalizeDevice(raw: Partial<Device> & { deviceCode: string }): Device 
   }
 }
 
-function noteSkidpadGate(
-  state: Pick<AppState, 'skidpadSession' | 'skidpadSettings' | 'devices'>,
-  evt: NdjsonEvent,
-  events: NdjsonEvent[]
-): SkidpadSession {
-  const retain = new Set<string>()
-  for (const event of events) {
-    if (event.evt !== 'gate_edge') {
-      continue
-    }
-    const ts = strField(event, 'ts_us')
-    if (!ts) {
-      continue
-    }
-    retain.add(
-      gateEdgeTagKey(ts, strField(event, 'dev_eui'), numField(event, 'dev_addr'), strField(event, 'device_code'))
-    )
-  }
-
-  let session = state.skidpadSession
-  const tsUs = strField(evt, 'ts_us')
-  const slave = state.devices.find(
-    (device) =>
-      device.deviceCode === state.skidpadSettings.startFinishDeviceCode && device.role === 'slave'
+/** Slaves that can be assigned to a gate. */
+export function readySlaves(devices: Device[]): Device[] {
+  return devices.filter(
+    (device) => device.role === 'slave' && device.status === 'ready' && !isSyntheticDeviceCode(device.deviceCode)
   )
-  if (tsUs && gateEdgeMatchesSlave(evt, slave)) {
-    const edgeUs = parseTsUsToEpochUs(tsUs)
-    if (edgeUs != null) {
-      session = applySkidpadGate(
-        session,
-        edgeUs,
-        Date.now(),
-        gateEdgeTagKey(tsUs, strField(evt, 'dev_eui'), numField(evt, 'dev_addr'), strField(evt, 'device_code')),
-        state.skidpadSettings.debounceMs
-      )
-    }
-  }
-  return pruneSkidpadTags(session, retain)
 }
 
-function noteAutoxGate(
-  state: Pick<AppState, 'autoxSession' | 'autoxSettings' | 'devices'>,
+/** For each AutoX gate, whether its photoeye is a ready slave. */
+export function autoxGateReady(settings: AutoxSettings, devices: Device[]): boolean[] {
+  const ready = new Set(readySlaves(devices).map((device) => device.deviceCode))
+  return settings.gates.map((gate) => gate.deviceCode != null && ready.has(gate.deviceCode))
+}
+
+/** The other mode, when it has a lap running that opening `mode` would clear. */
+export function runningOtherMode(
+  mode: TimerMode,
+  state: Pick<AppState, 'skidpadSession' | 'autoxSession'>
+): TimerMode | null {
+  const other: TimerMode = mode === 'skidpad' ? 'autox' : 'skidpad'
+  return isTimerRunning(other, state) ? other : null
+}
+
+export function isTimerRunning(
+  mode: TimerMode,
+  state: Pick<AppState, 'skidpadSession' | 'autoxSession'>
+): boolean {
+  return mode === 'skidpad'
+    ? state.skidpadSession.live.phase.startsWith('lap')
+    : state.autoxSession.live.phase === 'running'
+}
+
+type GateState = Pick<
+  AppState,
+  'recordingMode' | 'skidpadSession' | 'skidpadSettings' | 'autoxSession' | 'autoxSettings' | 'devices' | 'logTags'
+>
+
+/** Times one edge in the recording mode. The other mode never sees it. */
+export function noteGateEdge(
+  state: GateState,
   evt: NdjsonEvent,
-  events: NdjsonEvent[]
-): AutoxSession {
-  const retain = new Set<string>()
-  for (const event of events) {
-    if (event.evt !== 'gate_edge') {
-      continue
-    }
-    const ts = strField(event, 'ts_us')
-    if (!ts) {
-      continue
-    }
-    retain.add(
-      gateEdgeTagKey(ts, strField(event, 'dev_eui'), numField(event, 'dev_addr'), strField(event, 'device_code'))
+  nowMs: number
+): Partial<Pick<AppState, 'skidpadSession' | 'autoxSession' | 'logTags'>> {
+  const key = gateEdgeKeyOf(evt)
+  const edgeUs = parseTsUsToEpochUs(strField(evt, 'ts_us') ?? '')
+  if (!state.recordingMode || !key || edgeUs == null) {
+    return {}
+  }
+  const hits = (deviceCode: string | null) =>
+    deviceCode != null &&
+    gateEdgeMatchesSlave(
+      evt,
+      state.devices.find((device) => device.deviceCode === deviceCode && device.role === 'slave')
     )
+
+  if (state.recordingMode === 'skidpad') {
+    if (!hits(state.skidpadSettings.startFinishDeviceCode)) {
+      return {}
+    }
+    const before = state.skidpadSession
+    const skidpadSession = applySkidpadGate(before, edgeUs, nowMs, key, state.skidpadSettings.debounceMs)
+    const mark = skidpadSession.tags[key]
+    return mark && mark !== before.tags[key]
+      ? { skidpadSession, logTags: { ...state.logTags, [key]: skidpadTimerTag(mark) } }
+      : { skidpadSession }
   }
 
-  let session = state.autoxSession
-  const tsUs = strField(evt, 'ts_us')
-  const gateIndex = state.autoxSettings.gates.findIndex((gate) => {
-    if (!gate.deviceCode) {
-      return false
-    }
-    const slave = state.devices.find((device) => device.deviceCode === gate.deviceCode && device.role === 'slave')
-    return gateEdgeMatchesSlave(evt, slave)
-  })
-  if (tsUs && gateIndex >= 0) {
-    const edgeUs = parseTsUsToEpochUs(tsUs)
-    if (edgeUs != null) {
-      session = applyAutoxGate(
-        session,
-        gateIndex,
-        edgeUs,
-        Date.now(),
-        gateEdgeTagKey(tsUs, strField(evt, 'dev_eui'), numField(evt, 'dev_addr'), strField(evt, 'device_code')),
-        state.autoxSettings.debounceMs
-      )
+  const gateIndex = state.autoxSettings.gates.findIndex((gate) => hits(gate.deviceCode))
+  if (gateIndex < 0) {
+    return {}
+  }
+  const before = state.autoxSession
+  const autoxSession = applyAutoxGate(before, gateIndex, edgeUs, nowMs, key, state.autoxSettings.debounceMs)
+  const mark = autoxSession.tags[key]
+  return mark && mark !== before.tags[key]
+    ? { autoxSession, logTags: { ...state.logTags, [key]: autoxTimerTag(mark, autoxSession.nodeCount) } }
+    : { autoxSession }
+}
+
+/** Keys of the gate edges still on screen. */
+function gateKeys(events: NdjsonEvent[]): Set<string> {
+  const keys = new Set<string>()
+  for (const event of events) {
+    const key = event.evt === 'gate_edge' ? gateEdgeKeyOf(event) : null
+    if (key) {
+      keys.add(key)
     }
   }
-  return pruneAutoxTags(session, retain)
+  return keys
 }
 
 /** On-screen list only. The session file is append-only and keeps every line. */
@@ -442,6 +472,11 @@ const EVENT_LOG_KEEP = 99_000
 
 export const useAppStore = create<AppState>((set, get) => ({
   view: 'devices',
+  timerPage: 'chooser',
+  recordingMode: null,
+  logTags: {},
+  logTagsError: null,
+  syncClock: createSyncClock(),
   devices: [],
   events: [],
   eventLogPath: '',
@@ -499,21 +534,60 @@ export const useAppStore = create<AppState>((set, get) => ({
       autoxSettings: normalizeAutoxSettings({ ...settings, nodeCount: settings.nodeCount - 1, gates })
     })
   },
-  reassignAutoxTag: (edgeKey, gateIndex, spanRunId) =>
+  // An edge belongs to one mode, so tagging it here clears it in Skidpad.
+  reassignAutoxTag: (edgeKey, gateIndex, spanRunId) => {
+    const { autoxSession, skidpadSession, logTags } = get()
+    const nextAutox = reassignAutoxTagState(autoxSession, edgeKey, gateIndex, spanRunId)
+    const nextSkidpad =
+      gateIndex == null ? skidpadSession : reassignSkidpadTagState(skidpadSession, edgeKey, null, null)
     set({
-      autoxSession: reassignAutoxTagState(get().autoxSession, edgeKey, gateIndex, spanRunId)
-    }),
+      autoxSession: nextAutox,
+      skidpadSession: nextSkidpad,
+      logTags: applyTagChanges(
+        applyTagChanges(logTags, skidpadSession.tags, nextSkidpad.tags, skidpadTimerTag),
+        autoxSession.tags,
+        nextAutox.tags,
+        (mark) => autoxTimerTag(mark, nextAutox.nodeCount)
+      )
+    })
+    saveLogTags()
+  },
   resetSkidpadLive: () => set({ skidpadSession: resetSkidpadLiveState(get().skidpadSession) }),
-  reassignSkidpadTag: (edgeKey, tag, spanRunId) =>
+  reassignSkidpadTag: (edgeKey, tag, spanRunId) => {
+    const { autoxSession, skidpadSession, logTags } = get()
+    const nextSkidpad = reassignSkidpadTagState(skidpadSession, edgeKey, tag, spanRunId)
+    const nextAutox = tag == null ? autoxSession : reassignAutoxTagState(autoxSession, edgeKey, null, null)
     set({
-      skidpadSession: reassignSkidpadTagState(get().skidpadSession, edgeKey, tag, spanRunId)
-    }),
+      skidpadSession: nextSkidpad,
+      autoxSession: nextAutox,
+      logTags: applyTagChanges(
+        applyTagChanges(logTags, autoxSession.tags, nextAutox.tags, (mark) =>
+          autoxTimerTag(mark, nextAutox.nodeCount)
+        ),
+        skidpadSession.tags,
+        nextSkidpad.tags,
+        skidpadTimerTag
+      )
+    })
+    saveLogTags()
+  },
   selectedDeviceCode: null,
   showAddFlow: false,
   connectedPaths: [],
   masterDeviceCode: null,
 
-  setView: (view) => set({ view }),
+  setView: (view) => set(view === 'timer' ? { view, timerPage: 'chooser' } : { view }),
+  openTimerMode: (mode) => {
+    const other = runningOtherMode(mode, get())
+    set({
+      timerPage: mode,
+      recordingMode: mode,
+      ...(other === 'skidpad' ? { skidpadSession: resetSkidpadLiveState(get().skidpadSession) } : {}),
+      ...(other === 'autox' ? { autoxSession: resetAutoxLiveState(get().autoxSession) } : {})
+    })
+  },
+  showTimerChooser: () => set({ timerPage: 'chooser' }),
+  noteSyncCheckDone: () => set({ syncClock: noteSyncCheck(get().syncClock) }),
   setSelectedDeviceCode: (selectedDeviceCode) => set({ selectedDeviceCode }),
   setShowAddFlow: (showAddFlow) => set({ showAddFlow }),
 
@@ -647,6 +721,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   ingestEvent: (evt) => {
     const evtNameEarly = strField(evt, 'evt')
+    set({
+      syncClock: noteClockEvent(get().syncClock, evt, get().devices, get().masterDeviceCode, Date.now())
+    })
     // Polled diagnostic — keep out of event log / activity flash, but update device card fields.
     if (evtNameEarly === 'status') {
       const comPath = strField(evt, 'comPath')
@@ -691,9 +768,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     })
 
     if (evtNameEarly === 'gate_edge') {
+      const noted = noteGateEdge(get(), evt, Date.now())
+      set(noted)
+      if (noted.logTags) {
+        saveLogTags()
+      }
+    }
+    if (dropped > 0) {
+      const keys = gateKeys(events)
       set({
-        skidpadSession: noteSkidpadGate(get(), evt, events),
-        autoxSession: noteAutoxGate(get(), evt, events)
+        skidpadSession: pruneSkidpadTags(get().skidpadSession, keys),
+        autoxSession: pruneAutoxTags(get().autoxSession, keys)
       })
     }
     const evtName = evtNameEarly
@@ -1110,3 +1195,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     })
   }
 }))
+
+let tagSaveBusy = false
+let tagSaveAgain = false
+
+/** One save at a time. Changes made meanwhile go out together in the next one. */
+function saveLogTags(): void {
+  if (tagSaveBusy) {
+    tagSaveAgain = true
+    return
+  }
+  tagSaveBusy = true
+  void window.lapTimer.events
+    .saveTags(useAppStore.getState().logTags)
+    .then((res) => (res.ok ? null : res.error ?? 'Unknown error'))
+    .catch((err: unknown) => String(err))
+    .then((logTagsError) => {
+      useAppStore.setState({ logTagsError })
+      tagSaveBusy = false
+      if (tagSaveAgain) {
+        tagSaveAgain = false
+        saveLogTags()
+      }
+    })
+}

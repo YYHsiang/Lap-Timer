@@ -1,5 +1,40 @@
 # Release notes
 
+## Timer tab, guided Time Sync, and CSV export
+
+**Scope:** `Lap_Timer_Desktop`  
+**Theme:** Skidpad and AutoX share one tab, Time Sync is three steps, and Logs exports the original events with their laps.
+
+### What changed
+
+**Timer.** Skidpad and AutoX are now under **Timer**, which opens a chooser. Only the timer you opened last records, and it keeps recording on other pages. Before you open one, gate edges are listed but not timed. Opening the other timer during a lap asks first, then clears that running lap. Finished times stay.
+
+**Header.** The Connect button is gone. The pill only shows whether the master is connected. Connect on **Devices**, where the app opens. The tabs are now Devices, Time Sync, Timer, Logs and Settings. The **Command** page is removed. To type serial commands by hand, disconnect the port in the app and use a serial monitor.
+
+**Time Sync.** The steps are **1. Set master clock**, **2. Sync photoeyes** and **3. Check**, with **Drift compensation** as an optional extra. Each photoeye shows **Synced**, **Needs sync** or **Not confirmed**. AutoX warns when a photoeye in a split course is not confirmed in sync.
+
+**Logs.** New timer, lap and tag columns, filters, search, and a menu for older sessions. **Export CSV** writes the original events with timer mode, lap, tag, splits and totals.
+
+### What was wrong
+
+- Skidpad and AutoX both timed every gate edge, whichever page was open.
+- Every AutoX time of 100 s or more showed as `99.999`. Times from 60 s now show minutes, so 105.25 s reads `1:45.250`.
+- An AutoX lap dropped by **Reset** or **Edit course** could be closed by the next start.
+- Skidpad Raw data showed the master’s code instead of the photoeye’s.
+
+### Good to know
+
+- A photoeye that is only on LoRa shows a restart after its next gate edge, not at once.
+- **Check** gets its tick when a pulse completes. Read the difference in the table.
+- Logs from before this version have no timer tags, so those columns are empty.
+- A full CSV includes the `settings` event, which holds the LoRaWAN keys. Turn on **Gate edges only** before you share one.
+
+### Action
+
+Restart the desktop app. No firmware flash.
+
+---
+
 ## A moved tag replaces the current one
 
 **Scope:** `Lap_Timer_Desktop`  

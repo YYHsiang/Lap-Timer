@@ -26,6 +26,8 @@ export type AutoxTagMark = {
   runId: number
   /** 0 is start/finish. 1..nodeCount are nodes. */
   gateIndex: number
+  /** Start/finish hit that opened a lap with none running, so it is not the end of the lap before. */
+  opensOnly?: boolean
 }
 
 export type AutoxRunRow = {
@@ -283,7 +285,8 @@ function debounceOk(lastUs: bigint | null, edgeUs: bigint, debounceMs: number): 
 }
 
 function pushHistory(session: AutoxSession, row: AutoxRunRow): AutoxRunRow[] {
-  return [row, ...session.history].slice(0, AUTOX_HISTORY_LIMIT)
+  // A retag can already list the open lap, so the finished row replaces it.
+  return [row, ...session.history.filter((item) => item.id !== row.id)].slice(0, AUTOX_HISTORY_LIMIT)
 }
 
 /**
@@ -321,7 +324,7 @@ export function applyAutoxGate(
 
   if (gateIndex === 0 && session.live.openRunId == null) {
     const runId = session.nextRunId
-    tags[edgeKey] = { runId, gateIndex: 0 }
+    tags[edgeKey] = { runId, gateIndex: 0, opensOnly: true }
     return {
       ...session,
       nextRunId: runId + 1,
@@ -468,8 +471,13 @@ export function autoxTimeTones(history: AutoxRunRow[]): Map<number, Array<F1Time
   return tones
 }
 
+/** `SS.mmm` below a minute, `M:SS.mmm` from 60 s. */
 export function formatAutoxTime(ms: number | null | undefined): string {
-  return formatSsUuu(ms)
+  const total = ms == null || !Number.isFinite(ms) ? 0 : Math.round(ms)
+  if (total < 60_000) {
+    return formatSsUuu(ms)
+  }
+  return `${Math.floor(total / 60_000)}:${formatSsUuu(total % 60_000)}`
 }
 
 export function pruneAutoxTags(session: AutoxSession, retain: Set<string>): AutoxSession {
@@ -501,22 +509,28 @@ export function reassignAutoxTag(
     return rebuildFromTags({ ...session, tags })
   }
   const runId = existing?.runId ?? spanRunId ?? session.nextRunId
+  let opensOnly = existing?.gateIndex === gateIndex && existing.opensOnly
   for (const [key, mark] of Object.entries(tags)) {
     if (key !== edgeKey && mark.runId === runId && mark.gateIndex === gateIndex) {
+      opensOnly = opensOnly || mark.opensOnly
       delete tags[key]
     }
   }
-  tags[edgeKey] = { runId, gateIndex }
+  tags[edgeKey] = { runId, gateIndex, ...(opensOnly ? { opensOnly: true } : {}) }
   const nextRunId = Math.max(session.nextRunId, runId + 1)
   return rebuildFromTags({ ...session, tags, nextRunId })
 }
 
 function rebuildFromTags(session: AutoxSession): AutoxSession {
   const byRun = new Map<number, Map<number, bigint>>()
+  const openedFresh = new Set<number>()
   for (const [key, mark] of Object.entries(session.tags)) {
     const us = edgeUsFromKey(key)
     if (us == null) {
       continue
+    }
+    if (mark.gateIndex === 0 && mark.opensOnly) {
+      openedFresh.add(mark.runId)
     }
     const gates = byRun.get(mark.runId) ?? new Map<number, bigint>()
     gates.set(mark.gateIndex, us)
@@ -530,7 +544,8 @@ function rebuildFromTags(session: AutoxSession): AutoxSession {
     if (!gates) {
       continue
     }
-    const next = i + 1 < runIds.length ? byRun.get(runIds[i + 1]) : undefined
+    const nextId = runIds[i + 1]
+    const next = nextId != null && !openedFresh.has(nextId) ? byRun.get(nextId) : undefined
     const sections = emptySections(session.nodeCount)
     for (let gate = 0; gate < session.nodeCount; gate++) {
       const from = gates.get(gate)

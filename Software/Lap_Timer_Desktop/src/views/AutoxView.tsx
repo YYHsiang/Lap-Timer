@@ -1,64 +1,90 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { memo, useCallback, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { AutoxTrackSvg, type AutoxPinStatus } from '@/components/AutoxTrackSvg'
+import { HistoryPane } from '@/components/HistoryPane'
+import { PhotoeyePopover, popoverAnchor, type PopoverAnchor } from '@/components/PhotoeyePopover'
+import { RawEdgeList, type RawTagChoice, type RawTagMark } from '@/components/RawEdgeList'
+import { TimerStatusBar } from '@/components/TimerStatusBar'
 import {
   activeSectionIndex,
+  autoxGatesAssigned,
   autoxTimeTones,
   canAddAutoxNode,
   formatAutoxTime,
   liveSectionMs,
   MAX_AUTOX_NODES,
-  tagLabel
+  tagLabel,
+  type AutoxRunRow
 } from '@/lib/autoxRun'
-import { formatGateWall, gateEdgeMatchesSlave, gateEdgeTagKey, type F1TimeTone } from '@/lib/skidpadRun'
+import { photoeyeSync } from '@/lib/clockSync'
+import type { F1TimeTone } from '@/lib/skidpadRun'
+import { useNow } from '@/lib/useNow'
 import {
-  deriveLoraConnected,
+  autoxGateReady,
   formatDeviceCodeForDisplay,
-  isSyntheticDeviceCode,
+  readySlaves,
   shortDeviceCode,
   useAppStore,
-  type Device,
-  type NdjsonEvent
+  type Device
 } from '@/store/appStore'
 
 function toneClass(tone: F1TimeTone | null | undefined): string | undefined {
   return tone ? `skidpad-time ${tone}` : undefined
 }
 
-function edgeKey(evt: NdjsonEvent): string | null {
-  const tsUs = typeof evt.ts_us === 'string' ? evt.ts_us : undefined
-  if (!tsUs) {
-    return null
-  }
-  return gateEdgeTagKey(
-    tsUs,
-    typeof evt.dev_eui === 'string' ? evt.dev_eui : undefined,
-    typeof evt.dev_addr === 'number' ? evt.dev_addr : undefined,
-    typeof evt.device_code === 'string' ? evt.device_code : undefined
-  )
-}
-
-/** Master gate_edge lines carry the master's device_code. The card shows the slave that hit. */
-function rawDeviceLabel(evt: NdjsonEvent, devices: Device[]): string {
-  const slave = devices.find((device) => device.role === 'slave' && gateEdgeMatchesSlave(evt, device))
-  if (slave?.deviceCode) {
-    return slave.deviceCode.slice(0, 8).toUpperCase()
-  }
-  const eui = typeof evt.dev_eui === 'string' ? evt.dev_eui : ''
-  if (eui.length >= 8) {
-    return eui.slice(-8).toUpperCase()
-  }
-  return '—'
-}
-
 function gateName(gateIndex: number): string {
   return gateIndex === 0 ? 'start/finish' : `node ${gateIndex}`
 }
 
+const AutoxHistoryTable = memo(function AutoxHistoryTable(props: { history: AutoxRunRow[]; sectionCount: number }) {
+  const { history, sectionCount } = props
+  const tones = useMemo(() => autoxTimeTones(history), [history])
+  const headers = Array.from({ length: sectionCount }, (_, i) => `S${i + 1}`)
+  return (
+    <table className="skidpad-history-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          {headers.map((label) => (
+            <th key={label}>{label}</th>
+          ))}
+          <th>Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {history.length === 0 ? (
+          <tr>
+            <td colSpan={headers.length + 2} className="muted">
+              No laps yet
+            </td>
+          </tr>
+        ) : (
+          history.map((row) => {
+            const rowTones = tones.get(row.id)
+            return (
+              <tr key={`${row.id}-${row.animKey}`} className="skidpad-history-row">
+                <td>{row.id}</td>
+                {headers.map((label, index) => {
+                  const ms = row.sections[index] ?? null
+                  return (
+                    <td key={label} className={toneClass(ms == null ? null : rowTones?.[index])}>
+                      {ms == null ? '—' : formatAutoxTime(ms)}
+                    </td>
+                  )
+                })}
+                <td className={toneClass(row.totalMs == null ? null : rowTones?.[row.sections.length])}>
+                  {row.totalMs == null ? '—' : formatAutoxTime(row.totalMs)}
+                </td>
+              </tr>
+            )
+          })
+        )}
+      </tbody>
+    </table>
+  )
+})
+
 export function AutoxView() {
   const devices = useAppStore((s) => s.devices)
-  const events = useAppStore((s) => s.events)
-  const connectedPaths = useAppStore((s) => s.connectedPaths)
-  const masterDeviceCode = useAppStore((s) => s.masterDeviceCode)
   const settings = useAppStore((s) => s.autoxSettings)
   const saveAutoxSettings = useAppStore((s) => s.saveAutoxSettings)
   const session = useAppStore((s) => s.autoxSession)
@@ -68,66 +94,17 @@ export function AutoxView() {
   const insertAutoxNodeAt = useAppStore((s) => s.insertAutoxNodeAt)
   const removeAutoxNodeAt = useAppStore((s) => s.removeAutoxNodeAt)
   const reassignAutoxTag = useAppStore((s) => s.reassignAutoxTag)
-  const linkIntervalMs = useAppStore((s) => s.appSettings.linkCheckIntervalMs)
+  const syncClock = useAppStore((s) => s.syncClock)
+  const setView = useAppStore((s) => s.setView)
 
   const paneRef = useRef<HTMLElement>(null)
-  const [pane, setPane] = useState<'history' | 'raw'>('history')
-  const [assign, setAssign] = useState<{ gate: number; x: number; y: number } | null>(null)
-  const [nowMs, setNowMs] = useState(() => Date.now())
-  const [debounceText, setDebounceText] = useState(String(settings.debounceMs))
-  const [openTagKey, setOpenTagKey] = useState<string | null>(null)
+  const [assign, setAssign] = useState<{ gate: number; anchor: PopoverAnchor } | null>(null)
+  const closeAssign = useCallback(() => setAssign(null), [])
+  const nowMs = useNow(session.live.phase === 'running' ? 50 : 1000)
 
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 50)
-    return () => window.clearInterval(id)
-  }, [])
-
-  useEffect(() => {
-    if (assign == null) {
-      return
-    }
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target
-      if (!(target instanceof Node)) {
-        return
-      }
-      if (target instanceof Element && target.closest('.autox-popover, .autox-pin, .autox-gate-chip')) {
-        return
-      }
-      setAssign(null)
-    }
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setAssign(null)
-      }
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [assign])
-
-  const master = devices.find((d) => d.deviceCode === masterDeviceCode)
-  const masterConnected = Boolean(master?.comPath && connectedPaths.includes(master.comPath))
-  const slaves = useMemo(
-    () =>
-      devices.filter(
-        (d) => d.role === 'slave' && d.status === 'ready' && !isSyntheticDeviceCode(d.deviceCode)
-      ),
-    [devices]
-  )
-
-  const assignedCodes = settings.gates.map((gate) => gate.deviceCode)
-  const gateReady = settings.gates.map((gate) => {
-    const code = gate.deviceCode
-    return code != null && slaves.some((d) => d.deviceCode === code)
-  })
-  const gatesReady =
-    assignedCodes.length === settings.nodeCount + 1 &&
-    gateReady.every(Boolean) &&
-    new Set(assignedCodes).size === assignedCodes.length
+  const slaves = useMemo(() => readySlaves(devices), [devices])
+  const gateReady = autoxGateReady(settings, devices)
+  const gatesReady = gateReady.every(Boolean) && autoxGatesAssigned(settings)
 
   const persist = async (next = useAppStore.getState().autoxSettings) => {
     await saveAutoxSettings(next)
@@ -136,21 +113,17 @@ export function AutoxView() {
   const addNode = (insertAt: number) => {
     insertAutoxNodeAt(insertAt)
     void persist()
-    setAssign(null)
+    closeAssign()
   }
 
   const removeNode = (gateIndex: number) => {
     removeAutoxNodeAt(gateIndex)
     void persist()
-    setAssign(null)
+    closeAssign()
   }
 
   const history = session.history
-  const tones = useMemo(() => autoxTimeTones(history), [history])
-  const runningMs = liveSectionMs(session.live, nowMs)
-  const activeSection = activeSectionIndex(session)
   const sectionCount = settings.nodeCount + 1
-  const sectionHeaders = Array.from({ length: sectionCount }, (_, i) => `S${i + 1}`)
   const courseOpen = !session.started
   const canAdd = courseOpen && canAddAutoxNode(settings.nodeCount)
   const canRemove = courseOpen && settings.nodeCount > 0
@@ -160,7 +133,7 @@ export function AutoxView() {
     const code = gate.deviceCode
     return {
       gateIndex,
-      assigned: Boolean(ready),
+      assigned: ready,
       label: ready && code ? shortDeviceCode(code) || formatDeviceCodeForDisplay(code) : 'Assign'
     }
   })
@@ -184,61 +157,38 @@ export function AutoxView() {
     return 'Each gate needs its own ready slave'
   })()
 
-  const rawRows = useMemo(() => {
-    const rows: Array<{
-      key: string
-      evt: NdjsonEvent
-      date: string | null
-      hm: string
-      ssMmm: string
-      full: string
-      device: string
-      gateIndex: number | null
-      runId: number | null
-    }> = []
-    let previousDate: string | null = null
-    for (const evt of [...events].reverse()) {
-      if (evt.evt !== 'gate_edge') {
-        continue
-      }
-      const tsUs = typeof evt.ts_us === 'string' ? evt.ts_us : ''
-      const wall = tsUs ? formatGateWall(tsUs) : null
-      const key = edgeKey(evt) ?? `edge-${rows.length}`
-      const date = wall && wall.date !== previousDate ? wall.date : null
-      if (wall) {
-        previousDate = wall.date
-      }
-      const mark = session.tags[key]
-      rows.push({
-        key,
-        evt,
-        date,
-        hm: wall?.hm ?? '',
-        ssMmm: wall?.ssMmm ?? tsUs,
-        full: wall?.full ?? tsUs,
-        device: rawDeviceLabel(evt, devices),
-        gateIndex: mark?.gateIndex ?? null,
-        runId: mark?.runId ?? null
-      })
-    }
-    return rows
-  }, [events, session.tags, devices])
+  // One gate times a lap with a single clock, so only a split course depends on Time Sync.
+  const unsynced =
+    sectionCount < 2
+      ? []
+      : settings.gates
+          .map((gate) => gate.deviceCode)
+          .filter((code): code is string => code != null && photoeyeSync(syncClock, code).state !== 'synced')
 
-  const openAssign = (gateIndex: number, clientX: number, clientY: number) => {
-    if (session.started) {
-      return
+  const tagChoices = useMemo<RawTagChoice<number>[]>(
+    () =>
+      Array.from({ length: settings.nodeCount + 1 }, (_, value) => ({
+        value,
+        label: tagLabel(value),
+        tone: 'start'
+      })),
+    [settings.nodeCount]
+  )
+  const marks = useMemo(() => {
+    const out: Record<string, RawTagMark<number>> = {}
+    for (const [key, mark] of Object.entries(session.tags)) {
+      out[key] = { runId: mark.runId, value: mark.gateIndex }
     }
-    const pane = paneRef.current?.getBoundingClientRect()
-    if (!pane) {
-      return
+    return out
+  }, [session.tags])
+
+  const openAssign = (gate: number, event: SyntheticEvent<Element>) => {
+    if (!session.started && paneRef.current) {
+      setAssign({ gate, anchor: popoverAnchor(event, paneRef.current) })
     }
-    const width = 268
-    const x = Math.min(Math.max(8, clientX - pane.left + 12), Math.max(8, pane.width - width - 8))
-    const y = Math.min(Math.max(8, clientY - pane.top - 12), Math.max(8, pane.height - 280))
-    setAssign({ gate: gateIndex, x, y })
   }
 
-  const assignSlave = async (device: Device) => {
+  const assignSlave = (device: Device) => {
     if (assign == null) {
       return
     }
@@ -247,21 +197,25 @@ export function AutoxView() {
         ? { deviceCode: device.deviceCode, devEui: device.devEui ?? device.uid64 ?? null }
         : gate
     )
-    await persist({ ...settings, gates })
-    setAssign(null)
+    void persist({ ...settings, gates })
+    closeAssign()
   }
 
-  const runLabel = session.started ? (session.live.phase === 'running' ? 'Running' : 'Ready') : 'Setup'
+  const usedLabel = (device: Device) => {
+    const usedAt = settings.gates.findIndex(
+      (gate, index) => index !== assign?.gate && gate.deviceCode === device.deviceCode
+    )
+    return usedAt < 0 ? null : `In use · ${usedAt === 0 ? 'S/F' : `Node ${usedAt}`}`
+  }
 
   return (
     <div className="skidpad-view autox-view">
-      <div className="skidpad-status-bar">
-        <span>
-          Master:{' '}
-          <strong className={masterConnected ? 'ok' : 'bad'}>
-            {masterConnected ? 'Connected' : 'Disconnected'}
-          </strong>
-        </span>
+      <TimerStatusBar
+        mode="AutoX"
+        runLabel={session.started ? (session.live.phase === 'running' ? 'Running' : 'Ready') : 'Setup'}
+        debounceMs={settings.debounceMs}
+        onDebounceChange={(debounceMs) => void persist({ ...settings, debounceMs })}
+      >
         <div className={`autox-stepper${session.started ? ' locked' : ''}`}>
           <span>Sections</span>
           <div className="autox-stepper-box">
@@ -285,29 +239,19 @@ export function AutoxView() {
           </div>
           {session.started && <span className="autox-locked">locked</span>}
         </div>
-        <span>
-          Run: <strong>{runLabel}</strong>
-        </span>
-        <label className="skidpad-debounce">
-          Debounce
-          <input
-            type="text"
-            inputMode="numeric"
-            aria-label="Debounce milliseconds"
-            value={debounceText}
-            onBlur={() => setDebounceText(String(settings.debounceMs))}
-            onChange={(event) => {
-              const value = event.target.value
-              setDebounceText(value)
-              if (!/^\d+$/.test(value)) {
-                return
-              }
-              void persist({ ...settings, debounceMs: Number(value) })
-            }}
-          />
-          ms
-        </label>
-      </div>
+      </TimerStatusBar>
+
+      {unsynced.length > 0 && (
+        <div className="timer-sync-warning" role="status">
+          <span>
+            Not confirmed in sync: <strong>{unsynced.map(formatDeviceCodeForDisplay).join(', ')}</strong>. Section
+            times may be wrong.
+          </span>
+          <button type="button" className="ghost" onClick={() => setView('timesync')}>
+            Open Time Sync
+          </button>
+        </div>
+      )}
 
       <div className="skidpad-body">
         <section className="skidpad-diagram-pane" ref={paneRef}>
@@ -316,12 +260,10 @@ export function AutoxView() {
             editable={courseOpen}
             pins={pins}
             sections={session.live.sections}
-            runningMs={runningMs}
-            activeSection={activeSection}
+            runningMs={liveSectionMs(session.live, nowMs)}
+            activeSection={activeSectionIndex(session)}
             onAddNode={addNode}
-            onPinClick={(gateIndex, event: MouseEvent<SVGGElement>) =>
-              openAssign(gateIndex, event.clientX, event.clientY)
-            }
+            onPinClick={openAssign}
           />
           <div className="autox-setup">
             <p className="autox-hint">
@@ -344,7 +286,7 @@ export function AutoxView() {
                     type="button"
                     className={`autox-gate-chip${ready ? ' ok' : ' need'}`}
                     disabled={session.started}
-                    onClick={(event) => openAssign(gateIndex, event.clientX, event.clientY)}
+                    onClick={(event) => openAssign(gateIndex, event)}
                   >
                     <span className="dot" />
                     <strong>{tagLabel(gateIndex)}</strong>
@@ -367,7 +309,7 @@ export function AutoxView() {
                   disabled={!gatesReady}
                   onClick={() => {
                     startAutox()
-                    setAssign(null)
+                    closeAssign()
                   }}
                 >
                   Done
@@ -380,196 +322,39 @@ export function AutoxView() {
             {startReason && <p className="autox-reason">{startReason}</p>}
           </div>
           {assign != null && (
-            <div
-              className="autox-popover"
-              style={{ left: assign.x, top: assign.y }}
-              role="dialog"
-              aria-label={assign.gate === 0 ? 'Assign start/finish photoeye' : `Assign node ${assign.gate} photoeye`}
-            >
-              <h2>{assign.gate === 0 ? 'Start / finish' : `Node ${assign.gate}`}</h2>
-              <p>
-                {assign.gate === 0
+            <PhotoeyePopover
+              title={assign.gate === 0 ? 'Start / finish' : `Node ${assign.gate}`}
+              description={
+                assign.gate === 0
                   ? 'Starts and ends the lap. Pick its photoeye.'
-                  : `Splits S${assign.gate} and S${assign.gate + 1}. Pick its photoeye.`}
-              </p>
-              {slaves.length === 0 ? (
-                <p className="muted">No ready slaves — add/join a slave on Devices first.</p>
-              ) : (
-                <ul>
-                  {slaves.map((device) => {
-                    const usedAt = settings.gates.findIndex(
-                      (gate, index) => index !== assign.gate && gate.deviceCode === device.deviceCode
-                    )
-                    const used = usedAt >= 0
-                    const online = deriveLoraConnected(device, Date.now(), linkIntervalMs)
-                    const selected = settings.gates[assign.gate]?.deviceCode === device.deviceCode
-                    return (
-                      <li key={device.deviceCode}>
-                        <button
-                          type="button"
-                          className={selected ? 'selected' : ''}
-                          disabled={used}
-                          onClick={() => void assignSlave(device)}
-                        >
-                          <span className={`dot ${online ? 'ok' : 'off'}`} />
-                          <span className="code">{formatDeviceCodeForDisplay(device.deviceCode)}</span>
-                          <span className={used ? 'muted' : online ? 'ok' : 'muted'}>
-                            {used
-                              ? `In use · ${usedAt === 0 ? 'S/F' : `Node ${usedAt}`}`
-                              : online
-                                ? 'LoRa OK'
-                                : 'LoRa stale'}
-                          </span>
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-              {assign.gate > 0 && courseOpen && (
-                <>
-                  <div className="autox-popover-rule" />
-                  <button type="button" className="autox-remove" onClick={() => removeNode(assign.gate)}>
-                    Remove node
-                  </button>
-                </>
-              )}
-            </div>
+                  : `Splits S${assign.gate} and S${assign.gate + 1}. Pick its photoeye.`
+              }
+              anchor={assign.anchor}
+              slaves={slaves}
+              selectedCode={settings.gates[assign.gate]?.deviceCode ?? null}
+              usedLabel={usedLabel}
+              openerSelector=".autox-pin, .autox-gate-chip"
+              onPick={assignSlave}
+              onClose={closeAssign}
+              footer={
+                assign.gate > 0 && courseOpen ? (
+                  <>
+                    <div className="photoeye-popover-rule" />
+                    <button type="button" className="photoeye-popover-remove" onClick={() => removeNode(assign.gate)}>
+                      Remove node
+                    </button>
+                  </>
+                ) : null
+              }
+            />
           )}
         </section>
 
-        <aside className="skidpad-history-pane" data-flash={history[0]?.animKey ?? 0}>
-          <div className="time-sync-capsule skidpad-pane-switch">
-            <button
-              type="button"
-              className={pane === 'history' ? 'active' : ''}
-              onClick={() => setPane('history')}
-            >
-              Time History
-            </button>
-            <button type="button" className={pane === 'raw' ? 'active' : ''} onClick={() => setPane('raw')}>
-              Raw data
-            </button>
-          </div>
-          {pane === 'history' ? (
-            <div className="skidpad-history-scroll">
-              <table className="skidpad-history-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    {sectionHeaders.map((label) => (
-                      <th key={label}>{label}</th>
-                    ))}
-                    <th>Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {history.length === 0 ? (
-                    <tr>
-                      <td colSpan={sectionHeaders.length + 2} className="muted">
-                        No laps yet
-                      </td>
-                    </tr>
-                  ) : (
-                    history.map((row) => {
-                      const rowTones = tones.get(row.id)
-                      return (
-                        <tr key={`${row.id}-${row.animKey}`} className="skidpad-history-row">
-                          <td>{row.id}</td>
-                          {sectionHeaders.map((_, index) => {
-                            const ms = row.sections[index] ?? null
-                            return (
-                              <td key={index} className={toneClass(ms == null ? null : rowTones?.[index])}>
-                                {ms == null ? '—' : formatAutoxTime(ms)}
-                              </td>
-                            )
-                          })}
-                          <td className={toneClass(row.totalMs == null ? null : rowTones?.[row.sections.length])}>
-                            {row.totalMs == null ? '—' : formatAutoxTime(row.totalMs)}
-                          </td>
-                        </tr>
-                      )
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="skidpad-history-scroll">
-              <div className="skidpad-raw">
-                <div className="skidpad-raw-head">
-                  <span>#</span>
-                  <span>tag</span>
-                  <span />
-                </div>
-                {rawRows.length === 0 ? (
-                  <p className="muted skidpad-raw-empty">No gate edges yet</p>
-                ) : (
-                  <ul className="skidpad-raw-list">
-                    {rawRows.map((row) => (
-                      <li key={row.key} className="skidpad-raw-row">
-                        <div className="skidpad-raw-rail">
-                          {row.runId != null ? <span className="skidpad-raw-num">{row.runId}</span> : null}
-                        </div>
-                        <div className="skidpad-tag-slot">
-                          <div className="skidpad-tag-anchor" data-open={openTagKey === row.key ? 'true' : undefined}>
-                            <button
-                              type="button"
-                              className={row.gateIndex == null ? 'skidpad-tag skidpad-tag-empty' : 'skidpad-tag start'}
-                              onClick={() => setOpenTagKey((current) => (current === row.key ? null : row.key))}
-                            >
-                              {row.gateIndex == null ? 'Tag' : tagLabel(row.gateIndex)}
-                            </button>
-                            {openTagKey === row.key && (
-                              <ul className="skidpad-tag-list">
-                                {Array.from({ length: settings.nodeCount + 1 }, (_, gateIndex) => (
-                                  <li key={gateIndex}>
-                                    <button
-                                      type="button"
-                                      className="skidpad-tag start"
-                                      onClick={() => {
-                                        reassignAutoxTag(row.key, gateIndex, row.runId)
-                                        setOpenTagKey(null)
-                                      }}
-                                    >
-                                      {tagLabel(gateIndex)}
-                                    </button>
-                                  </li>
-                                ))}
-                                <li>
-                                  <button
-                                    type="button"
-                                    className="skidpad-tag skidpad-tag-empty"
-                                    onClick={() => {
-                                      reassignAutoxTag(row.key, null, row.runId)
-                                      setOpenTagKey(null)
-                                    }}
-                                  >
-                                    none
-                                  </button>
-                                </li>
-                              </ul>
-                            )}
-                          </div>
-                        </div>
-                        <article className="skidpad-raw-card" title={row.full || undefined}>
-                          {row.date && <div className="skidpad-raw-date">{row.date}</div>}
-                          <div className="skidpad-raw-time-row">
-                            <div className="skidpad-raw-time">
-                              {row.hm && <span className="skidpad-raw-hm">{row.hm}</span>}
-                              <span className="skidpad-raw-ss">{row.ssMmm || '—'}</span>
-                            </div>
-                          </div>
-                          <div className="skidpad-raw-device">{row.device}</div>
-                        </article>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
-          )}
-        </aside>
+        <HistoryPane
+          flashKey={history[0]?.animKey ?? 0}
+          history={<AutoxHistoryTable history={history} sectionCount={sectionCount} />}
+          raw={<RawEdgeList marks={marks} choices={tagChoices} onReassign={reassignAutoxTag} />}
+        />
       </div>
     </div>
   )

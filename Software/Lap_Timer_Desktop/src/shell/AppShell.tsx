@@ -1,13 +1,23 @@
-import { useEffect, useState } from 'react'
-import { useAppStore } from '@/store/appStore'
-import { queryBoard } from '@/lib/serialQuery'
+import { useEffect } from 'react'
+import { useAppStore, type AppView } from '@/store/appStore'
 import { SettingsView } from '@/views/SettingsView'
 import { DevicesView } from '@/views/DevicesView'
 import { LogsView } from '@/views/LogsView'
-import { CommandView } from '@/views/CommandView'
 import { TimeSyncView } from '@/views/TimeSyncView'
-import { SkidpadView } from '@/views/SkidpadView'
-import { AutoxView } from '@/views/AutoxView'
+import { TimerView } from '@/views/TimerView'
+
+const TABS: { view: AppView; label: string }[] = [
+  { view: 'devices', label: 'Devices' },
+  { view: 'timesync', label: 'Time Sync' },
+  { view: 'timer', label: 'Timer' },
+  { view: 'logs', label: 'Logs' },
+  { view: 'settings', label: 'Settings' }
+]
+
+const CANVAS_CLASS: Partial<Record<AppView, string>> = {
+  timer: ' skidpad-canvas',
+  logs: ' logs-canvas'
+}
 
 export function AppShell() {
   const view = useAppStore((s) => s.view)
@@ -20,20 +30,11 @@ export function AppShell() {
   const ingestEvent = useAppStore((s) => s.ingestEvent)
   const loadDevices = useAppStore((s) => s.loadDevices)
   const loadAppSettings = useAppStore((s) => s.loadAppSettings)
-  const upsertDevice = useAppStore((s) => s.upsertDevice)
-  const persistDevices = useAppStore((s) => s.persistDevices)
   const tickLoraLinks = useAppStore((s) => s.tickLoraLinks)
 
-  const [ports, setPorts] = useState<
-    { path: string; serialNumber?: string; manufacturer?: string }[]
-  >([])
-  const [pickPort, setPickPort] = useState('')
-  const [showConnect, setShowConnect] = useState(false)
-  const masterDevice = devices.find((device) => device.deviceCode === masterDeviceCode)
-  const masterConnected = Boolean(
-    masterDevice?.comPath && connectedPaths.includes(masterDevice.comPath)
-  )
-  const masterPath = masterDevice?.comPath
+  const masterPath = devices.find((device) => device.deviceCode === masterDeviceCode)?.comPath
+  const masterConnected = Boolean(masterPath && connectedPaths.includes(masterPath))
+  const tabsLocked = samplingSessionActive && view === 'timesync'
 
   useEffect(() => {
     void loadDevices()
@@ -43,7 +44,6 @@ export function AppShell() {
     void useAppStore.getState().loadEventLogPath()
     const unsubLine = window.lapTimer.serial.onLine((obj) => ingestEvent(obj))
     const unsubStatus = window.lapTimer.serial.onStatus((status) => setPortStatus(status))
-    void window.lapTimer.serial.list().then(setPorts)
     return () => {
       unsubLine()
       unsubStatus()
@@ -55,198 +55,51 @@ export function AppShell() {
     return () => window.clearInterval(id)
   }, [tickLoraLinks])
 
-  const connectMaster = async () => {
-    if (!pickPort) {
-      return
-    }
-    const res = await window.lapTimer.serial.open(pickPort)
-    if (!res.ok) {
-      alert(res.error ?? 'Connect failed')
-      return
-    }
-    const board = await queryBoard(pickPort)
-    if (board.role !== 'master') {
-      await window.lapTimer.serial.close(pickPort)
-      alert('Selected COM port is not configured as a master device.')
-      return
-    }
-    upsertDevice({
-      deviceCode: board.deviceCode,
-      role: board.role,
-      initialized: board.initialized,
-      status: 'ready',
-      comPath: pickPort,
-      serialConnected: true,
-      addedAtMs: Date.now()
-    })
-    await persistDevices()
-    setShowConnect(false)
-  }
-
-  const disconnectMaster = async () => {
-    if (masterPath) {
-      await window.lapTimer.serial.close(masterPath)
-    }
-  }
-
-  const trySetView = (next: typeof view) => {
-    if (samplingSessionActive && next !== 'timesync') {
-      return
-    }
-    setView(next)
-  }
-
   return (
     <div className="app-shell">
       <header className="app-header">
         <h1>Lap Timer</h1>
-        <div className="header-actions">
-          <button
-            type="button"
-            className={`ghost${view === 'devices' ? ' active' : ''}`}
-            disabled={samplingSessionActive && view === 'timesync'}
-            title={
-              samplingSessionActive && view === 'timesync'
-                ? 'Sampling in progress — cancel first'
-                : undefined
-            }
-            onClick={() => trySetView('devices')}
-          >
-            Devices
-          </button>
-          <button
-            type="button"
-            className={`ghost${view === 'logs' ? ' active' : ''}`}
-            disabled={samplingSessionActive && view === 'timesync'}
-            title={
-              samplingSessionActive && view === 'timesync'
-                ? 'Sampling in progress — cancel first'
-                : undefined
-            }
-            onClick={() => trySetView('logs')}
-          >
-            Logs
-          </button>
-          <button
-            type="button"
-            className={`ghost${view === 'timesync' ? ' active' : ''}`}
-            onClick={() => trySetView('timesync')}
-          >
-            Time Sync
-          </button>
-          <button
-            type="button"
-            className={`ghost${view === 'skidpad' ? ' active' : ''}`}
-            disabled={samplingSessionActive && view === 'timesync'}
-            title={
-              samplingSessionActive && view === 'timesync'
-                ? 'Sampling in progress — cancel first'
-                : undefined
-            }
-            onClick={() => trySetView('skidpad')}
-          >
-            Skidpad
-          </button>
-          <button
-            type="button"
-            className={`ghost${view === 'autox' ? ' active' : ''}`}
-            disabled={samplingSessionActive && view === 'timesync'}
-            title={
-              samplingSessionActive && view === 'timesync'
-                ? 'Sampling in progress — cancel first'
-                : undefined
-            }
-            onClick={() => trySetView('autox')}
-          >
-            AutoX
-          </button>
-          <button
-            type="button"
-            className={`ghost${view === 'settings' ? ' active' : ''}`}
-            disabled={samplingSessionActive && view === 'timesync'}
-            title={
-              samplingSessionActive && view === 'timesync'
-                ? 'Sampling in progress — cancel first'
-                : undefined
-            }
-            onClick={() => trySetView('settings')}
-          >
-            Settings
-          </button>
-          <button
-            type="button"
-            className={`ghost${view === 'command' ? ' active' : ''}`}
-            disabled={samplingSessionActive && view === 'timesync'}
-            title={
-              samplingSessionActive && view === 'timesync'
-                ? 'Sampling in progress — cancel first'
-                : undefined
-            }
-            onClick={() => trySetView('command')}
-          >
-            Command
-          </button>
-          <span className={`pill${masterConnected ? ' connected' : ' disconnected'}`}>
-            <span className="dot" />
-            {masterConnected ? `Master ${masterPath ?? ''}` : 'Master disconnected'}
-          </span>
-          {masterConnected ? (
-            <button type="button" className="ghost" onClick={() => void disconnectMaster()}>
-              Disconnect
-            </button>
-          ) : (
-            <button type="button" className="primary" onClick={() => setShowConnect(true)}>
-              Connect
-            </button>
-          )}
-        </div>
+        <nav className="header-actions" aria-label="Pages">
+          {TABS.map((tab) => {
+            const locked = tabsLocked && tab.view !== 'timesync'
+            return (
+              <button
+                key={tab.view}
+                type="button"
+                className={`ghost${view === tab.view ? ' active' : ''}`}
+                aria-current={view === tab.view ? 'page' : undefined}
+                disabled={locked}
+                title={locked ? 'Sampling in progress — cancel first' : undefined}
+                onClick={() => setView(tab.view)}
+              >
+                {tab.label}
+              </button>
+            )
+          })}
+        </nav>
+        <span
+          className={`pill${masterConnected ? ' connected' : ' disconnected'}`}
+          role="status"
+          title={masterConnected ? `On ${masterPath}` : 'Connect the master from Devices'}
+        >
+          <span className="dot" />
+          {masterConnected ? 'Master connected' : 'Master disconnected'}
+        </span>
       </header>
 
-      <main className={`main-canvas${view === 'command' ? ' command-canvas' : ''}${view === 'skidpad' || view === 'autox' ? ' skidpad-canvas' : ''}`}>
-        {view === 'devices' ? (
+      <main className={`main-canvas${CANVAS_CLASS[view] ?? ''}`}>
+        {view === 'timer' ? (
+          <TimerView />
+        ) : view === 'devices' ? (
           <DevicesView />
-        ) : view === 'logs' ? (
-          <LogsView />
         ) : view === 'timesync' ? (
           <TimeSyncView />
-        ) : view === 'skidpad' ? (
-          <SkidpadView />
-        ) : view === 'autox' ? (
-          <AutoxView />
-        ) : view === 'settings' ? (
-          <SettingsView />
+        ) : view === 'logs' ? (
+          <LogsView />
         ) : (
-          <CommandView />
+          <SettingsView />
         )}
       </main>
-
-      {showConnect && (
-        <div className="add-flow-overlay" style={{ zIndex: 300 }}>
-          <div className="step">
-            <h2>Connect role master</h2>
-            <select value={pickPort} onChange={(e) => setPickPort(e.target.value)}>
-              <option value="">Select COM port…</option>
-              {ports.map((p) => (
-                <option key={p.path} value={p.path}>
-                  {(() => {
-                    const existing = devices.find((d) => d.comPath === p.path)
-                    if (!existing) {
-                      return p.path
-                    }
-                    return `${p.path}${existing.role === 'master' ? ' (master added)' : ' (added)'}`
-                  })()}
-                </option>
-              ))}
-            </select>
-            <button type="button" className="primary" onClick={() => void connectMaster()}>
-              Connect
-            </button>
-            <button type="button" className="ghost" onClick={() => setShowConnect(false)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

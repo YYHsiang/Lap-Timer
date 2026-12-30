@@ -1,5 +1,5 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
-import { join } from 'path'
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { basename, dirname, join } from 'path'
 import { appendFileSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs'
 import { SerialPort } from 'serialport'
 import { ReadlineParser } from '@serialport/parser-readline'
@@ -11,6 +11,9 @@ import {
   normalizeAutoxSettings,
   type AutoxSettings
 } from '../../src/lib/autoxRun'
+import type { LogFilter } from '../../src/lib/logExport'
+import type { TimerTagMap } from '../../src/lib/timerTags'
+import { exportCsv, listSessions, readSession, readTags, sessionPath, writeTags } from './logFiles'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -257,6 +260,47 @@ function appendSessionLog(evt: unknown): Promise<void> {
   })
 }
 
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/** Tags share the log write order, so a tag is never saved before its event. */
+async function saveSessionTags(tags: TimerTagMap): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await enqueueLogWrite(() => writeTags(sessionLogPath, tags))
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: errorText(err) }
+  }
+}
+
+/** `tags` comes from the page for this session. An earlier session uses its saved tags. */
+async function exportSessionCsv(
+  name: string,
+  filter: LogFilter,
+  tags?: TimerTagMap
+): Promise<{ ok: boolean; cancelled?: boolean; path?: string; rows?: number; error?: string }> {
+  try {
+    const logPath = sessionPath(dirname(sessionLogPath), name)
+    const options = {
+      title: 'Export log as CSV',
+      defaultPath: join(app.getPath('documents'), name.replace(/\.ndjson$/, '.csv')),
+      filters: [{ name: 'CSV', extensions: ['csv'] }]
+    }
+    const picked = mainWindow
+      ? await dialog.showSaveDialog(mainWindow, options)
+      : await dialog.showSaveDialog(options)
+    if (picked.canceled || !picked.filePath) {
+      return { ok: false, cancelled: true }
+    }
+    await logFileChain
+    const rows = await exportCsv(logPath, picked.filePath, filter, tags ?? readTags(logPath))
+    return { ok: true, path: picked.filePath, rows }
+  } catch (err) {
+    return { ok: false, error: errorText(err) }
+  }
+}
+
 function sendToRenderer(channel: string, payload: unknown): void {
   mainWindow?.webContents.send(channel, payload)
 }
@@ -318,14 +362,6 @@ async function openPort(path: string): Promise<{ ok: boolean; error?: string }> 
             line: trimmed
           })
         }
-      })
-
-      port.on('data', (chunk: Buffer) => {
-        sendToRenderer('serial:data', {
-          comPath: path,
-          serialNumber: session.serialNumber,
-          data: chunk.toString('utf8')
-        })
       })
 
       port.on('close', () => {
@@ -392,18 +428,6 @@ async function writeLine(path: string, cmd: string): Promise<{ ok: boolean; erro
   })
 }
 
-async function writeRaw(path: string, data: string): Promise<{ ok: boolean; error?: string }> {
-  const session = sessions.get(path)
-  if (!session?.port.isOpen) {
-    return { ok: false, error: `Port ${path} is not connected` }
-  }
-  return new Promise<{ ok: boolean; error?: string }>((resolve) => {
-    session.port.write(data, (err) => {
-      resolve(err ? { ok: false, error: err.message } : { ok: true })
-    })
-  })
-}
-
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -433,7 +457,6 @@ app.whenReady().then(() => {
   ipcMain.handle('serial:writeLine', async (_e, path: string, cmd: string) =>
     writeLine(path, cmd)
   )
-  ipcMain.handle('serial:write', async (_e, path: string, data: string) => writeRaw(path, data))
 
   ipcMain.handle('devices:load', async () => loadDevicesFile())
   ipcMain.handle('devices:save', async (_e, devices: unknown[]) => {
@@ -452,6 +475,20 @@ app.whenReady().then(() => {
     await appendSessionLog(evt)
     return { ok: true }
   })
+  ipcMain.handle('events:saveTags', async (_e, tags: TimerTagMap) => saveSessionTags(tags))
+  ipcMain.handle('events:sessions', async () =>
+    listSessions(dirname(sessionLogPath)).filter((item) => item.name !== basename(sessionLogPath))
+  )
+  ipcMain.handle('events:readSession', async (_e, name: string) => {
+    try {
+      return { ok: true, ...(await readSession(sessionPath(dirname(sessionLogPath), name))) }
+    } catch (err) {
+      return { ok: false, error: errorText(err) }
+    }
+  })
+  ipcMain.handle('events:exportCsv', async (_e, name: string, filter: LogFilter, tags?: TimerTagMap) =>
+    exportSessionCsv(name, filter, tags)
+  )
 
   ipcMain.handle('skidpadSettings:load', async () => loadSkidpadSettingsFile())
   ipcMain.handle('skidpadSettings:save', async (_e, settings: SkidpadSettings) => {

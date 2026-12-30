@@ -7,6 +7,7 @@ import {
   f1TimeTones,
   formatGateWall,
   formatSsUuu,
+  gateEdgeMatchesSlave,
   gateEdgeTagKey,
   parseTsUsToEpochUs,
   reassignSkidpadTag,
@@ -192,5 +193,19 @@ if (tones.get(1)?.right1Ms !== 'green') throw new Error('first record should tur
 if (tones.get(2)?.right1Ms !== 'yellow') throw new Error('slower time should be yellow')
 if (tones.get(3)?.right1Ms !== 'purple') throw new Error('new best should be purple')
 if (tones.get(3)?.left1Ms != null) throw new Error('empty split should stay uncolored')
+
+if (formatSsUuu(65_123) !== '65.123') throw new Error(`65 s ${formatSsUuu(65_123)}`)
+if (formatSsUuu(105_250) !== '99.999') throw new Error(`cap ${formatSsUuu(105_250)}`)
+
+// An offline slave can keep an address the master has since given to another slave.
+const sharedAddr = 637534209
+const edgeFromB = { dev_eui: '692952184C2071D7', dev_addr: sharedAddr }
+if (gateEdgeMatchesSlave(edgeFromB, { devEui: '692952180C3C69D7', devAddr: sharedAddr })) {
+  throw new Error('a shared address must not match another EUI')
+}
+if (!gateEdgeMatchesSlave(edgeFromB, { uid64: '692952184c2071d7', devAddr: 1 })) throw new Error('same EUI should match')
+if (!gateEdgeMatchesSlave({ dev_addr: sharedAddr }, { devEui: '692952180C3C69D7', devAddr: sharedAddr })) {
+  throw new Error('address should match when the edge has no EUI')
+}
 
 console.log('OK', formatSsUuu(t.avgRightMs), formatSsUuu(t.avgLeftMs))

@@ -4,6 +4,7 @@ import {
   autoxGatesAssigned,
   canAddAutoxNode,
   createAutoxSession,
+  formatAutoxTime,
   normalizeAutoxSettings,
   previewAutoxInsert,
   startAutoxSession
@@ -70,5 +71,12 @@ assert(session.tags.sf1?.runId === 2 && session.tags.sf1.gateIndex === 0, 'finis
 const idle = createAutoxSession(0)
 const ignored = applyAutoxGate(idle, 0, t0, 1000, 'before-done', 500)
 assert(ignored.tags['before-done'] == null, 'hits before Done are not timed')
+
+assert(formatAutoxTime(59_999) === '59.999', 'below a minute stays SS.mmm')
+assert(formatAutoxTime(60_000) === '1:00.000', 'a minute shows M:SS.mmm')
+assert(formatAutoxTime(65_123.4) === '1:05.123', 'past a minute keeps the seconds padded')
+assert(formatAutoxTime(105_250) === '1:45.250', 'past 100 s is not capped')
+assert(formatAutoxTime(59_999.6) === '1:00.000', 'rounding up reaches the minute format')
+assert(formatAutoxTime(null) === '00.000', 'no time')
 
 console.log('verify-autox-run ok')

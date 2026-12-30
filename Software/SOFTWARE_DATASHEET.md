@@ -41,7 +41,7 @@ Nodes share one firmware image. Role is stored on SD (`/settings.json`):
 
 **Multi-slave:** NS tracks EDs in a **heap-grown linked list** of device slots (no fixed count; join fails only on OOM → `lw_ns_oom`). All slaves share the same single-channel, half-duplex radio (one TX at a time). Class A RX1/RX2 timing is **per device**; Join-Accept has priority over data downlinks (LinkCheckAns / LinkADR). Missed RX1 advances to RX2. Join retries use DevEUI-seeded Ch.7 jitter (1–3 s). Practical scale is limited by **airtime**, not table size.
 
-**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Test** is measure-only GPIO metrology ([§5.1.2](#512-test-time-sync)). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.3](#513-wired-time-sync)). **PC** sets the master clock from the desktop local time ([§5.1.5](#515-pc-time-sync)). **RF** time sync was **removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.4](#514-gnss-pps)). Desktop Time sync **multi-selects** slaves on Test. Wired selects **one** slave. See [§5.1](#51-time-sync).
+**Time sync:** Master and ED share a soft wall clock (`LapTimerClock`, µs fold-on-read). **Test** is measure-only GPIO metrology ([§5.1.2](#512-test-time-sync)). **Wired** is what runs today: GPIO pin 33 plus drift compensation ([§5.1.3](#513-wired-time-sync)). **PC** sets the master clock from the desktop local time ([§5.1.5](#515-pc-time-sync)). **RF** time sync was **removed** from firmware and Desktop ([§5.1.1](#511-rf-removed)): lab residual about **60 ms**. **GNSS PPS** on every device is the intended sync ([§5.1.4](#514-gnss-pps)). The desktop **Time Sync** page runs these as three steps: **Set master clock** (PC), **Sync photoeyes** (Wired, one slave at a time) and **Check** (Test, several slaves). It also shows whether each photoeye is still in sync ([§5.1.6](#516-sync-status-on-the-desktop)). See [§5.1](#51-time-sync).
 
 **Desktop → Master only** for region/frequency/DR/TX/NbTrans. ED radio params after join are set over LoRa via LinkADR, not by pushing those commands to every slave. LinkCheck interval is pushed to connected slaves (and stored on Master SD as the network default).
 
@@ -361,9 +361,18 @@ Master and ED share a soft wall clock (`LapTimerClock`, µs, fold-on-read). LoRa
 | **GNSS PPS** | Each device aligns `LapTimerClock` to its own PPS | **Intended** for every device. Firmware not implemented ([§5.1.4](#514-gnss-pps)) |
 | **CAD** | Wake on CAD, then stamp RxDone | Roadmap ([§9](#9-future-functions)) |
 
-The desktop **Test** tab is measure-only lab metrology ([§5.1.2](#512-test-time-sync)). It is the check you run before or after a wired sync.
+**Desktop steps.** The Time Sync page has three numbered steps and one optional panel. Each step shows a tick when it is done. The page opens on the first step that is not done, and any step can be opened at any time.
 
-**Slave selection:** Test and Wired share one slave card. It lists every slave from the Devices page, including a slave with neither USB nor LoRa. The second line is the COM port when USB is open, and `-` when it is not. Each chip always shows a **USB** capsule and a **LoRa** capsule: colored when that link is up, gray when it is not. The desktop marks LoRa down after three missed LinkCheck periods (`3 × linkCheckIntervalMs`). A later probe marks it up again. Interval `0` does not clear LoRa. On **Test**, the card is **multi-select**. Only selected slaves with an open COM port are armed. On **Wired**, the card is **single-select**: click one slave, the heading names that device, and switching from Test keeps the first of a previous multi-select. A selection with no COM path syncs over LoRa when that link is up. The **PC** tab is [§5.1.5](#515-pc-time-sync).
+| Step on the page | Method | Section |
+|------------------|--------|---------|
+| **1. Set master clock** | PC | [§5.1.5](#515-pc-time-sync) |
+| **2. Sync photoeyes** | Wired, **Sync clocks only** | [§5.1.3](#513-wired-time-sync) |
+| **3. Check** | Test, measure only | [§5.1.2](#512-test-time-sync) |
+| **Drift compensation (optional)** | Wired, **Drift compensate** | [§5.1.3](#513-wired-time-sync) |
+
+The page calls a slave a **photoeye**. The method names Test, Wired and PC are kept in this document.
+
+**Slave selection:** Every step shares one photoeye card. It lists every slave from the Devices page, including a slave with neither USB nor LoRa. The second line is the sync status ([§5.1.6](#516-sync-status-on-the-desktop)). Each chip always shows a **USB** capsule and a **LoRa** capsule: colored when that link is up, gray when it is not. The USB capsule includes the COM port while it is open. The desktop marks LoRa down after three missed LinkCheck periods (`3 × linkCheckIntervalMs`). A later probe marks it up again. Interval `0` does not clear LoRa. On **Check**, the card is **multi-select** and starts with the photoeyes that are on USB. Only selected slaves with an open COM port are armed. On **Sync photoeyes** and **Drift compensation**, the card is **single-select**. Sync photoeyes starts with a photoeye that is not synced. After a successful sync it selects the next one and does not start it, because the pin 33 wire has to be moved first. A selection with no open COM port syncs over LoRa when that link is up. On **Set master clock** the chips are not selectable.
 
 ### 5.1.1 RF (removed)
 
@@ -373,7 +382,7 @@ The desktop **Test** tab is measure-only lab metrology ([§5.1.2](#512-test-time
 
 ### 5.1.2 Test time sync
 
-Measure-only lab check on the **Test** tab. It never writes an offset (`applyOffsetUs`) or a drift rate. Repeated pulses sample slave − master Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before or after a wired sync, or while the clocks free-run.
+Measure-only lab check, step **3. Check** on the desktop. It never writes an offset (`applyOffsetUs`) or a drift rate. Repeated pulses sample slave − master Δ so you can see whether drift is stable and estimate **drift rate** (µs/s) before or after a wired sync, or while the clocks free-run.
 
 Wired sync ([§5.1.3](#513-wired-time-sync)) applies a **one-time** offset via `applyOffsetUs` and does **not** lock oscillators. Each board’s `LapTimerClock` still runs on its own crystal, so Δ grows slowly over time (typically ppm-scale).
 
@@ -404,11 +413,11 @@ sequenceDiagram
   S-->>UI: sync_gpio_disarm_ack timeout
 ```
 
-CLI split `arm` / `fire` still exists. The Test UI uses the one-button sequence only.
+CLI split `arm` / `fire` still exists. The Check step uses the one-button sequence only. The step gets its tick when a pulse completes. It does not judge the size of Δ, so read the table. A later sync, clock set or restart removes the tick.
 
-**Continuous:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**; editable on Test for ad-hoc metrology). Free-running: no countdown modal and no navigation lock. Wired drift compensate ([§5.1.3](#513-wired-time-sync)) uses a countdown and blocks navigation. Same selection rules as a single **Send pulse**. Measure-only.
+**Continuous:** **Continuous** switch beside **Send pulse**. When ON, the desktop auto-fires Test pulses every **interval** seconds (default **3**; editable on Test for ad-hoc metrology). Free-running: no countdown modal and no navigation lock. It stops when you leave the Check step. Wired drift compensate ([§5.1.3](#513-wired-time-sync)) uses a countdown and blocks navigation. Same selection rules as a single **Send pulse**. Measure-only.
 
-**Drift chart:** After each successful pulse, the desktop appends one point per **selected** slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). Selected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. Wired drift compensate reuses this chart.
+**Drift chart:** After each successful pulse, the desktop appends one point per **selected** slave: **x** = elapsed time since Continuous was enabled (**t**, seconds); **y** = signed duration Δ = slave `ts_us` − master `ts_us` (µs). Selected slaves plot on one chart (up to **500** points per series; **Clear series** resets). Legend click toggles a slave’s scatter + fit line. Wired drift compensate reuses this chart. The series is cleared when the drift panel opens or closes, because Check plots compensated time and drift plots raw time.
 
 **RANSAC fit:** Per-slave **RANSAC linear regression** (`ransacLinear.ts` / `driftFitStats.ts`) on (t, Δ) — robust to occasional bad samples (GPIO/IRQ jitter, USB serial backlog). Random two-point hypotheses (≤100 iterations); inlier if |residual| ≤ **50 µs**; best inlier set refit by least squares. Reported KPI: **slope** = drift **µs/s** at **3 decimals** (e.g. `+1.500 µs/s`), **n**, and approximate **SE(slope)**.
 
@@ -424,8 +433,8 @@ CLI split `arm` / `fire` still exists. The Test UI uses the one-button sequence 
 **Why 3 s sample interval:**
 
 - For fixed wall time W, `SE(slope) ∝ √Δt` — shorter Δt helps slightly (more points), but **sub-3 s** (e.g. 1 s) triples USB/GPIO traffic and pulse-failure risk for little SE gain.
-- Longer intervals (5–10 s) need more wall time for the same SE; **3 s** balances Quick (~60 points / 3 min) and Precise (~300 points / 15 min) on the Wired tab.
-- The Test tab leaves the interval editable. Wired drift compensate locks **3 s** ([§5.1.3](#513-wired-time-sync)).
+- Longer intervals (5–10 s) need more wall time for the same SE; **3 s** balances Quick (~60 points / 3 min) and Precise (~300 points / 15 min) in the drift panel.
+- The Check step leaves the interval editable. Wired drift compensate locks **3 s** ([§5.1.3](#513-wired-time-sync)).
 
 ### 5.1.3 Wired time sync
 
@@ -445,7 +454,7 @@ One slave on pin 33 per fire. The operator connects that wire. The desktop does 
 | **Quick** (default) | **3 min** auto-stop | **3 s** fixed | Best-effort (~1–2 dp effective); **Low confidence** if SE > 0.0005 |
 | **Precise** | **10 / 15 / 20 min** (default 15) | **3 s** fixed | **Precise ready** when SE(slope) ≤ **0.0005** µs/s |
 
-Timed presets open a **countdown modal** that embeds the live **DriftChart** (same series as the page). Sidebar navigation and method tabs are blocked until Cancel or completion so the session is not lost.
+Timed presets open a **countdown modal** that embeds the live **DriftChart** (same series as the page). The page tabs and the Time Sync steps are blocked until Cancel or completion so the session is not lost.
 
 **Payload and commands (FPort 3):**
 
@@ -506,7 +515,7 @@ NMEA without a PPS pin is not this method (millisecond-class). Hardware lock: `H
 
 ### 5.1.5 PC time sync
 
-Sets the master’s soft clock from the desktop local time. A non-selectable **Master** chip (device code + COM) is on Test, Wired, and PC. Slave chips stay on Test and Wired only. The PC tab has one button, **Sync from PC**. It samples the PC local clock (`Date.getMilliseconds()` × 1000, range 0..999999) and sends `time set Y M D h m s us`. A spinner runs until the reply. **Synced** or **Failed** stays to the right of the button. Success also shows the ACK `ts_us` and Δ (ACK − sent). The command is master only. A slave answers `clock_set_fail` with `msg: master_only`. Success on the master is `clock_set_ok`, then `evt:time` with `wall` and `ts_us`. Slaves are unchanged until the next Wired sync. There is no Read button and no sync-event log.
+Sets the master’s soft clock from the desktop local time. This is step **1. Set master clock**. The top of the Time Sync page names the master and its COM port on every step. The step has one action, **Set from PC**. When photoeyes are already synced, it asks first, because every photoeye needs a new sync after the master clock is set. It samples the PC local clock (`Date.getMilliseconds()` × 1000, range 0..999999) and sends `time set Y M D h m s us`. A spinner runs until the reply. **Set** or **Failed** stays to the right of the button. Success also shows the ACK `ts_us`, Δ (ACK − sent) and a link to the next step. The command is master only. A slave answers `clock_set_fail` with `msg: master_only`. Success on the master is `clock_set_ok`, then `evt:time` with `wall` and `ts_us`. Slaves are unchanged until the next Wired sync. There is no Read button and no sync-event log.
 
 ```mermaid
 sequenceDiagram
@@ -527,6 +536,22 @@ sequenceDiagram
 ```
 
 ---
+
+### 5.1.6 Sync status on the desktop
+
+The desktop works this out from the events it has seen since it opened (`src/lib/clockSync.ts`). Nothing is stored on disk and the boards are not asked.
+
+| Status | When |
+|--------|------|
+| **Not confirmed** | No sync was seen since the app opened. The photoeye may still be in sync |
+| **Synced … ago** | `sync_commit` from the slave over USB, or `sync_ack` through the master over LoRa, with nothing after it that breaks the sync |
+| **Needs sync** | The master clock was set, the master restarted or the photoeye restarted after the last sync, or the last `gate_edge` was more than **60 s** from the master time |
+
+A restart is a board `ts` that goes back by more than **5 s**, because a board boots at `2026-01-01`. A clock set and a sync are not counted as a restart. Set master clock also counts as done when the master is within **5 s** of the PC, so reopening the app does not ask for a new set.
+
+**Limit for a photoeye that is only on LoRa.** The master does not forward the photoeye’s own clock, so a restart is not seen until its next `gate_edge`. That edge is off by far more than 60 s and turns the status to **Needs sync**. Small drift is not detected by this status. Use **Check** for that.
+
+AutoX uses the same status. A course with two or more sections shows a warning that names each photoeye that is not confirmed in sync, with a link to Time Sync. It does not block timing. One section has one photoeye and needs no sync.
 
 ### 5.2 LinkCheck probe (replaces ping)
 
@@ -609,7 +634,7 @@ Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or d
 
 Slave **A6** (Teensy pin 20) photoeye: `INPUT_PULLUP`, **FALLING** IRQ, **300 ms** debounce in firmware. Compensated `LapTimerClock` stamp; **confirmed** uplink. One photoeye per slave.
 
-The 300 ms gap is for mechanical contact bounce, and for not sending an uplink for each bounce. A hit inside it is dropped in the IRQ, so it is never stamped, logged, or uplinked. The desktop Skidpad and AutoX pages each have a separate, longer gap that only decides the lap tag ([§8.2](#82-skidpad), [§8.3](#83-autox)).
+The 300 ms gap is for mechanical contact bounce, and for not sending an uplink for each bounce. A hit inside it is dropped in the IRQ, so it is never stamped, logged, or uplinked. The desktop Skidpad and AutoX timers each have a separate, longer gap that only decides the lap tag ([§8.2](#82-skidpad), [§8.3](#83-autox)).
 
 The IRQ keeps up to **16** edges. Each slot stores the raw `micros()` stamp and the clock anchors copied at the edge. `poll()` converts a slot once, writes `gate_edge_local` (USB and SD), and pushes one FPort-1 uplink when the end device is joined and `Ready`. Edges that arrive during TX or the Class A windows stay in the ring and go out on later `Ready` periods, about one edge every 2 s at the default 1 s `RECEIVE_DELAY1`. A 17th edge in one burst is dropped and counted in `gate_edge_drop`.
 
@@ -636,7 +661,7 @@ Each queued edge is sent only when the slave is joined and the end-device state 
 | 1…8 | `ts_us` u64 LE | Compensated wall epoch µs |
 | 9…16 | `ts_us_raw` u64 LE | Raw epoch µs (pre-drift) |
 
-Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain: "compensated"`). That line’s `device_code` is the master. The slave writes `gate_edge_local` to USB and SD when the edge is stamped, including while an uplink is still in flight. Desktop **Skidpad** listens for `gate_edge`, tags the five used for a lap (`start`, `R1`, `R2`, `L1`, `L2`), and lists every `gate_edge` on Raw data ([§8.2](#82-skidpad)). Desktop **AutoX** uses the same `gate_edge` lines for the lap loop ([§8.3](#83-autox)).
+Master decrypts FPort 1 and emits USB NDJSON `evt: "gate_edge"` (`dev_addr`, `dev_eui`, `ts_us`, `ts_us_raw`, `ts_domain: "compensated"`). That line’s `device_code` is the master. The slave writes `gate_edge_local` to USB and SD when the edge is stamped, including while an uplink is still in flight. Desktop **Skidpad** listens for `gate_edge`, tags the five used for a lap (`start`, `R1`, `R2`, `L1`, `L2`), and lists every `gate_edge` on Raw data ([§8.2](#82-skidpad)). Desktop **AutoX** uses the same `gate_edge` lines for the lap loop ([§8.3](#83-autox)). Only the timer opened last times them ([§8.4](#84-timer-tab)).
 
 | Piece | Location |
 |-------|----------|
@@ -839,10 +864,13 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
-| **Time Sync** view | **Test** ([§5.1.2](#512-test-time-sync)) \| **Wired** ([§5.1.3](#513-wired-time-sync)) \| **PC** ([§5.1.5](#515-pc-time-sync)): Master chip on every tab (COM port or `-`, USB capsule only, gray when the port is closed). Test and Wired share every Devices-page slave. Each chip shows the COM port or `-`, and USB and LoRa capsules that turn gray when that link is down. Test multi-selects. Wired selects one. **Sync from PC** spinner, then **Synced** or **Failed**, ACK `ts_us` and Δ; Test Continuous drift chart (RANSAC 3 dp µs/s, free-running) + Compensation column; Wired **Sync clocks only** / **Drift compensate**. Closed-port Wired sync completes on `sync_ack`; Δ is `−offset_us` |
+| **Header** | Tabs: Devices, Time Sync, Timer, Logs, Settings. The app opens on **Devices**. The pill on the right only shows **Master connected** or **Master disconnected**, with the COM port in its tooltip. Connect and disconnect on **Devices** |
+| **Time Sync** view | **1. Set master clock** ([§5.1.5](#515-pc-time-sync)), **2. Sync photoeyes** ([§5.1.3](#513-wired-time-sync)), **3. Check** ([§5.1.2](#512-test-time-sync)), and **Drift compensation (optional)**. Every Devices-page slave is listed with its sync status ([§5.1.6](#516-sync-status-on-the-desktop)) and USB and LoRa capsules that turn gray when that link is down. Closed-port sync completes on `sync_ack`; Δ is `−offset_us` |
+| **Logs** view | This session or an older one, with timer, lap and tag columns, filters, search and **Export CSV**. See [§8.5](#85-logs-and-csv-export) |
 | **Devices** | Card top-right status badge (polled `status`); **Reconnect all** beside Add device |
-| **Skidpad** view | Cone figure-eight; live `SS.UUU`; **Time History** \| **Raw data**. Listens with no Start button. See [§8.2](#82-skidpad) |
-| **AutoX** view | Stadium lap with colored sections; **Edit course** unlocks assign and section changes; **Done** locks the course and it listens with no Start button; **Time History** \| **Raw data**. See [§8.3](#83-autox) |
+| **Timer** view | Opens a chooser with **Skidpad** and **AutoX**. The timer opened last records. See [§8.4](#84-timer-tab) |
+| **Skidpad** timer | Cone figure-eight; live `SS.UUU`; **Time History** \| **Raw data**. Listens with no Start button. See [§8.2](#82-skidpad) |
+| **AutoX** timer | Stadium lap with colored sections; **Edit course** unlocks assign and section changes; **Done** locks the course and it listens with no Start button; **Time History** \| **Raw data**. See [§8.3](#83-autox) |
 
 ### 8.1 Network settings (`appSettings.json`)
 
@@ -884,15 +912,15 @@ Connect Master USB to receive `link_probe_ul` while slaves probe over LoRa (slav
 
 ### 8.2 Skidpad
 
-Assign the start/finish slave on the sensor button. The choice is saved in `skidpadSettings.json` (`startFinishDeviceCode`). With no slave assigned, gate edges are still listed and none are tagged, and the run line reads **Idle**.
+Assign the start/finish slave on the sensor button. The choice is saved in `skidpadSettings.json` (`startFinishDeviceCode`). With no slave assigned, gate edges are still listed and none are tagged, and the run line reads **Setup**.
 
 The track is the cone figure-eight (`src/assets/skidpad-diagram.svg`). Live lap stacks use `SS.UUU` (capped at `99.999`). While a lap is running, that clock stays blue. A finished split stays the normal text color, and a finished average stays orange, until the run itself is **Finished**. Then every settled time on the figure-eight takes the same purple, green, or yellow as its Time History cell. LEFT / RIGHT labels and the sensor button stay on the drawing.
 
-The side pane is **Time History** | **Raw data**. Time History keeps the last **24** runs (`SKIDPAD_HISTORY_LIMIT`). Each run shows right 1, right 2, average right, left 1, left 2, and average left. Each column is colored on its own. A lower time is faster. **Purple** is the fastest value in that column, and a tie shares purple. **Green** set a best that a later run beat. **Yellow** did not improve the best so far. An empty split stays uncolored. Average numbers use those same colors. They are semibold and italic. The **Avg Right** and **Avg Left** header labels stay orange. Raw data keeps the `#` and `tag` header up even when no gate edge has arrived. Raw data cards take wall time from `ts_us`: `HH:MM` and `SS.mmm` (first three digits of the microseconds). `YYYY-MM-DD` is shown only when that date differs from the newer card. The device label is `device_code` sliced to 8 characters, the same cut Logs uses. The tooltip is the full `ts_us`.
+The side pane is **Time History** | **Raw data**. Time History keeps the last **24** runs (`SKIDPAD_HISTORY_LIMIT`). Each run shows right 1, right 2, average right, left 1, left 2, and average left. Each column is colored on its own. A lower time is faster. **Purple** is the fastest value in that column, and a tie shares purple. **Green** set a best that a later run beat. **Yellow** did not improve the best so far. An empty split stays uncolored. Average numbers use those same colors. They are semibold and italic. The **Avg Right** and **Avg Left** header labels stay orange. Raw data keeps the `#` and `tag` header up even when no gate edge has arrived. Raw data cards take wall time from `ts_us`: `HH:MM` and `SS.mmm` (first three digits of the microseconds). `YYYY-MM-DD` is shown only when that date differs from the newer card. The device label is the 8-character code of the photoeye, taken from the edge’s DevEUI. The master `device_code` on the uplink is not shown. The tooltip is the full `ts_us`.
 
-There is no Start button. The page listens as soon as it is open (`phase: armed`, label **Ready** when a slave is assigned). **Debounce** sits to the right of Run. It is a whole number of milliseconds, default **500**, saved as `debounceMs` in `skidpadSettings.json`. The next tag is added only when the photoeye hit gap (`ts_us`) is greater than that value. An equal gap does not tag. The firmware debounce in [§5.3](#53-photoeye--gate-edge-skidpad-autox) is 300 ms. A hit inside that gap is dropped in the IRQ. It never reaches the log or an uplink. The desktop Debounce is additional. It only withholds the next lap tag. The edge stays on Raw data. The longer gap stays in the app because a hit that is not used as a lap tag might still be worth keeping. No specific case for that is known yet. There is no 1.5 s minimum lap. **Reset** clears the live stopwatch and the open-run count only. History rows and raw edges stay. The next accepted edge is tag `start`.
+There is no Start button. Skidpad listens from the moment it is opened (`phase: armed`, label **Ready** when a slave is assigned), and keeps listening on other pages until AutoX is opened ([§8.4](#84-timer-tab)). **Debounce** sits to the right of Run. It is a whole number of milliseconds, default **500**, saved as `debounceMs` in `skidpadSettings.json`. The next tag is added only when the photoeye hit gap (`ts_us`) is greater than that value. An equal gap does not tag. The firmware debounce in [§5.3](#53-photoeye--gate-edge-skidpad-autox) is 300 ms. A hit inside that gap is dropped in the IRQ. It never reaches the log or an uplink. The desktop Debounce is additional. It only withholds the next lap tag. The edge stays on Raw data. The longer gap stays in the app because a hit that is not used as a lap tag might still be worth keeping. No specific case for that is known yet. There is no 1.5 s minimum lap. **Reset** clears the live stopwatch and the open-run count only. History rows and raw edges stay. The next accepted edge is tag `start`.
 
-The live run, the history rows, and the tag map live in the app store for this launch. A tag is written when the `gate_edge` is appended. They are not a second file. Each app opening creates `logs/YYYY-MM-DD_HHMMSS.ndjson` under the desktop user-data folder. Logs and Raw data share that file. The Logs page shows its full path. Older openings stay in the `logs` folder and are not loaded back. Quit does not delete the file. The file is append-only for the whole launch and keeps every line. The on-screen Logs and Raw data lists keep up to **100,000** lines. Past that, the oldest lines drop down to **99,000** on screen only. Other disk files stay `devices.json`, `appSettings.json`, and `skidpadSettings.json`.
+The live run, the history rows, and the tag map live in the app store for this launch. A tag is written when the `gate_edge` is appended. The tags are also saved beside the log file for Logs and the CSV export ([§8.5](#85-logs-and-csv-export)). Time History is not loaded back after a restart. Each app opening creates `logs/YYYY-MM-DD_HHMMSS.ndjson` under the desktop user-data folder. Logs and Raw data share that file. The Logs page shows its full path. Older openings stay in the `logs` folder and can be opened on Logs. Quit does not delete the file. The file is append-only for the whole launch and keeps every line. The on-screen Logs and Raw data lists keep up to **100,000** lines. Past that, the oldest lines drop down to **99,000** on screen only. Other disk files are `devices.json`, `appSettings.json`, `skidpadSettings.json`, `autoxSettings.json`, and one `.tags.json` beside each log that has timer tags.
 
 **How Raw data picks a row**
 
@@ -900,13 +928,13 @@ The source is the on-screen list, the same array Logs shows. It is not a second 
 
 A row is kept only when `evt` is `gate_edge`. Link probes, clock, and sync events stay on Logs. Order is newest first, the same reverse Logs uses.
 
-Membership is not “accepted edges.” An edge is listed when no start/finish slave is assigned, when it came from another device, or when the in-app debounce rejected it.
+Membership is not “accepted edges.” An edge is listed when no start/finish slave is assigned, when it came from another device, when the in-app debounce rejected it, or when Skidpad was not the timer recording at that moment.
 
-The tag is a lookup, not a filter. At append time, an edge is tagged only if it matches the assigned slave (`dev_eui` against `devEui` or `uid64`, otherwise `dev_addr`) and the photoeye hit gap is greater than the in-app debounce. The mark is stored under `ts_us|EUI|addr|device_code`. The chip sits between the run number and the time card. No mark means the row stays, with an empty tag slot and no run number. Tags are `start`, `R1`, `R2`, `L1`, and `L2`. The run number `#` matches Time History.
+The tag is a lookup, not a filter. At append time, an edge is tagged only if Skidpad is the recording timer, it matches the assigned slave (`dev_eui` against `devEui` or `uid64`, otherwise `dev_addr`), and the photoeye hit gap is greater than the in-app debounce. The mark is stored under `ts_us|EUI|addr|device_code`. The chip sits between the run number and the time card. No mark means the row stays, with an empty tag slot and no run number. Tags are `start`, `R1`, `R2`, `L1`, and `L2`. The run number `#` matches Time History.
 
 The chip opens a menu with those tags and **none**. Choosing a tag writes that edge. The raw row stays. The other chip that already has that tag is cleared, including when it sits on another run, and the new edge joins that run. The splits are rebuilt from the new stamp: right 1 is `R1` minus `start`, right 2 is `R2` minus `R1`, left 1 is `L1` minus `R2`, left 2 is `L2` minus `L1`. A missing end leaves that split empty. **none** clears that chip and the split that used it. A run that gave up its only edge stays in Time History with empty splits. When that edge was the open lap and the run now has `L2`, the stopwatch stops and Run shows Finished. On the open run, the running clock and the next automatic tag follow the tags that remain, in order from `start`. Putting `L2` back on the earlier edge makes the later edge `start` of the next run. An untagged edge inside a run's rail joins that run. An edge outside every run starts a new one when the chosen tag is not already in use. The open live run takes the same times.
 
-RSSI and the JSON detail stay on Logs. The card shows wall time and the 8-character device code.
+RSSI and the JSON detail stay on Logs. The card shows wall time and the 8-character photoeye code. AutoX uses the same list.
 
 The rail is drawn from tags already on the listed rows. It spans the newest-first indexes of one `runId`. Untagged rows inside that span sit on the line. The number sits on the middle index. A single tagged edge shows the number and no line. When the on-screen list drops an old line past the 100,000 ceiling, that row leaves Raw data and its tag is pruned. The line stays in the session file.
 
@@ -948,7 +976,7 @@ flowchart TD
 |-------|----------|
 | View | `src/views/SkidpadView.tsx` |
 | Run, tags, debounce | `src/lib/skidpadRun.ts` |
-| Ingest | `noteSkidpadGate` in `src/store/appStore.ts` |
+| Ingest | `noteGateEdge` in `src/store/appStore.ts` |
 | Diagram | `src/assets/skidpad-diagram.svg`, `src/components/SkidpadTrackSvg.tsx` |
 
 ### 8.3 AutoX
@@ -957,18 +985,66 @@ The page opens as one section: a stadium lap with a checkered start/finish on th
 
 A pin is green when its photoeye is a ready slave and amber when it still needs one. While the course is being edited, click a pin or a gate chip under the map to open the assign popover. Slaves already used by another gate stay listed as in use. A node pin can also be removed from that popover while the course is being edited.
 
-**Done** locks the course and starts listening. It stays disabled until start/finish and every node has a unique ready slave, and the line under the controls says which gate still needs a photoeye. After Done, the first accepted start/finish hit opens the lap. **Edit course** unlocks the lap and clears the open stopwatch. History and raw edges stay. A saved course whose gates are already assigned opens locked and listening. An incomplete course opens in edit mode. During a lap, a finished section turns green with its time, the current section is blue with a live time, and a section not yet reached stays dim.
+**Done** locks the course and starts listening. It stays disabled until start/finish and every node has a unique ready slave, and the line under the controls says which gate still needs a photoeye. After Done, the first accepted start/finish hit opens the lap. **Edit course** unlocks the lap and clears the open stopwatch. History and raw edges stay. A saved course whose gates are already assigned opens locked, and listens once AutoX is opened from Timer. An incomplete course opens in edit mode. During a lap, a finished section turns green with its time, the current section is blue with a live time, and a section not yet reached stays dim.
 
 Debounce is per slave, default 500 ms, saved in `autoxSettings.json` with the node count and each gate’s device. A hit counts only when it is the next gate and the gap on that slave is greater than the debounce. Any other hit stays on Raw data. The start/finish hit closes the lap and starts the next one.
 
-The right pane is the same **Time History** | **Raw data** layout as Skidpad. History keeps 24 laps. Columns are `#`, one section per split, and Total. Raw tags are `S/F` plus one number per node. Each raw card shows the slave that hit, taken from that edge’s DevEUI. The master `device_code` on the uplink is not shown.
+The right pane is the same **Time History** | **Raw data** layout as Skidpad. History keeps 24 laps. Columns are `#`, one section per split, and Total. A time of 60 s or more reads `M:SS.mmm`, for example `1:45.250`. **Reset** and **Edit course** drop the open lap, and the next start/finish hit does not close it. Raw tags are `S/F` plus one number per node. Each raw card shows the slave that hit, taken from that edge’s DevEUI. The master `device_code` on the uplink is not shown.
 
 | Piece | Location |
 |-------|----------|
 | View | `src/views/AutoxView.tsx` |
 | Run, tags, debounce | `src/lib/autoxRun.ts` |
-| Ingest | `noteAutoxGate` in `src/store/appStore.ts` |
+| Ingest | `noteGateEdge` in `src/store/appStore.ts` |
 | Diagram | `src/components/AutoxTrackSvg.tsx` |
+
+### 8.4 Timer tab
+
+**Timer** always opens a chooser with one card for **Skidpad** and one for **AutoX**. Each card shows a small track drawing, whether its photoeyes are assigned, and its state: **Setup**, **Ready**, **Recording** or **Running**. **← All modes** in a timer goes back to the chooser.
+
+Only the timer opened last records. It keeps recording on the chooser and on every other page. Before a timer is opened, gate edges are listed on Logs and Raw data and are not timed.
+
+Opening the other timer while a lap is running asks first. Confirming clears that running lap. Its finished times stay in Time History.
+
+An edge belongs to one timer. Giving it a tag in one timer on Raw data clears the tag it had in the other.
+
+Both timers share the status bar, the photoeye popover, Time History and Raw data. The popover works from the keyboard, and **Esc** closes it.
+
+| Piece | Location |
+|-------|----------|
+| Chooser and switch confirmation | `src/views/TimerView.tsx` |
+| Shared parts | `TimerStatusBar`, `PhotoeyePopover`, `HistoryPane`, `RawEdgeList` in `src/components/` |
+| Recording timer | `recordingMode`, `openTimerMode`, `noteGateEdge` in `src/store/appStore.ts` |
+
+### 8.5 Logs and CSV export
+
+**Logs** lists this session, or an older one from the session menu, newest first. **Timer**, **Lap** and **Tag** say how each gate edge was used. The filters are **Gate edges only**, event, device, timer and search. The device filter matches the sender or the photoeye. Only the visible rows are drawn, and the rows being read stay in place when new events arrive. The list holds the newest **100,000** events of a session.
+
+**Timer tags.** `YYYY-MM-DD_HHMMSS.tags.json` is saved beside the log each time a tag changes. The log file itself is not changed. A log from before this version has no tags file and shows empty timer columns.
+
+**Export CSV** writes the chosen session with the current filters. It reads the whole file, so it includes events past the on-screen limit.
+
+| Column | Content |
+|--------|---------|
+| `ts`, `evt`, `device_code` | From the log line. `device_code` is the sender |
+| `photoeye` | 8-character code of the photoeye |
+| `dev_eui`, `ts_us`, `ts_us_raw`, `rssi`, `snr` | From the log line |
+| `timer_mode`, `lap`, `tag` | `skidpad` or `autox`, the `#` in Time History, and the tag |
+| `split`, `split_s` | The split this edge closes, and its time in seconds |
+| `closed_lap`, `lap_total_s` | The lap this edge finishes, and its total. An AutoX S/F edge closes one lap and opens the next |
+| `side_avg_s` | Skidpad average of right or left |
+| `raw_json` | The original log line |
+
+A repeated uplink of the same edge stays in the export. Only its first line has timer columns, so a time is not counted twice.
+
+**Before sharing an export:** `raw_json` keeps every field. The `settings` event includes the LoRaWAN app key and session keys. Turn on **Gate edges only** to leave those lines out.
+
+| Piece | Location |
+|-------|----------|
+| View | `src/views/LogsView.tsx` |
+| Filters and CSV rows | `src/lib/logExport.ts` |
+| Tags and split times | `src/lib/timerTags.ts` |
+| Files | `electron/main/logFiles.ts` |
 
 ---
 
@@ -1064,3 +1140,8 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-10 | Time Sync master chip shows the COM port or `-` and a USB capsule. No LoRa capsule |
 | 2026-12-19 | §8.3 AutoX: stadium lap, section `+` and Sections stepper while editing, pin assign, Done locks and listens, Edit course unlocks. Raw cards show the slave from the edge DevEUI |
 | 2026-12-19 | §5.1.3 A new wired burst stops the previous T0 until the new T0 is ready, so a LoRa slave does not apply an old SYNC_TIME to the new burst |
+| 2026-12-27 | §8.4 Skidpad and AutoX are under one **Timer** tab with a chooser. Only the timer opened last records. The header pill only shows the master status |
+| 2026-12-27 | §8.5 Logs shows timer, lap and tag, opens older sessions, filters, and exports CSV. Timer tags are saved in `.tags.json` beside each log |
+| 2026-12-27 | §5.1 Time Sync is three steps plus optional drift compensation. §5.1.6 adds a sync status for each photoeye and the AutoX warning |
+| 2026-12-27 | §8.2 Raw data shows the photoeye code. §8.3 AutoX times of 60 s or more read `M:SS.mmm`, and a lap dropped by Reset or Edit course is not closed by the next start |
+| 2026-12-30 | §8 The Command page is removed. Tab order is Devices, Time Sync, Timer, Logs, Settings |
