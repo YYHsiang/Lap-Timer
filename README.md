@@ -29,7 +29,6 @@ Skidpad uses one gate. AutoX uses one gate for start/finish, plus one for each e
 |-----|------|-----|
 | 1 | Slave PCB with `R14` changed to 160 kOhm | Reads the photoeye receiver |
 | 1 | Fotek A3T-10MX transmitter and receiver | The beam |
-| 1 | PDC004 | Takes 12 V from the power bank for the transmitter |
 | 1 | **PD power bank with 15 V output** | Slave PCB and photoeye receiver |
 | 1 | **PD power bank with 12 V output** | Photoeye transmitter, through the PDC004 |
 
