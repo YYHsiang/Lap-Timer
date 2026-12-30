@@ -15,14 +15,12 @@ type Props = {
   connectedPaths: string[]
   events: NdjsonEvent[]
   onClose: () => void
-  onLinkCheck: () => void
   onOtaa: () => void
   onReset: () => void
   onSettings: () => void
   onToggleSerial: () => void
   onDelete: () => void
   commandsEnabled: boolean
-  linkCheckEnabled?: boolean
 }
 
 type IconState = 'ok' | 'pending' | 'fail' | 'idle'
@@ -260,14 +258,12 @@ export function DeviceDetailSheet({
   connectedPaths,
   events,
   onClose,
-  onLinkCheck,
   onOtaa,
   onReset,
   onSettings,
   onToggleSerial,
   onDelete,
-  commandsEnabled,
-  linkCheckEnabled = commandsEnabled
+  commandsEnabled
 }: Props) {
   const linkIntervalMs = useAppStore((s) => s.appSettings.linkCheckIntervalMs)
   const serialOn = deriveSerialConnected(device, connectedPaths)
@@ -446,11 +442,6 @@ export function DeviceDetailSheet({
           {device.status === 'ready' && isSlave && (
             <button type="button" className="secondary" onClick={onOtaa} disabled={!commandsEnabled}>
               OTAA
-            </button>
-          )}
-          {device.status === 'ready' && isSlave && (
-            <button type="button" className="secondary" onClick={onLinkCheck} disabled={!linkCheckEnabled}>
-              LinkCheck 5s
             </button>
           )}
           {device.status === 'ready' && (

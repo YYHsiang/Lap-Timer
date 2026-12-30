@@ -616,7 +616,7 @@ flowchart TD
 
 Join starts the Ans timer. A LinkCheckAns in RX1 or RX2 resets it, and the next payload carries `ansOk` = 1. No Ans before the next probe: `ansOk` = 0, and the timer keeps running. The retry after link-lost transmits only when `lw_auto_join` = 1 ([§4.3](#43-auto-join-slave)). Otherwise the slave stays off the network until `lw join`. A busy TX retries in 500 ms and does not consume `seq`.
 
-Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or desktop **LinkCheck** default (writes `lw linkcheck …` to the **selected** device’s COM port — use on the **slave**).
+Configure via serial `lw linkcheck <ms>` / `lw linklost <ms>` (saved to SD) or the desktop **Default LinkCheck interval** in Settings (writes `lw linkcheck …` to each connected **slave** on save and on OTAA activation — [§8.1](#81-network-settings-appsettingsjson)).
 
 ### 5.2.4 Implementation pointers
 
@@ -860,7 +860,6 @@ Desktop attributes `link_probe_ul` to the master COM path; card RSSI/SNR updates
 | Device detail RSSI/SNR | Master: GW UL line; slave: single ED line + `lost` + `seq`; hint when probes seen but ED metrics still pending Ans |
 | `probeLost` / `lastProbeSeq` | Seq-gap accounting on slave `link_probe_ul`. A new `dev_eui` creates a slave row whose code is the last 8 hex characters of the DevEUI |
 | LoRa connected | Slave LoRa drops after three missed LinkCheck periods. The desktop judges this. The slave stays on the Time Sync card |
-| **LinkCheck 5s** (slave only) | `lw linkcheck 5000` on selected slave serial |
 | **Settings** (device detail) | `settings` command → full SD snapshot on device sheet |
 | **OTAA** (slave detail) | AppEUI / AppKey / auto-join enable; provisions Master + `lw join` |
 | **Settings** view (app) | Cursor-style categories (General / Region / Radio / OTAA) → `appSettings.json` (see below) |
@@ -1145,3 +1144,4 @@ When implementing, update §§2–8 and move items out of this list. GNSS PPS sy
 | 2026-12-27 | §5.1 Time Sync is three steps plus optional drift compensation. §5.1.6 adds a sync status for each photoeye and the AutoX warning |
 | 2026-12-27 | §8.2 Raw data shows the photoeye code. §8.3 AutoX times of 60 s or more read `M:SS.mmm`, and a lap dropped by Reset or Edit course is not closed by the next start |
 | 2026-12-30 | §8 The Command page is removed. Tab order is Devices, Time Sync, Timer, Logs, Settings |
+| 2026-12-30 | §8 The **LinkCheck 5s** button is removed from device detail. Settings and OTAA activation still set the interval |

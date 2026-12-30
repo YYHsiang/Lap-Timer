@@ -105,13 +105,6 @@ export function DevicesView() {
     }
   }, [])
 
-  const sendCmdToSelected = async (cmd: string) => {
-    if (!selected?.comPath || !connectedPaths.includes(selected.comPath)) {
-      return
-    }
-    await window.lapTimer.serial.writeLine(selected.comPath, cmd)
-  }
-
   const openAndProbePath = async (
     comPath: string,
     serialNumber?: string
@@ -392,7 +385,6 @@ export function DevicesView() {
           connectedPaths={connectedPaths}
           events={events}
           onClose={() => setSelectedDeviceCode(null)}
-          onLinkCheck={() => void sendCmdToSelected('lw linkcheck 5000')}
           onOtaa={() => setShowOtaa(true)}
           onReset={() => void resetSelected()}
           onSettings={() => setShowSettings(true)}
@@ -401,11 +393,6 @@ export function DevicesView() {
           commandsEnabled={
             Boolean(selected?.comPath && connectedPaths.includes(selected.comPath)) &&
             selected.status === 'ready'
-          }
-          linkCheckEnabled={
-            Boolean(selected?.comPath && connectedPaths.includes(selected.comPath)) &&
-            selected.status === 'ready' &&
-            (selected.role !== 'slave' || selected.joined === true)
           }
         />
       )}
